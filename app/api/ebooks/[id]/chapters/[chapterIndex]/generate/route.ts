@@ -1,5 +1,9 @@
 import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
 import { extractCitations, stripUnknownLinks } from "@/lib/citations";
+import {
+  buildBookConsistencySheet,
+  sanitizeChapterProse,
+} from "@/lib/ebooks/sanitizeChapter";
 import { extractVisualBlocks } from "@/lib/pdf/visualBlocks";
 import { GatewayUnavailableError, LLMGateway } from "@/lib/llm/gateway";
 import { WRITE_SYSTEM, buildChapterPrompt } from "@/lib/prompts";
@@ -50,6 +54,8 @@ export async function POST(
   await store.updateChapter(auth.viewer.userId, id, index, { status: "writing" });
 
   try {
+    const doneEarlier = chapters.filter((item) => item.chapterIndex < index && item.status === "done");
+    const consistencySheet = buildBookConsistencySheet(doneEarlier);
     const result = await gateway.complete({
       taskName: "write",
       system: WRITE_SYSTEM,
@@ -59,9 +65,8 @@ export async function POST(
         targetBuyer: project.targetBuyer ?? project.outline.target_buyer,
         corePromise: project.corePromise ?? project.outline.core_promise,
         theme: project.designTheme,
-        previousChapters: chapters
-          .filter((item) => item.chapterIndex < index && item.status === "done")
-          .map((item) => item.title),
+        previousChapters: doneEarlier.map((item) => item.title),
+        consistencySheet,
         sources,
         researchNotes: idea?.core_pain,
       }),
@@ -73,9 +78,10 @@ export async function POST(
       .trim()
       .replace(/^```(?:markdown|md)?\s*/i, "")
       .replace(/\s*```$/i, "");
+    const sanitized = sanitizeChapterProse(rawMarkdown);
     // Validates any structured visual block and strips every raw SVG before
     // the chapter is stored. Legacy SVG output is never printed again.
-    const extracted = extractVisualBlocks(rawMarkdown);
+    const extracted = extractVisualBlocks(sanitized);
     const markdown = stripUnknownLinks(extracted.markdown, sources);
     if (!markdown) throw new Error("The writer returned an empty chapter.");
 

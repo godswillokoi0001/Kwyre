@@ -1,6 +1,6 @@
 import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
 import { generateCover } from "@/lib/cover/cover";
-import { getCloudflareCredential, resolveCredential } from "@/lib/settings";
+import { getImagePoolCredentials } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
 
@@ -28,10 +28,7 @@ export async function POST(
     } catch {
       requestedLayout = undefined;
     }
-    const [cloudflare, pexelsCredential] = await Promise.all([
-      getCloudflareCredential(auth.viewer.userId),
-      resolveCredential(auth.viewer.userId, "pexels"),
-    ]);
+    const pool = await getImagePoolCredentials(auth.viewer.userId);
     const cover = await generateCover({
       title: project.outline.title,
       subtitle: project.outline.subtitle,
@@ -39,8 +36,10 @@ export async function POST(
       targetBuyer: project.targetBuyer ?? undefined,
       niche: project.selectedTopic || project.nicheQuery || project.outline.title,
       layout: isCoverLayoutId(requestedLayout) ? requestedLayout : undefined,
-      cloudflare,
-      pexels: pexelsCredential?.apiKey ?? null,
+      nvidia: pool.nvidia,
+      cloudflare: pool.cloudflare,
+      huggingface: pool.huggingface,
+      pollinations: pool.pollinations,
     });
 
     const status = project.status === "ready" ? "ready" : "designed";

@@ -22,8 +22,8 @@ import {
   buildSrt,
   buildStoryboardSvg,
   fallbackShortsScript,
-  normalizePexelsPhoto,
   normalizeShortsScript,
+  normalizeUnsplashPhoto,
 } from "@/lib/sideHustles/shorts";
 import { buildSideHustleDraft, pushSideHustleToWhop } from "@/lib/sideHustles/whop";
 import { buildZip } from "@/lib/sideHustles/zip";
@@ -267,24 +267,24 @@ describe("faceless Shorts script, scenes, and SRT", () => {
     expect(svg).not.toContain("<script");
   });
 
-  it("reads Pexels photos and rejects malformed responses", () => {
+  it("reads Unsplash photos and rejects malformed responses", () => {
     expect(
-      normalizePexelsPhoto({
-        photos: [
+      normalizeUnsplashPhoto({
+        results: [
           {
-            alt: "Desk",
-            photographer: "Ada",
-            src: { large2x: "https://images.pexels.com/photos/1/desk.jpg" },
+            alt_description: "Desk",
+            user: { name: "Ada" },
+            urls: { regular: "https://images.unsplash.com/photo-1" },
           },
         ],
       }),
     ).toEqual({
-      url: "https://images.pexels.com/photos/1/desk.jpg",
+      url: "https://images.unsplash.com/photo-1",
       alt: "Desk",
       photographer: "Ada",
     });
-    expect(normalizePexelsPhoto({ photos: [] })).toBeNull();
-    expect(normalizePexelsPhoto(null)).toBeNull();
+    expect(normalizeUnsplashPhoto({ results: [] })).toBeNull();
+    expect(normalizeUnsplashPhoto(null)).toBeNull();
   });
 
   it("passes public search signals into the AI prompt", () => {

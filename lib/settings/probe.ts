@@ -75,8 +75,18 @@ export async function probeProvider(input: {
           cache: "no-store",
         },
       );
-      if (!res.ok) return { ok: false, status: `Cloudflare rejected the token (${res.status}).`, detail: await readMessage(res) };
-      return { ok: true, status: "Workers AI responded. Browser Run uses the same token." };
+      if (!res.ok) {
+        const msg = await readMessage(res);
+        if (res.status === 401 || res.status === 403) {
+          return {
+            ok: false,
+            status: `Cloudflare rejected the token (${res.status}).`,
+            detail: `cfut_ / cfat_ tokens need Account → Workers AI: Edit + Browser Rendering: Edit permissions scoped to exact Account ID "${accountId}" with no IP address filter. (${msg})`,
+          };
+        }
+        return { ok: false, status: `Cloudflare rejected the token (${res.status}).`, detail: msg };
+      }
+      return { ok: true, status: "Workers AI responded. Browser Rendering uses the same token." };
     }
 
     if (input.provider === "tavily") {
@@ -136,14 +146,55 @@ export async function probeProvider(input: {
       return { ok: true, status: "YouTube Data API key is live (discovery uses 100 units per search)." };
     }
 
-    if (input.provider === "pexels") {
-      const res = await fetchImpl("https://api.pexels.com/v1/search?query=interior&per_page=1", {
-        headers: { Authorization: key },
+    if (input.provider === "pollinations") {
+      const res = await fetchImpl(
+        "https://gen.pollinations.ai/image/editorial%20desk%20natural%20light?model=flux&width=256&height=256&nologo=true",
+        {
+          headers: { Authorization: `Bearer ${key}`, Accept: "image/*" },
+          signal: timeout(),
+          cache: "no-store",
+        },
+      );
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: `Pollinations rejected the key (${res.status}).`,
+          detail: await readMessage(res),
+        };
+      }
+      const type = (res.headers.get("content-type") ?? "").toLowerCase();
+      if (!type.startsWith("image/")) {
+        return { ok: false, status: "Pollinations did not return an image.", detail: type || "unknown content-type" };
+      }
+      return { ok: true, status: "Pollinations.ai key is live (gen.pollinations.ai responded with an image)." };
+    }
+
+    if (input.provider === "huggingface") {
+      const res = await fetchImpl("https://huggingface.co/api/whoami-v2", {
+        headers: { Authorization: `Bearer ${key}` },
         signal: timeout(),
         cache: "no-store",
       });
-      if (!res.ok) return { ok: false, status: `Pexels rejected the key (${res.status}).`, detail: await readMessage(res) };
-      return { ok: true, status: "Pexels responded with a stock search." };
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: `Hugging Face rejected the token (${res.status}).`,
+          detail: `Make sure your hf_ token has Inference Providers permission enabled. (${await readMessage(res)})`,
+        };
+      }
+      return { ok: true, status: "Hugging Face token is live. Ensure 'Inference Providers' permission is enabled for FLUX." };
+    }
+
+    if (input.provider === "unsplash") {
+      const res = await fetchImpl("https://api.unsplash.com/search/photos?query=interior&per_page=1", {
+        headers: { Authorization: `Client-ID ${key}`, "Accept-Version": "v1" },
+        signal: timeout(),
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        return { ok: false, status: `Unsplash rejected the key (${res.status}).`, detail: await readMessage(res) };
+      }
+      return { ok: true, status: "Unsplash responded with a stock search." };
     }
 
     if (input.provider === "apify") {

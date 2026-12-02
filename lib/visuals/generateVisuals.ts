@@ -1,14 +1,14 @@
-import type { ArtDirection, ArtTopic, ThemeId } from "@/lib/types";
+import type { ArtDirection, ArtTopic, ThemeId, VisualAssetSource } from "@/lib/types";
 import { truncate } from "@/lib/text";
 import {
-  FLUX_MODEL,
   buildCoverArtPrompt,
-  requestFluxImage,
   type CoverResult,
-  type FluxImageResult,
 } from "@/lib/cover/cover";
 import type { CoverLayoutId } from "@/lib/cover/layouts";
-import { searchPexelsPhoto } from "./pexels";
+import {
+  generateImageFromPool,
+  type ImagePoolCredentials,
+} from "@/lib/media/imagePool";
 
 export interface VisualChapterInput {
   chapterIndex: number;
@@ -20,7 +20,7 @@ export interface ChapterVisual {
   chapterIndex: number;
   imageUrl: string;
   caption: string;
-  source: "flux" | "pexels" | "typographic";
+  source: VisualAssetSource;
   model: string;
   note?: string;
 }
@@ -49,7 +49,10 @@ const TOPIC_PROMPT: Record<ArtTopic, string> = {
 };
 
 function paletteDirection(theme: ThemeId, artDirection?: ArtDirection | null): string {
-  if (artDirection) return TOPIC_PROMPT[artDirection.topic] ?? PALETTE_PROMPT[theme];
+  if (artDirection) {
+    const p = artDirection.palette;
+    return `${TOPIC_PROMPT[artDirection.topic] ?? PALETTE_PROMPT[theme]} (paper ${p.paper}, ink ${p.ink}, accent ${p.accent})`;
+  }
   return PALETTE_PROMPT[theme];
 }
 
@@ -59,10 +62,10 @@ export function buildFeatureArtPrompt(
   niche: string,
   artDirection?: ArtDirection | null,
 ): string {
-  return `Natural editorial feature photograph for a chapter titled "${chapter.title}" in a practical guide about ${niche}. The scene should evoke this chapter's real work: ${truncate(
+  return `Natural editorial feature artwork for a chapter titled "${chapter.title}" in a practical guide about ${niche}. The scene should evoke this chapter's real work: ${truncate(
     chapter.summary,
     180,
-  )}. ${paletteDirection(theme, artDirection)}. Candid documentary framing, human hands at work, everyday tools and imperfect real spaces, natural window light, shallow depth of field, sophisticated magazine art direction. Wide composition with the focal subject on the right two-thirds and quiet space on the left for a caption overlay. No staged corporate stock photo, no glowing technology, no floating interface graphics, no literal visual metaphor. Absolutely no text, no letters, no numbers, no words, no typography, no logos, no watermarks. Photographic only: no cartoon, no illustration, no 3D render, no flat vector graphic.`;
+  )}. ${paletteDirection(theme, artDirection)}. Candid documentary framing, human hands at work, everyday tools and imperfect real spaces, natural window light, shallow depth of field, sophisticated magazine art direction. Wide 16:9 composition with calm breathing room. No staged corporate stock photo, no glowing technology, no floating interface graphics, no literal visual metaphor. Absolutely no text, no letters, no numbers, no words, no typography, no logos, no watermarks. Photographic or refined editorial illustration only: no cartoon, no 3D render, no flat clip art.`;
 }
 
 /**
@@ -81,95 +84,54 @@ export function selectFeatureChapters<T extends { chapterIndex: number }>(
   );
 }
 
-function pexelsQuery(input: { title: string; summary: string }, niche: string, mood: string): string {
-  const words = `${niche || input.title} ${input.title} ${mood}`
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return words.slice(0, 110) || "editorial still life natural light";
-}
-
-/**
- * Chain for every chapter banner: Cloudflare FLUX → Pexels editorial photo →
- * a clean typographic magazine divider. Never a clip-art SVG.
- */
 async function generateFeature(input: {
   chapter: VisualChapterInput;
   theme: ThemeId;
   niche: string;
   artDirection?: ArtDirection | null;
-  cloudflare: { accountId: string; apiToken: string } | null;
-  pexels: string | null;
+  credentials: ImagePoolCredentials;
+  includePollinations?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<ChapterVisual> {
   const caption = truncate(input.chapter.summary || input.chapter.title, 150);
-  const errors: string[] = [];
 
-  const fallback = (note?: string): ChapterVisual => ({
+  const result = await generateImageFromPool({
+    prompt: buildFeatureArtPrompt(input.chapter, input.theme, input.niche, input.artDirection),
+    width: 1280,
+    height: 720,
+    credentials: input.credentials,
+    includePollinations: input.includePollinations,
+    fetchImpl: input.fetchImpl,
+  });
+
+  if (result.imageUrl && result.source) {
+    return {
+      chapterIndex: input.chapter.chapterIndex,
+      imageUrl: result.imageUrl,
+      caption,
+      source: result.source,
+      model: result.model ?? "image-pool",
+      note: result.errors.length > 0 ? result.errors.join(" ") : undefined,
+    };
+  }
+
+  return {
     chapterIndex: input.chapter.chapterIndex,
     imageUrl: "",
     caption,
     source: "typographic",
     model: "typographic-divider",
     note:
-      note && note.trim()
-        ? note
-        : "Clean typographic chapter divider: no photo was available, and no clip art was drawn.",
-  });
-
-  if (input.cloudflare) {
-    let result: FluxImageResult;
-    try {
-      result = await requestFluxImage({
-        prompt: buildFeatureArtPrompt(input.chapter, input.theme, input.niche, input.artDirection),
-        cloudflare: input.cloudflare,
-        fetchImpl: input.fetchImpl,
-      });
-    } catch (error) {
-      result = {
-        imageUrl: null,
-        error: `FLUX unavailable: ${error instanceof Error ? error.message : String(error)}`,
-      };
-    }
-    if (result.imageUrl) {
-      return {
-        chapterIndex: input.chapter.chapterIndex,
-        imageUrl: result.imageUrl,
-        caption,
-        source: "flux",
-        model: FLUX_MODEL,
-      };
-    }
-    if (result.error) errors.push(result.error);
-  }
-
-  if (input.pexels?.trim()) {
-    const photo = await searchPexelsPhoto({
-      apiKey: input.pexels,
-      query: pexelsQuery(input.chapter, input.niche, "natural light editorial photography"),
-      orientation: "landscape",
-      fetchImpl: input.fetchImpl,
-    });
-    if (photo.imageUrl) {
-      return {
-        chapterIndex: input.chapter.chapterIndex,
-        imageUrl: photo.imageUrl,
-        caption,
-        source: "pexels",
-        model: "pexels-editorial-photo",
-        note: photo.photographer ? `Pexels editorial photo by ${photo.photographer}.` : undefined,
-      };
-    }
-    if (photo.error) errors.push(photo.error);
-  }
-
-  return fallback(errors.join(" "));
+      result.errors.length > 0
+        ? result.errors.join(" ")
+        : "Clean typographic chapter opener: no image provider responded.",
+  };
 }
 
 /**
- * Full visual pass: one full-bleed cover plus 3–4 in-chapter editorial
- * banners. Every image independently falls back to Pexels and then to a
- * typographic divider, so the pass never fails on a missing key.
+ * Full visual pass: one full-bleed cover plus 3-4 in-chapter editorial
+ * banners via the 4-provider free image cascade (NVIDIA NIM -> Cloudflare FLUX
+ * -> Hugging Face -> Pollinations -> typographic fallback).
  */
 export async function generateMagazineVisuals(input: {
   title: string;
@@ -179,14 +141,23 @@ export async function generateMagazineVisuals(input: {
   artDirection?: ArtDirection | null;
   targetBuyer?: string;
   chapters: VisualChapterInput[];
+  nvidia?: string | null;
   cloudflare: { accountId: string; apiToken: string } | null;
-  pexels?: string | null;
+  huggingface?: string | null;
+  pollinations?: string | null;
+  includePollinations?: boolean;
   coverLayout?: CoverLayoutId;
   fetchImpl?: typeof fetch;
 }): Promise<VisualPipelineResult> {
   const selected = selectFeatureChapters(
     [...input.chapters].sort((a, b) => a.chapterIndex - b.chapterIndex),
   );
+  const credentials: ImagePoolCredentials = {
+    nvidia: input.nvidia,
+    cloudflare: input.cloudflare,
+    huggingface: input.huggingface,
+    pollinations: input.pollinations,
+  };
 
   const fallbackCover = (note?: string): CoverResult => ({
     imageUrl: "",
@@ -199,51 +170,28 @@ export async function generateMagazineVisuals(input: {
   });
 
   const renderCover = async (): Promise<CoverResult> => {
-    const errors: string[] = [];
-
-    if (input.cloudflare) {
-      const result = await requestFluxImage({
-        prompt: buildCoverArtPrompt(
-          input.title,
-          input.theme,
-          input.niche,
-          input.coverLayout,
-          input.targetBuyer,
-        ),
-        cloudflare: input.cloudflare,
-        fetchImpl: input.fetchImpl,
-      });
-      if (result.imageUrl) {
-        return { imageUrl: result.imageUrl, source: "flux", model: FLUX_MODEL };
-      }
-      if (result.error) errors.push(result.error);
+    const result = await generateImageFromPool({
+      prompt: buildCoverArtPrompt(
+        input.title,
+        input.theme,
+        input.niche,
+        input.coverLayout,
+        input.targetBuyer,
+      ),
+      width: 1024,
+      height: 1280,
+      credentials,
+      includePollinations: input.includePollinations,
+      fetchImpl: input.fetchImpl,
+    });
+    if (result.imageUrl && result.source) {
+      return {
+        imageUrl: result.imageUrl,
+        source: result.source,
+        model: result.model ?? "image-pool",
+      };
     }
-
-    if (input.pexels?.trim()) {
-      const photo = await searchPexelsPhoto({
-        apiKey: input.pexels,
-        query: pexelsQuery(
-          { title: input.title, summary: input.subtitle },
-          input.niche,
-          "portrait editorial still life",
-        ),
-        orientation: "portrait",
-        fetchImpl: input.fetchImpl,
-      });
-      if (photo.imageUrl) {
-        return {
-          imageUrl: photo.imageUrl,
-          source: "pexels",
-          model: "pexels-editorial-photo",
-          note: photo.photographer
-            ? `Pexels editorial photo by ${photo.photographer}.`
-            : "Pexels editorial photo.",
-        };
-      }
-      if (photo.error) errors.push(photo.error);
-    }
-
-    return fallbackCover(errors.join(" "));
+    return fallbackCover(result.errors.join(" "));
   };
 
   const [cover, features] = await Promise.all([
@@ -257,8 +205,8 @@ export async function generateMagazineVisuals(input: {
           theme: input.theme,
           niche: input.niche,
           artDirection: input.artDirection,
-          cloudflare: input.cloudflare,
-          pexels: input.pexels?.trim() ? input.pexels : null,
+          credentials,
+          includePollinations: input.includePollinations,
           fetchImpl: input.fetchImpl,
         }),
       ),

@@ -1,6 +1,11 @@
 import type { ArtDirection, Citation, ThemeId } from "@/lib/types";
 import { countWords, truncate } from "@/lib/text";
 import { renderCoverMarkup, type CoverLayoutId } from "@/lib/cover/layouts";
+import {
+  buildTrackerMilestones,
+  sanitizeChapterProse,
+} from "@/lib/ebooks/sanitizeChapter";
+import { isRealSourceUrl } from "@/lib/search/webSearch";
 import { extractVisualBlocks, renderVisualBlocks } from "./visualBlocks";
 import {
   escapeAttribute,
@@ -29,6 +34,7 @@ export interface RenderChapter {
 export interface RenderEbookInput {
   title: string;
   subtitle: string;
+  authorName?: string | null;
   targetBuyer?: string;
   corePromise?: string;
   theme: ThemeId;
@@ -49,6 +55,14 @@ function readingTime(markdown: string): number {
   return Math.max(1, Math.round(countWords(markdown ?? "") / WORDS_PER_MINUTE));
 }
 
+function resolvePublicationYear(generatedAt?: string): number {
+  if (generatedAt) {
+    const parsed = Number(generatedAt.slice(0, 4));
+    if (Number.isInteger(parsed) && parsed >= 2020 && parsed <= 2100) return parsed;
+  }
+  return new Date().getFullYear();
+}
+
 function collectSources(
   chapters: RenderChapter[],
   extra: { label: string; url: string }[],
@@ -57,7 +71,7 @@ function collectSources(
   const out: { label: string; url: string }[] = [];
   for (const source of [...chapters.flatMap((chapter) => chapter.citations ?? []), ...extra]) {
     const href = sanitizeHref(source?.url ?? "");
-    if (!href || seen.has(href)) continue;
+    if (!href || !isRealSourceUrl(href) || seen.has(href)) continue;
     seen.add(href);
     out.push({ label: truncate(source.label || href, 140), url: href });
   }
@@ -68,12 +82,13 @@ function renderCover(
   input: RenderEbookInput,
   chapterCount: number,
   totalWords: number,
+  year: number,
 ): string {
-  // No generated photo means a deliberately typographic cover, never clip art.
   const image = sanitizeImageSrc(input.coverImageUrl ?? "");
   return renderCoverMarkup({
     title: input.title,
     subtitle: input.subtitle,
+    authorName: input.authorName,
     theme: input.theme,
     imageUrl: image,
     targetBuyer: input.targetBuyer,
@@ -82,6 +97,7 @@ function renderCover(
     totalWords,
     badge: input.badge,
     layout: input.coverLayout,
+    year,
   });
 }
 
@@ -90,34 +106,37 @@ function renderFrontmatter(
   chapterCount: number,
   totalWords: number,
   sourceCount: number,
+  year: number,
 ): string {
+  const footerLabel = input.authorName?.trim() || input.title;
   return `<section class="frontmatter">
-    <p class="kicker">Start here</p>
+    <span class="book-footer" aria-hidden="true">${escapeHtml(footerLabel)}</span>
+    <p class="kicker">How to Use This Guide</p>
     <h2>${escapeHtml(input.title)}</h2>
     <p class="frontmatter-deck">${escapeHtml(
       input.corePromise ||
         input.subtitle ||
-        "A practical, step-by-step guide built from live buyer research.",
+        "A practical, step-by-step field manual built for immediate execution.",
     )}</p>
     <div class="howto-grid">
       <div class="howto-step">
-        <b>1. Read a chapter, then do the checklist.</b>
-        <p>The checklist is the chapter. Finish it before you turn the page.</p>
+        <b>1. Read with a working notebook open.</b>
+        <p>Each chapter focuses on one concrete shift. Complete the action checklist before moving to the next section.</p>
       </div>
       <div class="howto-step">
-        <b>2. Keep the 14-day tracker close.</b>
-        <p>One action a day. Write it down, then tick it off.</p>
+        <b>2. Use the 14-day execution tracker.</b>
+        <p>Commit to one focused milestone per day at the back of the book to turn ideas into measurable output.</p>
       </div>
       <div class="howto-step">
-        <b>3. Open the sources before you quote them.</b>
-        <p>Every link came from the live research. Check it yourself before you use it in public.</p>
+        <b>3. Adapt the scripts to your own voice.</b>
+        <p>Tailor the message templates, benchmarks, and cited references to match your offer and market.</p>
       </div>
     </div>
     <div class="frontmatter-meta">
       <span>${chapterCount} chapters</span>
       <span>${totalWords.toLocaleString("en-US")} words</span>
-      <span>${sourceCount} verified sources</span>
-      <span>${escapeHtml((input.generatedAt ?? new Date().toISOString()).slice(0, 10))}</span>
+      ${sourceCount > 0 ? `<span>${sourceCount} references</span>` : ""}
+      <span>${year} Edition</span>
     </div>
   </section>`;
 }
@@ -135,7 +154,7 @@ function renderToc(chapters: RenderChapter[]): string {
             <span class="toc-num">${String(chapter.chapterIndex).padStart(2, "0")}</span>
             <span class="toc-text">
               <strong>${escapeHtml(chapter.title)}</strong>
-              ${chapter.summary ? `<span class="toc-summary">${escapeHtml(chapter.summary)}</span>` : ""}
+              ${chapter.summary ? `<span class="toc-summary">${escapeHtml(truncate(chapter.summary, 110))}</span>` : ""}
             </span>
             <span class="toc-meta">${readingTime(chapter.contentMarkdown)} min</span>
           </a></li>`,
@@ -143,44 +162,24 @@ function renderToc(chapters: RenderChapter[]): string {
         .join("")}
       <li><a href="#tracker">
         <span class="toc-num">14</span>
-        <span class="toc-text"><strong>14-Day Action Tracker</strong><span class="toc-summary">Printable daily execution grid.</span></span>
+        <span class="toc-text"><strong>14-Day Action Tracker</strong><span class="toc-summary">Printable daily execution table with milestones and check-offs.</span></span>
         <span class="toc-meta">Print</span>
       </a></li>
       <li><a href="#sources">
         <span class="toc-num">§</span>
-        <span class="toc-text"><strong>Sources &amp; References</strong><span class="toc-summary">The verified research directory.</span></span>
+        <span class="toc-text"><strong>References &amp; Further Reading</strong><span class="toc-summary">Primary references and reading directory.</span></span>
         <span class="toc-meta">Back</span>
       </a></li>
     </ol>
   </nav>`;
 }
 
-function renderFeatureBanner(chapter: RenderChapter, theme: ThemeId): string {
+function renderFeatureBanner(chapter: RenderChapter): string {
   const image = sanitizeImageSrc(chapter.featureImageUrl ?? "");
-  const caption = truncate(chapter.featureCaption || chapter.summary || chapter.title, 160);
+  // No image = no giant empty cream rectangle or duplicate chapter header.
+  if (!image) return "";
 
-  // A missing photo becomes a minimal typographic magazine divider: no SVG,
-  // no clip art, just the chapter crop number and clean type.
-  if (!image) {
-    return `<figure class="feature-banner feature-typographic">
-      <p class="feature-crop" aria-hidden="true">${String(chapter.chapterIndex).padStart(
-        2,
-        "0",
-      )}</p>
-      <div class="feature-copy">
-        <span class="feature-kicker">Chapter ${String(chapter.chapterIndex).padStart(2, "0")} · ${escapeHtml(
-          theme === "editorial_serif"
-            ? "Field notes"
-            : theme === "modern_minimal"
-              ? "Working guide"
-              : "Playbook",
-        )}</span>
-        <span class="feature-title">${escapeHtml(chapter.title)}</span>
-        <span class="feature-caption">${escapeHtml(caption)}</span>
-      </div>
-    </figure>`;
-  }
-
+  const caption = truncate(chapter.featureCaption || chapter.summary || chapter.title, 140);
   return `<figure class="feature-banner">
     <img class="feature-image" src="${escapeAttribute(image)}" alt="Editorial artwork for ${escapeAttribute(
       chapter.title,
@@ -193,16 +192,23 @@ function renderFeatureBanner(chapter: RenderChapter, theme: ThemeId): string {
   </figure>`;
 }
 
-function renderChapter(chapter: RenderChapter, theme: ThemeId): string {
+function renderChapter(
+  chapter: RenderChapter,
+  citationIndexMap: Map<string, number>,
+): string {
   const takeaways = (chapter.keyTakeaways ?? []).filter(Boolean);
   const checklist = (chapter.actionChecklist ?? []).filter(Boolean);
-  const citations = (chapter.citations ?? []).filter((citation) => sanitizeHref(citation.url));
-  // Structured JSON visual blocks are rendered as HTML/CSS; any raw SVG is
-  // stripped before the prose is converted to print HTML.
-  const { markdown, blocks } = extractVisualBlocks(chapter.contentMarkdown ?? "");
+  const citations = (chapter.citations ?? []).filter((citation) => {
+    const href = sanitizeHref(citation.url);
+    return Boolean(href && isRealSourceUrl(href));
+  });
+
+  // Clean prose deterministically at render time as well as save time.
+  const sanitizedMarkdown = sanitizeChapterProse(chapter.contentMarkdown ?? "");
+  const { markdown, blocks } = extractVisualBlocks(sanitizedMarkdown);
   const hasCallouts = takeaways.length > 0 || checklist.length > 0;
   const chapterBody = markdown
-    ? markdownToHtml(markdown).replace("<p>", '<p class="chapter-lede">')
+    ? markdownToHtml(markdown, { citationIndexMap }).replace("<p>", '<p class="chapter-lede">')
     : '<p class="chapter-lede">This chapter has not been written yet.</p>';
 
   return `<section class="chapter" id="chapter-${chapter.chapterIndex}">
@@ -215,7 +221,7 @@ function renderChapter(chapter: RenderChapter, theme: ThemeId): string {
       <h2 class="chapter-title">${escapeHtml(chapter.title)}</h2>
       ${chapter.summary ? `<p class="chapter-deck">${escapeHtml(chapter.summary)}</p>` : ""}
     </header>
-    ${renderFeatureBanner(chapter, theme)}
+    ${renderFeatureBanner(chapter)}
     <div class="chapter-body">
       ${chapterBody}
     </div>
@@ -226,7 +232,7 @@ function renderChapter(chapter: RenderChapter, theme: ThemeId): string {
               takeaways.length > 0
                 ? `<aside class="callout-card takeaways">
                     <p class="card-kicker">Key takeaways</p>
-                    <ul>${takeaways.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+                    <ul>${takeaways.map((item) => `<li>${escapeHtml(sanitizeChapterProse(item))}</li>`).join("")}</ul>
                   </aside>`
                 : ""
             }
@@ -235,7 +241,7 @@ function renderChapter(chapter: RenderChapter, theme: ThemeId): string {
                 ? `<aside class="callout-card checklist-card">
                     <p class="card-kicker">Action checklist</p>
                     <ul class="checklist">${checklist
-                      .map((item) => `<li>${escapeHtml(item)}</li>`)
+                      .map((item) => `<li><span>${escapeHtml(sanitizeChapterProse(item))}</span></li>`)
                       .join("")}</ul>
                   </aside>`
                 : ""
@@ -246,10 +252,13 @@ function renderChapter(chapter: RenderChapter, theme: ThemeId): string {
     ${renderVisualBlocks(blocks)}
     ${
       citations.length > 0
-        ? `<div class="citations"><h4>Sources used in this chapter</h4><ul>${citations
+        ? `<div class="citations"><h4>Chapter references</h4><ul>${citations
             .map((citation) => {
               const href = sanitizeHref(citation.url);
-              return `<li><a href="${escapeAttribute(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+              const num = citationIndexMap.get(href);
+              return `<li>${num ? `<span class="cite-idx">[${num}]</span> ` : ""}<a href="${escapeAttribute(
+                href,
+              )}" target="_blank" rel="noopener noreferrer">${escapeHtml(
                 citation.label || href,
               )}</a></li>`;
             })
@@ -260,36 +269,55 @@ function renderChapter(chapter: RenderChapter, theme: ThemeId): string {
   </section>`;
 }
 
-function renderTracker(): string {
-  const days = Array.from({ length: 14 }, (_, index) => index + 1)
+function renderTracker(chapters: RenderChapter[]): string {
+  const milestones = buildTrackerMilestones(chapters);
+  const rows = milestones
     .map(
-      (day) => `<div class="tracker-day">
-        <span class="day-num">${String(day).padStart(2, "0")}</span>
-        <span class="day-line"></span>
-        <span class="day-box" aria-hidden="true">☐</span>
-      </div>`,
+      (item) => `<tr>
+        <td class="tracker-day-cell">Day ${String(item.day).padStart(2, "0")}</td>
+        <td class="tracker-milestone-cell">${escapeHtml(item.milestone)}</td>
+        <td class="tracker-target-cell">${escapeHtml(item.target)}</td>
+        <td class="tracker-done-cell" aria-label="Done checkbox"><span class="day-box">☐</span></td>
+      </tr>`,
     )
     .join("");
 
   return `<section class="tracker-page" id="tracker">
-    <p class="kicker">Printable</p>
+    <p class="kicker">Execution Plan</p>
     <h2>14-Day Action Tracker</h2>
-    <p class="frontmatter-deck">Print this page. Each day, write the one action you will finish, then tick the box. Day 1 through Day 14 is enough to see whether the method fits your work.</p>
-    <div class="tracker-grid">${days}</div>
+    <p class="frontmatter-deck">Print this page and work down the table one day at a time. Each milestone maps directly to the systems in this guide.</p>
+    <div class="tracker-grid">
+      <table class="tracker-table">
+        <thead>
+          <tr>
+            <th>Day</th>
+            <th>Focus Milestone</th>
+            <th>Target Metric / Notes</th>
+            <th>Done ☐</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
   </section>`;
 }
 
-function renderSources(sources: { label: string; url: string }[]): string {
+function renderSources(
+  input: RenderEbookInput,
+  sources: { label: string; url: string }[],
+  year: number,
+): string {
+  const colophonBrand = input.authorName?.trim() || input.title;
   return `<section class="sources-page" id="sources">
     <p class="kicker">References</p>
-    <h2>Sources &amp; References</h2>
-    <p class="frontmatter-deck">Every link below came from the live research behind this project. No URL, quote, or listing was invented by a model. Check anything you plan to quote in public.</p>
+    <h2>References &amp; Further Reading</h2>
+    <p class="frontmatter-deck">Primary articles, community discussions, and market references cited across the chapters of this book.</p>
     ${
       sources.length > 0
         ? `<ol class="source-list sources">${sources
             .map(
               (source, index) => `<li>
-                <span class="source-num">${String(index + 1).padStart(2, "0")}</span>
+                <span class="source-num">[${index + 1}]</span>
                 <div>
                   <a href="${escapeAttribute(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
                     source.label,
@@ -299,17 +327,21 @@ function renderSources(sources: { label: string; url: string }[]): string {
               </li>`,
             )
             .join("")}</ol>`
-        : `<p class="frontmatter-deck">No external sources were cited in this edition.</p>`
+        : `<p class="frontmatter-deck">No external references were cited in this edition.</p>`
     }
-    <p class="print-colophon">Digital Product Suite · Verified research edition · ${escapeHtml(
-      new Date().toISOString().slice(0, 10),
-    )}</p>
+    <p class="print-colophon">${escapeHtml(colophonBrand)} · ${year} Edition</p>
   </section>`;
 }
 
 export function renderEbookHtml(input: RenderEbookInput): string {
   const chapters = [...(input.chapters ?? [])].sort((a, b) => a.chapterIndex - b.chapterIndex);
   const sources = collectSources(chapters, input.sources ?? []);
+  const citationIndexMap = new Map<string, number>();
+  sources.forEach((source, index) => {
+    citationIndexMap.set(source.url, index + 1);
+  });
+
+  const year = resolvePublicationYear(input.generatedAt);
   const totalWords = chapters.reduce(
     (sum, chapter) => sum + countWords(chapter.contentMarkdown ?? ""),
     0,
@@ -317,12 +349,15 @@ export function renderEbookHtml(input: RenderEbookInput): string {
   const toolbar = input.preview
     ? `<div class="dps-toolbar no-print">
         <span class="dps-badge">${escapeHtml(input.preview.badge)}</span>
-        ${input.preview.note ? `<span class="dps-note">${escapeHtml(input.preview.note)}</span>` : ""}
+        <span class="dps-note">${escapeHtml(
+          input.preview.note
+            ? `${input.preview.note} Tip: Uncheck 'Headers and footers' in Print settings if using Browser Print.`
+            : "Tip: Uncheck 'Headers and footers' in Print settings if using Browser Print.",
+        )}</span>
         <button type="button" onclick="dpsPrint()">Print / Save as PDF</button>
       </div>`
     : "";
-  // Wait for Google Fonts to finish loading before printing, so the exported
-  // PDF never falls back to a substitute typeface.
+
   const printScript = `<script>
 function dpsPrint(){var run=function(){window.print()};
 if(document.fonts&&document.fonts.ready){document.fonts.ready.then(run).catch(run)}else{run()}}
@@ -340,12 +375,12 @@ ${input.autoPrint ? 'window.addEventListener("load",function(){setTimeout(dpsPri
 <body class="theme-${input.theme}${input.preview ? " has-toolbar" : ""}">
 ${toolbar}
 <main class="book">
-  ${renderCover(input, chapters.length, totalWords)}
-  ${renderFrontmatter(input, chapters.length, totalWords, sources.length)}
+  ${renderCover(input, chapters.length, totalWords, year)}
+  ${renderFrontmatter(input, chapters.length, totalWords, sources.length, year)}
   ${renderToc(chapters)}
-  ${chapters.map((chapter) => renderChapter(chapter, input.theme)).join("\n")}
-  ${renderTracker()}
-  ${renderSources(sources)}
+  ${chapters.map((chapter) => renderChapter(chapter, citationIndexMap)).join("\n")}
+  ${renderTracker(chapters)}
+  ${renderSources(input, sources, year)}
 </main>
 ${printScript}
 </body>

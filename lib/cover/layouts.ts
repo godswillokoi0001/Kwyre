@@ -1,5 +1,6 @@
 import type { ThemeId } from "@/lib/types";
 import { escapeAttribute, escapeHtml, sanitizeImageSrc } from "@/lib/pdf/markdown";
+import { truncate } from "@/lib/text";
 
 export const COVER_LAYOUTS = [
   { id: "stripe_press", label: "Stripe Press", description: "Quiet, image-led editorial cover." },
@@ -23,43 +24,43 @@ export interface CoverLayoutInput {
   subtitle: string;
   theme: ThemeId;
   imageUrl: string;
+  authorName?: string | null;
   targetBuyer?: string;
   corePromise?: string;
   chapterCount?: number;
   totalWords?: number;
   badge?: string;
   layout?: CoverLayoutId;
+  year?: number;
 }
 
 export function renderCoverMarkup(input: CoverLayoutInput): string {
   const layout = input.layout ?? "stripe_press";
   const image = sanitizeImageSrc(input.imageUrl);
-  const badge =
-    input.badge?.trim() ||
-    (layout === "magazine_hero"
-      ? `${new Date().getFullYear()} Edition · Includes 14-Day Tracker`
-      : `Field Guide · ${new Date().getFullYear()}`);
-  const footer = [
-    input.targetBuyer ? `For ${input.targetBuyer}` : "A practical field guide",
-    input.chapterCount === undefined ? "" : `${input.chapterCount} chapters`,
-    input.totalWords === undefined ? "" : `${input.totalWords.toLocaleString("en-US")} words`,
-  ].filter(Boolean).join(" · ");
+  const year = input.year ?? new Date().getFullYear();
+  const brand = input.authorName?.trim() || "Independent Edition";
+  const badge = input.badge?.trim() || "Practical Field Guide";
+  const deck = truncate((input.subtitle || input.corePromise || "").replace(/\s+/g, " ").trim(), 160);
+  const footerParts = [
+    input.authorName?.trim() || null,
+    input.chapterCount ? `${input.chapterCount} Chapters` : null,
+  ].filter(Boolean);
+  const footer = footerParts.join(" · ");
 
   return `<section class="cover theme-${input.theme} cover-layout-${layout}">
     ${image ? `<img class="cover-art" src="${escapeAttribute(image)}" alt="" />` : ""}
     <div class="cover-veil"></div>
-    ${layout === "magazine_hero" ? `<span class="cover-edition-badge">${new Date().getFullYear()} Edition · Includes 14-Day Tracker</span>` : ""}
+    ${layout === "magazine_hero" ? `<span class="cover-edition-badge">Includes 14-Day Tracker</span>` : ""}
     <div class="cover-masthead">
-      <span>Independent Field Notes</span>
-      <span>Practical Edition · ${new Date().getFullYear()}</span>
+      <span>${escapeHtml(brand)}</span>
+      <span>${year} Edition</span>
     </div>
     <div class="cover-copy">
       <p class="cover-badge">${escapeHtml(badge)}</p>
       <h1 class="book-title">${escapeHtml(input.title)}</h1>
-      <p class="cover-deck">${escapeHtml(input.subtitle)}</p>
+      ${deck ? `<p class="cover-deck">${escapeHtml(deck)}</p>` : ""}
       <div class="cover-rule"></div>
-      ${input.corePromise ? `<p class="cover-promise">${escapeHtml(input.corePromise)}</p>` : ""}
-      <p class="cover-foot">${escapeHtml(footer)}</p>
+      ${footer ? `<p class="cover-foot">${escapeHtml(footer)}</p>` : ""}
     </div>
     <span class="cover-layout-mark" aria-hidden="true"></span>
   </section>`;

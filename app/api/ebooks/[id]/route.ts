@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 interface PatchBody {
   ideaId?: unknown;
   designTheme?: unknown;
+  authorName?: unknown;
   artDirection?: unknown;
   visualStyle?: unknown;
   selectedTopic?: unknown;
@@ -50,6 +51,14 @@ export async function PATCH(
   if (body.designTheme !== undefined) {
     if (!isThemeId(body.designTheme)) return errorResponse("Unknown design theme.", 400);
     patch.designTheme = body.designTheme;
+  }
+
+  if (body.authorName !== undefined) {
+    const cleanAuthor =
+      typeof body.authorName === "string"
+        ? body.authorName.replace(/\s+/g, " ").trim().slice(0, 80)
+        : "";
+    patch.authorName = cleanAuthor || null;
   }
 
   if (body.visualStyle !== undefined) {

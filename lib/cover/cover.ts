@@ -1,5 +1,11 @@
-import type { ThemeId } from "@/lib/types";
-import { searchPexelsPhoto } from "@/lib/visuals/pexels";
+import type { ThemeId, VisualAssetSource } from "@/lib/types";
+import {
+  CLOUDFLARE_FLUX_MODEL,
+  generateImageFromPool,
+  requestCloudflareFluxImage,
+  type ImagePoolCredentials,
+  type ImageProviderId,
+} from "@/lib/media/imagePool";
 import type { CoverLayoutId } from "./layouts";
 
 export interface CoverRequest {
@@ -9,19 +15,23 @@ export interface CoverRequest {
   targetBuyer?: string;
   niche?: string;
   layout?: CoverLayoutId;
+  nvidia?: string | null;
   cloudflare?: { accountId: string; apiToken: string } | null;
-  pexels?: string | null;
+  huggingface?: string | null;
+  pollinations?: string | null;
+  providerOverride?: ImageProviderId | "auto" | null;
+  includePollinations?: boolean;
   fetchImpl?: typeof fetch;
 }
 
 export interface CoverResult {
   imageUrl: string;
-  source: "flux" | "pexels" | "typographic";
+  source: VisualAssetSource;
   model: string;
   note?: string;
 }
 
-export const FLUX_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+export const FLUX_MODEL = CLOUDFLARE_FLUX_MODEL;
 
 const PALETTE_PROMPT: Record<ThemeId, string> = {
   editorial_serif:
@@ -70,80 +80,13 @@ export async function requestFluxImage(input: {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }): Promise<FluxImageResult> {
-  const fetchImpl = input.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? 25_000);
-
-  try {
-    // flux-1-schnell accepts only prompt + steps over the REST API. Anything
-    // else (width, height, seed) is rejected as invalid input, and a prompt past
-    // the model window loses its trailing "no text" guard, so both are clamped
-    // here instead of being trusted from callers.
-    const prompt = input.prompt.replace(/\s+/g, " ").trim().slice(0, 2_000);
-    const res = await fetchImpl(
-      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
-        input.cloudflare.accountId,
-      )}/ai/run/${FLUX_MODEL}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${input.cloudflare.apiToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ prompt, steps: 4 }),
-        signal: controller.signal,
-        cache: "no-store",
-      },
-    );
-
-    if (!res.ok) {
-      return { imageUrl: null, error: `FLUX unavailable (HTTP ${res.status}).` };
-    }
-
-    // Workers AI can answer 200 with { success: false, errors: [...] }: the
-    // reason used to be swallowed as "returned no image", which hid expired
-    // tokens and neuron quota errors from the Design tab.
-    const data = (await res.json().catch(() => null)) as {
-      result?: { image?: string };
-      success?: boolean;
-      errors?: { message?: string }[];
-    } | null;
-    const base64 = data?.result?.image;
-    if (!base64 || typeof base64 !== "string") {
-      const detail = data?.errors?.find((item) => item?.message)?.message;
-      return {
-        imageUrl: null,
-        error: detail
-          ? `FLUX error: ${detail.replace(/\s+/g, " ").slice(0, 200)}`
-          : "FLUX returned no image.",
-      };
-    }
-    return { imageUrl: `data:image/jpeg;base64,${base64}` };
-  } catch (error) {
-    return {
-      imageUrl: null,
-      error: `FLUX failed: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function pexelsCoverQuery(request: CoverRequest): string {
-  const niche = (request.niche ?? "").replace(/[^\p{L}\p{N}\s]/gu, " ").trim();
-  const layout = request.layout ?? "stripe_press";
-  const mood =
-    layout === "dark_obsidian_playbook"
-      ? "low key dark editorial still life"
-      : layout === "bestseller_split"
-        ? "quiet desk editorial still life"
-        : "natural light editorial still life";
-  return `${niche || request.title} ${mood}`.replace(/\s+/g, " ").trim().slice(0, 110);
+  const result = await requestCloudflareFluxImage(input);
+  return { imageUrl: result.imageUrl, error: result.error };
 }
 
 /**
- * Cover art chain: Cloudflare FLUX → Pexels editorial photo → a deliberately
- * typographic cover. Nothing here draws clip-art SVG into the PDF.
+ * Cover art chain: NVIDIA NIM -> Cloudflare FLUX -> Hugging Face -> Pollinations
+ * -> a deliberately typographic cover. Nothing here draws clip-art SVG.
  */
 export async function generateCover(request: CoverRequest): Promise<CoverResult> {
   const fallback = (note?: string): CoverResult => ({
@@ -152,49 +95,43 @@ export async function generateCover(request: CoverRequest): Promise<CoverResult>
     model: "typographic-cover",
     note:
       note ??
-      "No photo was generated, so the cover uses clean typography on the matched palette.",
+      "No image was generated, so the cover uses clean typography on the matched palette.",
   });
 
-  let fluxError: string | undefined;
-  if (request.cloudflare?.accountId && request.cloudflare.apiToken) {
-    const result = await requestFluxImage({
-      prompt: buildCoverArtPrompt(
-        request.title,
-        request.theme,
-        request.niche,
-        request.layout,
-        request.targetBuyer,
-      ),
-      cloudflare: request.cloudflare,
-      fetchImpl: request.fetchImpl,
-    });
-    if (result.imageUrl) {
-      return { imageUrl: result.imageUrl, source: "flux", model: FLUX_MODEL };
-    }
-    fluxError = result.error;
+  const credentials: ImagePoolCredentials = {
+    nvidia: request.nvidia,
+    cloudflare: request.cloudflare,
+    huggingface: request.huggingface,
+    pollinations: request.pollinations,
+  };
+
+  const result = await generateImageFromPool({
+    prompt: buildCoverArtPrompt(
+      request.title,
+      request.theme,
+      request.niche,
+      request.layout,
+      request.targetBuyer,
+    ),
+    width: 1024,
+    height: 1280,
+    credentials,
+    providerOverride: request.providerOverride,
+    includePollinations: request.includePollinations,
+    fetchImpl: request.fetchImpl,
+  });
+
+  if (result.imageUrl && result.source) {
+    return {
+      imageUrl: result.imageUrl,
+      source: result.source,
+      model: result.model ?? "image-pool",
+      note:
+        result.errors.length > 0
+          ? `Recovered via failover (${result.errors.join("; ")}).`
+          : undefined,
+    };
   }
 
-  if (request.pexels?.trim()) {
-    const photo = await searchPexelsPhoto({
-      apiKey: request.pexels,
-      query: pexelsCoverQuery(request),
-      orientation: "portrait",
-      fetchImpl: request.fetchImpl,
-    });
-    if (photo.imageUrl) {
-      return {
-        imageUrl: photo.imageUrl,
-        source: "pexels",
-        model: "pexels-editorial-photo",
-        note: photo.photographer
-          ? `Pexels editorial photo by ${photo.photographer}. Title and type stay live HTML.`
-          : "Pexels editorial photo. Title and type stay live HTML.",
-      };
-    }
-    return fallback(
-      [fluxError, photo.error].filter(Boolean).join(" ") || undefined,
-    );
-  }
-
-  return fallback(fluxError);
+  return fallback(result.errors.join(" ") || undefined);
 }

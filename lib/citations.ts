@@ -1,16 +1,22 @@
 import type { Citation, VerifiedSource } from "@/lib/types";
-import { canonicalizeUrl } from "@/lib/search/webSearch";
+import { canonicalizeUrl, isRealSourceUrl } from "@/lib/search/webSearch";
 import { truncate } from "@/lib/text";
 
 const LINK_PATTERN = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
 
+function looksLikeBareSiteLabel(label: string): boolean {
+  const clean = label.trim();
+  return /^(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(clean);
+}
+
 /**
- * Keeps only links that exist in the verified source list. A model-written URL
- * that was never fetched is dropped from the chapter's citations entirely.
+ * Keeps only links that exist in the verified source list and pass URL quality
+ * checks. A model-written or junk URL is dropped from citations entirely.
  */
 export function extractCitations(markdown: string, sources: VerifiedSource[]): Citation[] {
   const allowed = new Map<string, VerifiedSource>();
   for (const source of sources) {
+    if (!isRealSourceUrl(source.url)) continue;
     const key = canonicalizeUrl(source.url);
     if (key) allowed.set(key, source);
   }
@@ -28,10 +34,20 @@ export function extractCitations(markdown: string, sources: VerifiedSource[]): C
   return citations;
 }
 
-/** Rewrites hallucinated links to plain text so a reader can never click one. */
+/**
+ * Rewrites hallucinated or junk links cleanly. If the link text was just a
+ * bare domain/site name slammed onto the end of a sentence, drops it instead
+ * of leaving "...replied Site.World." in prose.
+ */
 export function stripUnknownLinks(markdown: string, sources: VerifiedSource[]): string {
-  const allowed = new Set(sources.map((source) => canonicalizeUrl(source.url)));
-  return (markdown ?? "").replace(LINK_PATTERN, (match, label: string, url: string) => {
-    return allowed.has(canonicalizeUrl(url)) ? match : label;
-  });
+  const allowed = new Set(
+    sources.filter((source) => isRealSourceUrl(source.url)).map((source) => canonicalizeUrl(source.url)),
+  );
+  return (markdown ?? "")
+    .replace(LINK_PATTERN, (match, label: string, url: string) => {
+      if (isRealSourceUrl(url) && allowed.has(canonicalizeUrl(url))) return match;
+      return looksLikeBareSiteLabel(label) ? "" : label;
+    })
+    .replace(/[ \t]+([.,;:!?])/g, "$1")
+    .replace(/([^\S\r\n]{2,})/g, " ");
 }

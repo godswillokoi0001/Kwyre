@@ -109,6 +109,7 @@ describe("multi-asset visual pipeline", () => {
       theme: "editorial_serif",
       chapters,
       cloudflare: null,
+      includePollinations: false,
     });
 
     expect(result.cover.source).toBe("typographic");

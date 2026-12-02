@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import type { ArtDirectionInput, EbookChapter, EbookProject } from "@/lib/types";
+import type { ArtDirectionInput, EbookChapter, EbookProject, VisualAssetSource } from "@/lib/types";
 import { THEMES } from "@/lib/types";
 import {
   ART_DIRECTION_PRESETS,
@@ -66,8 +66,8 @@ const DESIGN_STAGES: Record<"theme" | "cover" | "visuals", ProgressStage[]> = {
     },
     {
       key: "visual-art",
-      label: "Generating editorial photography…",
-      detail: "Cloudflare FLUX first, then Pexels, then a clean typographic divider.",
+      label: "Generating editorial artwork…",
+      detail: "Cascading NVIDIA NIM → Cloudflare FLUX → Hugging Face → Pollinations → typographic fallback.",
       expectedSeconds: 22,
     },
     {
@@ -89,7 +89,7 @@ interface Props {
   onDone: () => void;
 }
 
-type VisualSource = "flux" | "pexels" | "typographic";
+type VisualSource = VisualAssetSource;
 
 interface VisualResponse {
   cover: { imageUrl: string; source: VisualSource; model: string; note?: string };
@@ -103,8 +103,14 @@ interface VisualResponse {
   }[];
   project: EbookProject;
   chapters: EbookChapter[];
-  engine: "cloudflare-flux" | "pexels-photo" | "typographic";
-  counts?: { flux: number; pexels: number; typographic: number };
+  engine: string;
+  counts?: {
+    nvidia?: number;
+    flux?: number;
+    huggingface?: number;
+    pollinations?: number;
+    typographic?: number;
+  };
 }
 
 export function DesignPanel({
@@ -118,9 +124,15 @@ export function DesignPanel({
 }: Props) {
   const [busy, setBusy] = useState<"theme" | "cover" | "visuals" | null>(null);
   const [paletteBusy, setPaletteBusy] = useState(false);
+  const [authorBusy, setAuthorBusy] = useState(false);
+  const [authorDraft, setAuthorDraft] = useState(project.authorName ?? "");
   const [previewKey, setPreviewKey] = useState(0);
   const [coverNote, setCoverNote] = useState<string | null>(null);
   const [coverLayout, setCoverLayout] = useState<CoverLayoutId>("stripe_press");
+
+  useEffect(() => {
+    setAuthorDraft(project.authorName ?? "");
+  }, [project.authorName]);
 
   useEffect(() => {
     const saved = window.localStorage.getItem(coverLayoutStorageKey(project.id));
@@ -185,6 +197,28 @@ export function DesignPanel({
     void applyArtDirection({ mode: "auto", seed });
   }
 
+  async function saveAuthorName() {
+    setAuthorBusy(true);
+    onError(null);
+    try {
+      const data = await apiJson<{ project: EbookProject }>(`/api/ebooks/${project.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ authorName: authorDraft.trim() || null }),
+      });
+      onProject((previous) => ({ ...previous, authorName: data.project.authorName ?? null }));
+      setPreviewKey((key) => key + 1);
+      onNotice(
+        data.project.authorName
+          ? `Footer & cover attribution set to "${data.project.authorName}".`
+          : "Footer attribution reset to the book title.",
+      );
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAuthorBusy(false);
+    }
+  }
+
   async function generateVisuals() {
     setBusy("visuals");
     onError(null);
@@ -210,20 +244,26 @@ export function DesignPanel({
         );
       }
       const counts = data.counts ?? {
+        nvidia: data.features.filter((feature) => feature.source === "nvidia").length,
         flux: data.features.filter((feature) => feature.source === "flux").length,
-        pexels: data.features.filter((feature) => feature.source === "pexels").length,
+        huggingface: data.features.filter((feature) => feature.source === "huggingface").length,
+        pollinations: data.features.filter((feature) => feature.source === "pollinations").length,
         typographic: data.features.filter((feature) => feature.source === "typographic").length,
       };
+      const aiCount =
+        (counts.nvidia ?? 0) +
+        (counts.flux ?? 0) +
+        (counts.huggingface ?? 0) +
+        (counts.pollinations ?? 0);
       setCoverNote(
-        data.cover.source === "flux"
-          ? "FLUX Schnell cover generated with Cloudflare Workers AI."
-          : data.cover.source === "pexels"
-            ? "Pexels editorial cover photo. Title and type stay live HTML."
-            : data.cover.note || "Typographic cover on the matched palette.",
+        data.cover.source === "typographic"
+          ? data.cover.note || "Typographic cover on the matched palette."
+          : `Cover generated via ${data.cover.source.toUpperCase()} (${data.cover.model}). Title and type stay live HTML.`,
       );
+      const typoCount = counts.typographic ?? 0;
       onNotice(
-        `Visual set ready: ${counts.flux} FLUX, ${counts.pexels} Pexels, ${counts.typographic} typographic divider${
-          counts.typographic === 1 ? "" : "s"
+        `Visual set ready: ${aiCount} AI illustration${aiCount === 1 ? "" : "s"}, ${typoCount} typographic opener${
+          typoCount === 1 ? "" : "s"
         }.`,
       );
       setPreviewKey((key) => key + 1);
@@ -255,19 +295,15 @@ export function DesignPanel({
         status: data.project.status,
       }));
       setCoverNote(
-        data.source === "flux"
-          ? "FLUX Schnell cover generated with Cloudflare Workers AI."
-          : data.source === "pexels"
-            ? data.note || "Pexels editorial cover photo."
-            : data.note || "Typographic cover on the matched palette.",
+        data.source === "typographic"
+          ? data.note || "Typographic cover on the matched palette."
+          : `${data.source.toUpperCase()} cover generated (${data.model}). Title and type stay crisp HTML.`,
       );
       setPreviewKey((key) => key + 1);
       onNotice(
-        data.source === "flux"
-          ? "AI cover generated. Title and subtitle stay crisp HTML typography."
-          : data.source === "pexels"
-            ? "Pexels cover photo generated. No Cloudflare key needed."
-            : "Typographic cover generated. No image key needed.",
+        data.source === "typographic"
+          ? "Typographic cover generated. No image key needed."
+          : "AI cover generated. Title and subtitle stay crisp HTML typography.",
       );
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
@@ -305,7 +341,7 @@ export function DesignPanel({
       <PanelHeading
         eyebrow="Step 4 · Design"
         title="Art-directed like a magazine, printed like a field guide."
-        description="One full-bleed cover plus 3–4 editorial chapter banners. FLUX runs on Cloudflare Workers AI, then Pexels when a free key is saved; without either, the print template uses a clean typographic divider — never clip-art SVG."
+        description="One full-bleed cover plus 3–4 editorial chapter banners powered by the 4-provider free image pool (NVIDIA NIM → Cloudflare FLUX → Hugging Face → Pollinations) plus optional Unsplash stock — never clip-art SVG."
       />
 
       <LiveActionLoader
@@ -424,6 +460,30 @@ export function DesignPanel({
               </span>
             </button>
           ))}
+        </div>
+      </div>
+
+      <div className="card mt-4 p-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <label className="min-w-[220px] flex-1 text-xs font-medium text-muted">
+            Author / Brand Name (cover &amp; PDF footer)
+            <input
+              type="text"
+              maxLength={80}
+              className="input mt-1"
+              value={authorDraft}
+              onChange={(event) => setAuthorDraft(event.target.value)}
+              placeholder={`Leave blank to use "${project.outline.title}"`}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn-secondary btn-sm min-h-11"
+            onClick={() => void saveAuthorName()}
+            disabled={authorBusy || busy !== null}
+          >
+            {authorBusy ? "Saving…" : "Save Author / Brand"}
+          </button>
         </div>
       </div>
 

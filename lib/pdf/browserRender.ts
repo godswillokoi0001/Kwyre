@@ -47,6 +47,11 @@ export async function renderPdfWithCloudflare(input: CloudflarePdfInput): Promis
 
       if (!res.ok) {
         const detail = (await res.text()).replace(/\s+/g, " ").slice(0, 200);
+        if (res.status === 401 || res.status === 403) {
+          throw new Error(
+            `Cloudflare PDF failed (${res.status}): Token needs Account → Workers AI: Edit + Browser Rendering: Edit scoped to Account ID ${input.accountId} with no IP filter. (${detail})`,
+          );
+        }
         throw new Error(`Cloudflare PDF failed (${res.status}): ${detail}`);
       }
 

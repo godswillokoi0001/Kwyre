@@ -86,6 +86,7 @@ export class LocalStore implements WorkspaceStore {
         projects: Array.isArray(parsed.projects)
           ? parsed.projects.map((project) => ({
               ...project,
+              authorName: project.authorName ?? null,
               artDirection: project.artDirection ?? null,
               visualStyle: project.visualStyle ?? "editorial_photo",
               coverImageSource: project.coverImageSource ?? null,
@@ -140,6 +141,7 @@ export class LocalStore implements WorkspaceStore {
         research: null,
         outline: null,
         designTheme: "editorial_serif",
+        authorName: null,
         artDirection: null,
         visualStyle: "editorial_photo",
         coverImageUrl: null,

@@ -49,7 +49,8 @@ export function buildProjectHtml(
     subtitle:
       outline?.subtitle ||
       project.corePromise ||
-      "A practical, step-by-step guide built from live buyer research.",
+      "A practical, step-by-step guide built for immediate execution.",
+    authorName: project.authorName ?? undefined,
     targetBuyer: project.targetBuyer ?? outline?.target_buyer ?? undefined,
     corePromise: project.corePromise ?? outline?.core_promise ?? undefined,
     theme: project.designTheme,

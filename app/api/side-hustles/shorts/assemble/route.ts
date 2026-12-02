@@ -1,17 +1,14 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
-import { requestFluxImage } from "@/lib/cover/cover";
+import { generateImageFromPool } from "@/lib/media/imagePool";
 import {
   buildProductionSheet,
   buildSrt,
   buildStoryboardSvg,
   normalizeShortsScript,
-  searchPexels,
+  searchUnsplash,
   type ShortsScript,
 } from "@/lib/sideHustles/shorts";
-import {
-  getCloudflareCredential,
-  resolveCredential,
-} from "@/lib/settings";
+import { getImagePoolCredentials } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import type { SideHustleProject } from "@/lib/types";
 
@@ -54,39 +51,45 @@ export async function POST(request: Request) {
     angle: typeof input.angle === "string" ? input.angle : "",
   });
 
-  const [cloudflare, pexels] = await Promise.all([
-    getCloudflareCredential(auth.viewer.userId),
-    resolveCredential(auth.viewer.userId, "pexels"),
-  ]);
+  const pool = await getImagePoolCredentials(auth.viewer.userId);
 
   try {
-    const counts = { flux: 0, pexels: 0, storyboard: 0 };
+    const counts = { ai: 0, unsplash: 0, storyboard: 0 };
     const scenes = await Promise.all(
       script.scenes.map(async (scene) => {
-        if (cloudflare) {
-          const flux = await requestFluxImage({
-            prompt: `${scene.visualPrompt}. Vertical 9:16 composition, cinematic natural light, absolutely no text, no letters, no logos, no watermark, no recognizable faces.`,
-            cloudflare,
-            timeoutMs: 9_000,
-          });
-          if (flux.imageUrl) {
-            counts.flux += 1;
-            return { ...scene, imageUrl: flux.imageUrl, imageSource: "flux" as const };
-          }
+        const generated = await generateImageFromPool({
+          prompt: `${scene.visualPrompt}. Vertical 9:16 composition, cinematic natural light, absolutely no text, no letters, no logos, no watermark, no recognizable faces.`,
+          width: 720,
+          height: 1280,
+          credentials: {
+            nvidia: pool.nvidia,
+            cloudflare: pool.cloudflare,
+            huggingface: pool.huggingface,
+            pollinations: pool.pollinations,
+          },
+          timeoutMs: 9_000,
+        });
+        if (generated.imageUrl && generated.source) {
+          counts.ai += 1;
+          return {
+            ...scene,
+            imageUrl: generated.imageUrl,
+            imageSource: generated.source as "nvidia" | "flux" | "huggingface" | "pollinations",
+          };
         }
-        if (pexels) {
-          const photo = await searchPexels({
-            apiKey: pexels.apiKey,
+        if (pool.unsplash) {
+          const photo = await searchUnsplash({
+            apiKey: pool.unsplash,
             query: scene.visualPrompt.slice(0, 120),
             timeoutMs: 7_000,
           });
           if (photo) {
-            counts.pexels += 1;
+            counts.unsplash += 1;
             return {
               ...scene,
               imageUrl: photo.url,
-              imageSource: "pexels" as const,
-              imageCredit: `Photo by ${photo.photographer || "a Pexels contributor"} on Pexels`,
+              imageSource: "unsplash" as const,
+              imageCredit: `Photo by ${photo.photographer || "an Unsplash contributor"} on Unsplash`,
             };
           }
         }

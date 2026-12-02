@@ -1,5 +1,5 @@
 import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
-import { getCloudflareCredential, resolveCredential } from "@/lib/settings";
+import { getImagePoolCredentials } from "@/lib/settings";
 import { autoArtDirection } from "@/lib/pdf/artDirection";
 import { getStore } from "@/lib/store";
 import { generateMagazineVisuals } from "@/lib/visuals/generateVisuals";
@@ -61,37 +61,44 @@ export async function POST(
     };
 
     let fallbackNote: string | null = null;
-    let cloudflare: { accountId: string; apiToken: string } | null = null;
-    let pexels: string | null = null;
+    let pool = {
+      nvidia: null as string | null,
+      cloudflare: null as { accountId: string; apiToken: string } | null,
+      huggingface: null as string | null,
+      pollinations: null as string | null,
+      unsplash: null as string | null,
+    };
     try {
-      const [cloudflareCredential, pexelsCredential] = await Promise.all([
-        getCloudflareCredential(auth.viewer.userId),
-        resolveCredential(auth.viewer.userId, "pexels"),
-      ]);
-      cloudflare = cloudflareCredential;
-      pexels = pexelsCredential?.apiKey ?? null;
+      pool = await getImagePoolCredentials(auth.viewer.userId);
     } catch (error) {
-      fallbackNote = `Cloudflare credentials unavailable: ${messageOf(error)}`;
+      fallbackNote = `Credentials unavailable, using keyless Pollinations: ${messageOf(error)}`;
     }
 
     let visuals;
     try {
-      visuals = await generateMagazineVisuals({ ...input, cloudflare, pexels });
+      visuals = await generateMagazineVisuals({
+        ...input,
+        nvidia: pool.nvidia,
+        cloudflare: pool.cloudflare,
+        huggingface: pool.huggingface,
+        pollinations: pool.pollinations,
+      });
     } catch (error) {
-      fallbackNote = `Visual generator fell back to zero-cost artwork: ${messageOf(error)}`;
-      visuals = await generateMagazineVisuals({ ...input, cloudflare: null, pexels: null });
+      fallbackNote = `Visual generator fell back to typographic artwork: ${messageOf(error)}`;
+      visuals = await generateMagazineVisuals({
+        ...input,
+        cloudflare: null,
+        includePollinations: false,
+      });
     }
 
     const status = project.status === "ready" ? "ready" : "designed";
     const updatedProject = await store.updateProject(auth.viewer.userId, id, {
-      // An empty image means the typographic cover; store null, not "".
       coverImageUrl: visuals.cover.imageUrl || null,
       coverImageSource: visuals.cover.imageUrl ? visuals.cover.source : null,
       status,
     });
 
-    // Local JSON persistence is read-modify-write, so save chapter art one at a
-    // time rather than racing several updates against the same file.
     const updatedChapters = [];
     for (const feature of visuals.features) {
       const chapter = await store.updateChapter(auth.viewer.userId, id, feature.chapterIndex, {
@@ -106,24 +113,33 @@ export async function POST(
       });
     }
 
-    const fluxCount =
-      visuals.features.filter((feature) => feature.source === "flux").length +
-      (visuals.cover.source === "flux" ? 1 : 0);
-    const pexelsCount =
-      visuals.features.filter((feature) => feature.source === "pexels").length +
-      (visuals.cover.source === "pexels" ? 1 : 0);
-    const typographicCount = visuals.features.filter(
-      (feature) => feature.source === "typographic",
-    ).length;
+    const allSources = [visuals.cover.source, ...visuals.features.map((f) => f.source)];
+    const counts = {
+      nvidia: allSources.filter((s) => s === "nvidia").length,
+      flux: allSources.filter((s) => s === "flux").length,
+      huggingface: allSources.filter((s) => s === "huggingface").length,
+      pollinations: allSources.filter((s) => s === "pollinations").length,
+      typographic: visuals.features.filter((f) => f.source === "typographic").length,
+    };
+
+    const engine =
+      counts.nvidia > 0
+        ? "nvidia-nim"
+        : counts.flux > 0
+          ? "cloudflare-flux"
+          : counts.huggingface > 0
+            ? "huggingface"
+            : counts.pollinations > 0
+              ? "pollinations"
+              : "typographic";
 
     return okResponse({
       cover: visuals.cover,
       features: visuals.features,
       project: updatedProject,
       chapters: updatedChapters,
-      engine:
-        fluxCount > 0 ? "cloudflare-flux" : pexelsCount > 0 ? "pexels-photo" : "typographic",
-      counts: { flux: fluxCount, pexels: pexelsCount, typographic: typographicCount },
+      engine,
+      counts,
       note: fallbackNote,
     });
   } catch (error) {

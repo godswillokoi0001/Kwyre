@@ -1,4 +1,5 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { sanitizeChapterProse } from "@/lib/ebooks/sanitizeChapter";
 import { GatewayUnavailableError, LLMGateway } from "@/lib/llm/gateway";
 import { getGatewayKeys } from "@/lib/settings";
 import { getStore } from "@/lib/store";
@@ -237,7 +238,11 @@ export async function POST(
         projectId: project.id,
       });
 
-      const clean = sanitizeAdaptedChapter(result.text, sources, chapter.citations);
+      const clean = sanitizeAdaptedChapter(
+        sanitizeChapterProse(result.text),
+        sources,
+        chapter.citations,
+      );
       if (!clean.markdown.trim()) throw new Error("The editor returned an empty chapter.");
 
       const updated = await store.updateChapter(auth.viewer.userId, id, chapter.chapterIndex, {

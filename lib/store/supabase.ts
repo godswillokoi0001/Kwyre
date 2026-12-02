@@ -62,6 +62,7 @@ function rowToProject(row: Row): EbookProject {
     research: (row.research_json as ResearchPayload | null) ?? null,
     outline: (row.outline_json as EbookOutline | null) ?? null,
     designTheme: (isThemeId(theme) ? theme : "editorial_serif") as ThemeId,
+    authorName: text(row.author_name),
     artDirection: readArtDirection(row.art_direction_json),
     visualStyle: (text(row.visual_style) as VisualStyleId | null) ?? "editorial_photo",
     coverImageUrl: text(row.cover_image_url),
@@ -329,6 +330,7 @@ function projectPatchToRow(patch: ProjectPatch): Row {
   if (patch.research !== undefined) row.research_json = patch.research;
   if (patch.outline !== undefined) row.outline_json = patch.outline;
   if (patch.designTheme !== undefined) row.design_theme = patch.designTheme;
+  if (patch.authorName !== undefined) row.author_name = patch.authorName;
   if (patch.artDirection !== undefined) row.art_direction_json = patch.artDirection;
   if (patch.visualStyle !== undefined) row.visual_style = patch.visualStyle;
   if (patch.coverImageUrl !== undefined) row.cover_image_url = patch.coverImageUrl;

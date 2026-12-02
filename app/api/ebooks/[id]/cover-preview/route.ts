@@ -40,6 +40,7 @@ export async function GET(
     const html = renderCoverPreviewDocument({
       title,
       subtitle,
+      authorName: project.authorName ?? undefined,
       theme: project.designTheme,
       imageUrl,
       targetBuyer: project.targetBuyer || undefined,

@@ -1,17 +1,18 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
 import { autoArtDirection } from "@/lib/pdf/artDirection";
-import { getCloudflareCredential, resolveCredential } from "@/lib/settings";
+import { isImageProviderId, type ImageProviderId } from "@/lib/media/imagePool";
+import { getImagePoolCredentials } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import type { EbookChapter, EbookProject } from "@/lib/types";
 import { truncate } from "@/lib/text";
 import {
   buildVisualPrompt,
-  downloadPexelsImage,
+  downloadUnsplashImage,
   generateSlotArtwork,
   normalizeUploadedImage,
   parseSlotTarget,
   persistSlotArtwork,
-  searchPexelsChoices,
+  searchUnsplashChoices,
   slotSourceBadge,
   type SlotArtwork,
   type SlotTarget,
@@ -24,8 +25,9 @@ export const maxDuration = 60;
 
 const ACTIONS = [
   "regenerate",
-  "search_pexels",
-  "select_pexels",
+  "search_unsplash",
+  "select_unsplash",
+  "pick_unsplash",
   "upload",
   "remove",
 ] as const;
@@ -38,9 +40,10 @@ interface SlotBody {
   action?: unknown;
   style?: unknown;
   customPrompt?: unknown;
-  pexelsQuery?: unknown;
+  providerOverride?: unknown;
+  unsplashQuery?: unknown;
   imageDataUrl?: unknown;
-  pexelsPhotoUrl?: unknown;
+  unsplashPhotoUrl?: unknown;
   imageUrl?: unknown;
   caption?: unknown;
 }
@@ -60,7 +63,7 @@ function cleanQuery(value: unknown, fallback: string): string {
   return (text || fallback).slice(0, 110);
 }
 
-function defaultPexelsQuery(
+function defaultUnsplashQuery(
   target: SlotTarget,
   chapter: EbookChapter | null,
   niche: string,
@@ -88,10 +91,40 @@ function defaultCaption(
   return truncate(chapter?.summary || chapter?.title || "", 150);
 }
 
+function parseProviderOverride(value: unknown): ImageProviderId | "auto" {
+  if (value === "auto" || value == null || value === "") return "auto";
+  if (isImageProviderId(value)) return value;
+  return "auto";
+}
+
+/** Reports live configured status for the 4-provider image pool + Unsplash. */
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    const auth = await apiViewer();
+    if ("response" in auth) return auth.response;
+    await context.params;
+    const pool = await getImagePoolCredentials(auth.viewer.userId);
+    return okResponse({
+      providers: [
+        { id: "nvidia", label: "NVIDIA NIM", configured: Boolean(pool.nvidia), keyless: false },
+        { id: "cloudflare", label: "Cloudflare FLUX", configured: Boolean(pool.cloudflare), keyless: false },
+        { id: "huggingface", label: "Hugging Face", configured: Boolean(pool.huggingface), keyless: false },
+        { id: "pollinations", label: "Pollinations", configured: true, keyless: !pool.pollinations },
+        { id: "unsplash", label: "Unsplash", configured: Boolean(pool.unsplash), keyless: false },
+      ],
+    });
+  } catch (error) {
+    return errorResponse(messageOf(error) || "Could not load visual providers.", 400);
+  }
+}
+
 /**
  * One visual slot at a time. Every action touches only the cover or the single
- * chapter named in the body, so the other chapters keep their artwork and their
- * chart blocks exactly as they were.
+ * chapter named in the body, so neighbouring chapters keep their artwork and
+ * chart blocks untouched.
  */
 export async function POST(
   request: Request,
@@ -139,21 +172,21 @@ export async function POST(
       ? body.style
       : chapter?.featureImageStyle ?? project.visualStyle ?? DEFAULT_VISUAL_STYLE;
     const caption = defaultCaption(target, chapter, project, body.caption);
+    const pool = await getImagePoolCredentials(auth.viewer.userId);
 
-    if (action === "search_pexels") {
-      const pexels = await resolveCredential(auth.viewer.userId, "pexels");
+    if (action === "search_unsplash" || (action === "pick_unsplash" && !body.unsplashPhotoUrl && !body.imageUrl)) {
       const query = cleanQuery(
-        body.pexelsQuery,
-        defaultPexelsQuery(target, chapter, niche),
+        body.unsplashQuery,
+        defaultUnsplashQuery(target, chapter, niche),
       );
-      const result = await searchPexelsChoices({
-        apiKey: pexels?.apiKey ?? null,
+      const result = await searchUnsplashChoices({
+        apiKey: pool.unsplash,
         query,
         orientation: target.target === "cover" ? "portrait" : "landscape",
       });
       if (!result.configured) {
         return errorResponse(
-          result.error ?? "Add a Pexels API key in Settings to browse photos.",
+          result.error ?? "Add an Unsplash Access Key in Settings → Media & PDF to browse photos.",
           400,
           { configured: false, query, photos: [] },
         );
@@ -178,15 +211,15 @@ export async function POST(
         caption,
         errors: [],
       };
-    } else if (action === "select_pexels") {
-      const chosen = body.pexelsPhotoUrl ?? body.imageUrl;
-      const imageUrl = await downloadPexelsImage(chosen);
+    } else if (action === "select_unsplash" || action === "pick_unsplash") {
+      const chosen = body.unsplashPhotoUrl ?? body.imageUrl;
+      const imageUrl = await downloadUnsplashImage(chosen);
       artwork = {
         imageUrl,
-        source: "pexels",
-        model: "pexels-editorial-photo",
+        source: "unsplash",
+        model: "unsplash-editorial-photo",
         caption,
-        note: "Pexels editorial photo, converted for crisp print.",
+        note: "Unsplash editorial photo, converted for crisp print.",
         errors: [],
       };
     } else if (action === "remove") {
@@ -195,14 +228,10 @@ export async function POST(
         source: "typographic",
         model: "typographic-divider",
         caption: "",
-        note: "Switched this slot to a minimal typographic divider.",
+        note: "Switched this slot to a clean typographic opener.",
         errors: [],
       };
     } else {
-      const [cloudflare, pexels] = await Promise.all([
-        getCloudflareCredential(auth.viewer.userId),
-        resolveCredential(auth.viewer.userId, "pexels"),
-      ]);
       const prompt = buildVisualPrompt({
         target: target.target,
         bookTitle: project.outline.title,
@@ -225,9 +254,13 @@ export async function POST(
         prompt,
         caption,
         style,
-        cloudflare,
-        pexels: pexels?.apiKey ?? null,
-        pexelsQuery: cleanQuery(body.pexelsQuery, defaultPexelsQuery(target, chapter, niche)),
+        credentials: {
+          nvidia: pool.nvidia,
+          cloudflare: pool.cloudflare,
+          huggingface: pool.huggingface,
+          pollinations: pool.pollinations,
+        },
+        providerOverride: parseProviderOverride(body.providerOverride),
         orientation: target.target === "cover" ? "portrait" : "landscape",
       });
     }

@@ -68,7 +68,7 @@ No invented reviews, prices, guarantees, or business claims.`,
     title: project.title.slice(0, 80),
     description: `A faceless vertical Short package for "${String(script?.title ?? project.title)}".
 
-Includes the 30–45 second retention script, six scene visuals (FLUX, Pexels, or clean storyboard art), a production sheet, and a standard .srt caption file.
+Includes the 30–45 second retention script, six scene visuals (AI image pool, Unsplash, or clean storyboard art), a production sheet, and a standard .srt caption file.
 
 No invented statistics or promises about reach.`,
     accessNote: "Instant download: script, scene stills, .srt captions, and the production sheet.",

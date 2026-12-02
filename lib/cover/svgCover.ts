@@ -113,7 +113,9 @@ export function buildSvgCover(input: SvgCoverInput): string {
   )}">
   <rect width="1200" height="1600" fill="${palette.bg}" />
   ${motif}
-  <text x="110" y="132" font-family="${palette.display}" font-size="22" letter-spacing="6" fill="${palette.muted}">DIGITAL PRODUCT SUITE</text>
+  <text x="110" y="132" font-family="${palette.display}" font-size="22" letter-spacing="6" fill="${palette.muted}">${escapeXml(
+    (input.author || "INDEPENDENT FIELD EDITION").toUpperCase().slice(0, 42),
+  )}</text>
   <line x1="110" y1="168" x2="330" y2="168" stroke="${palette.accent}" stroke-width="5" />
   ${title}
   <rect x="112" y="${titleStart + titleLines.length * lineHeight + 8}" width="120" height="8" fill="${palette.accent}" />

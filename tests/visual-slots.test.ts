@@ -18,7 +18,7 @@ import {
   normalizeUploadedImage,
   persistSlotArtwork,
   sanitizeSlotImageValue,
-  searchPexelsChoices,
+  searchUnsplashChoices,
   slotSourceBadge,
 } from "@/lib/visuals/slots";
 import { VISUAL_STYLES } from "@/lib/visuals/styles";
@@ -121,7 +121,10 @@ describe("slot prompts and badges", () => {
     for (const style of VISUAL_STYLES) {
       expect(slotSourceBadge("flux", style.id)).toBe(style.badge);
     }
-    expect(slotSourceBadge("pexels", "editorial_photo")).toBe("Pexels");
+    expect(slotSourceBadge("nvidia", "editorial_photo")).toBe("NVIDIA NIM");
+    expect(slotSourceBadge("huggingface", "editorial_photo")).toBe("Hugging Face");
+    expect(slotSourceBadge("pollinations", "editorial_photo")).toBe("Pollinations");
+    expect(slotSourceBadge("unsplash", "editorial_photo")).toBe("Unsplash");
     expect(slotSourceBadge("upload", "minimal_object")).toBe("Uploaded");
     expect(slotSourceBadge("typographic", "minimal_object")).toBe("Typographic Only");
   });
@@ -137,39 +140,39 @@ describe("slot prompts and badges", () => {
   });
 });
 
-describe("Pexels photo picking", () => {
-  it("returns six clickable choices and drops non-Pexels URLs", async () => {
+describe("Unsplash photo picking", () => {
+  it("returns six clickable choices and drops non-Unsplash URLs", async () => {
     const fetchImpl = (async () => {
-      const photos = Array.from({ length: 8 }, (_, index) => ({
-        id: index + 1,
-        photographer: `Photographer ${index + 1}`,
-        alt: `Alt ${index + 1}`,
-        src: {
-          medium: `https://images.pexels.com/photos/${index + 1}/thumb.jpg`,
-          large2x: `https://images.pexels.com/photos/${index + 1}/full.jpg`,
+      const results = Array.from({ length: 8 }, (_, index) => ({
+        id: String(index + 1),
+        user: { name: `Photographer ${index + 1}` },
+        alt_description: `Alt ${index + 1}`,
+        urls: {
+          small: `https://images.unsplash.com/photo-${index + 1}?w=400`,
+          regular: `https://images.unsplash.com/photo-${index + 1}?w=1080`,
         },
       }));
-      photos.push({
-        id: 99,
-        photographer: "Evil",
-        alt: "Not Pexels",
-        src: { medium: "https://evil.test/a.jpg", large2x: "https://evil.test/a.jpg" },
+      results.push({
+        id: "99",
+        user: { name: "Evil" },
+        alt_description: "Not Unsplash",
+        urls: { small: "https://evil.test/a.jpg", regular: "https://evil.test/a.jpg" },
       });
-      return new Response(JSON.stringify({ photos }), {
+      return new Response(JSON.stringify({ results }), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
     }) as unknown as typeof fetch;
 
-    const result = await searchPexelsChoices({
-      apiKey: "pexels-key",
+    const result = await searchUnsplashChoices({
+      apiKey: "unsplash-key",
       query: "pottery studio",
       fetchImpl,
     });
 
     expect(result.configured).toBe(true);
     expect(result.photos).toHaveLength(6);
-    expect(result.photos.every((photo) => photo.imageUrl.startsWith("https://images.pexels.com"))).toBe(
+    expect(result.photos.every((photo) => photo.imageUrl.startsWith("https://images.unsplash.com"))).toBe(
       true,
     );
     expect(result.photos[0]).toMatchObject({
@@ -180,10 +183,10 @@ describe("Pexels photo picking", () => {
   });
 
   it("explains the missing key instead of pretending the search ran", async () => {
-    const result = await searchPexelsChoices({ apiKey: null, query: "pottery" });
+    const result = await searchUnsplashChoices({ apiKey: null, query: "pottery" });
     expect(result.configured).toBe(false);
     expect(result.photos).toHaveLength(0);
-    expect(result.error).toContain("Pexels API key");
+    expect(result.error).toContain("Unsplash Access Key");
   });
 });
 
@@ -274,8 +277,8 @@ describe("single-slot persistence", () => {
       target: { target: "cover" },
       artwork: {
         imageUrl: "data:image/jpeg;base64,bmV3Y292ZXI",
-        source: "pexels",
-        model: "pexels-editorial-photo",
+        source: "unsplash",
+        model: "unsplash-editorial-photo",
         caption: "New cover",
         errors: [],
       },
@@ -283,7 +286,7 @@ describe("single-slot persistence", () => {
     });
 
     expect(saved.project.coverImageUrl).toBe("data:image/jpeg;base64,bmV3Y292ZXI");
-    expect(saved.project.coverImageSource).toBe("pexels");
+    expect(saved.project.coverImageSource).toBe("unsplash");
     expect(saved.chapters.map((chapter) => chapter.featureImageUrl)).toEqual(
       chapters.map((chapter) => chapter.featureImageUrl),
     );

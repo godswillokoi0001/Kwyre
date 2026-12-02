@@ -11,7 +11,14 @@ export type ThemeId = "editorial_serif" | "modern_minimal" | "bold_playbook";
 
 export type VisualStyleId = "editorial_illustration" | "editorial_photo" | "minimal_object";
 
-export type VisualAssetSource = "flux" | "pexels" | "upload" | "typographic";
+export type VisualAssetSource =
+  | "nvidia"
+  | "flux"
+  | "huggingface"
+  | "pollinations"
+  | "unsplash"
+  | "upload"
+  | "typographic";
 
 export type ArtTopic = "food" | "finance" | "fitness" | "wellness" | "creator" | "general";
 
@@ -60,7 +67,15 @@ export type SearchProviderId =
   | "serper"
   | "firecrawl";
 
-export type ProviderId = AiProviderId | SearchProviderId | "apify" | "whop" | "youtube" | "pexels";
+export type ProviderId =
+  | AiProviderId
+  | SearchProviderId
+  | "apify"
+  | "whop"
+  | "youtube"
+  | "pollinations"
+  | "huggingface"
+  | "unsplash";
 
 export interface Citation {
   label: string;
@@ -172,6 +187,7 @@ export interface EbookProject {
   research: ResearchPayload | null;
   outline: EbookOutline | null;
   designTheme: ThemeId;
+  authorName?: string | null;
   artDirection: ArtDirection | null;
   visualStyle: VisualStyleId;
   coverImageUrl: string | null;

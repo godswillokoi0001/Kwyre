@@ -1,7 +1,8 @@
 /**
  * Structured, print-perfect visual blocks. A chapter may carry at most one
- * block, expressed as fenced JSON inside the markdown. Nothing here ever asks a
- * model for freehand SVG: the HTML/CSS renderer owns the layout.
+ * block, expressed as fenced or unfenced JSON inside the markdown. Normalizes
+ * common LLM schema variants and strictly strips malformed JSON so raw braces
+ * or "kind" keys never leak into the PDF.
  */
 
 export interface BarChartBlock {
@@ -39,6 +40,7 @@ export type VisualBlock =
 export const MAX_VISUAL_BLOCKS_PER_CHAPTER = 1;
 
 function clean(value: unknown, max: number): string {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
   if (typeof value !== "string") return "";
   const text = value.replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
@@ -54,6 +56,13 @@ function escape(value: string): string {
 }
 
 function finiteNumber(value: unknown): number | null {
+  if (typeof value === "string") {
+    const cleaned = value.replace(/[$,%\s,]/g, "");
+    if (!cleaned) return null;
+    const num = Number(cleaned);
+    if (!Number.isFinite(num) || num < 0 || num > 1_000_000_000) return null;
+    return Math.round(num * 100) / 100;
+  }
   const num = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(num) || num < 0 || num > 1_000_000_000) return null;
   return Math.round(num * 100) / 100;
@@ -61,28 +70,77 @@ function finiteNumber(value: unknown): number | null {
 
 function list(value: unknown, min: number, max: number): unknown[] | null {
   if (!Array.isArray(value)) return null;
-  if (value.length < min || value.length > max) return null;
-  return value;
+  if (value.length < min) return null;
+  return value.slice(0, max);
 }
 
-/** Strict validation: a malformed block is dropped, never half-rendered. */
+function normalizeKind(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const k = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (k === "comparison" || k === "compare" || k === "before_after") return "comparison_card";
+  if (k === "stats" || k === "kpi_grid" || k === "metrics") return "stat_grid";
+  if (k === "bar" || k === "bars" || k === "chart") return "bar_chart";
+  if (k === "steps" || k === "flow" || k === "process") return "step_flow";
+  return k;
+}
+
+function normalizeComparisonSide(
+  raw: unknown,
+  fallbackLabel: string,
+): { label: string; items: string[] } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const side = raw as Record<string, unknown>;
+  const rawItems = list(side.items ?? side.points ?? side.bullets, 2, 6);
+  if (!rawItems) return null;
+  const items = rawItems
+    .map((entry) =>
+      typeof entry === "string"
+        ? clean(entry, 110)
+        : entry && typeof entry === "object"
+          ? clean(
+              (entry as Record<string, unknown>).text ??
+                (entry as Record<string, unknown>).label,
+              110,
+            )
+          : "",
+    )
+    .filter(Boolean);
+  if (items.length < 2) return null;
+  return {
+    label: clean(side.label ?? side.title, 36) || fallbackLabel,
+    items,
+  };
+}
+
+/** Strict validation with normalization of common LLM schema variants. */
 export function validateVisualBlock(raw: unknown): VisualBlock | null {
   if (!raw || typeof raw !== "object") return null;
   const record = raw as Record<string, unknown>;
-  const current = (record.visual ?? record) as Record<string, unknown>;
-  const kind = typeof current.kind === "string" ? current.kind : record.kind;
-  const title = clean(current.title ?? record.title, 120);
-  if (!title) return null;
+  const current = (record.visual ?? record.block ?? record) as Record<string, unknown>;
+  const kind = normalizeKind(current.kind ?? current.type ?? record.kind ?? record.type);
+  const title = clean(current.title ?? record.title ?? current.heading ?? current.name, 120);
+  if (!kind || !title) return null;
 
   if (kind === "bar_chart") {
-    const rows = list(current.series ?? record.series, 2, 6);
+    const rows = list(
+      current.series ??
+        current.items ??
+        current.bars ??
+        current.data ??
+        record.series ??
+        record.items ??
+        record.bars ??
+        record.data,
+      2,
+      6,
+    );
     if (!rows) return null;
     const series: { label: string; value: number }[] = [];
     for (const row of rows) {
       if (!row || typeof row !== "object") return null;
       const item = row as Record<string, unknown>;
-      const label = clean(item.label, 40);
-      const value = finiteNumber(item.value);
+      const label = clean(item.label ?? item.name ?? item.category ?? item.title, 48);
+      const value = finiteNumber(item.value ?? item.count ?? item.score ?? item.amount);
       if (!label || value === null) return null;
       series.push({ label, value });
     }
@@ -90,14 +148,18 @@ export function validateVisualBlock(raw: unknown): VisualBlock | null {
   }
 
   if (kind === "stat_grid") {
-    const rows = list(current.stats ?? record.stats, 2, 4);
+    const rows = list(
+      current.stats ?? current.items ?? current.metrics ?? record.stats ?? record.items,
+      2,
+      6,
+    );
     if (!rows) return null;
     const stats: { value: string; label: string }[] = [];
     for (const row of rows) {
       if (!row || typeof row !== "object") return null;
       const item = row as Record<string, unknown>;
-      const value = clean(item.value, 24);
-      const label = clean(item.label, 60);
+      const value = clean(item.value ?? item.number ?? item.stat ?? item.metric, 28);
+      const label = clean(item.label ?? item.note ?? item.title ?? item.description, 72);
       if (!value || !label) return null;
       stats.push({ value, label });
     }
@@ -105,53 +167,189 @@ export function validateVisualBlock(raw: unknown): VisualBlock | null {
   }
 
   if (kind === "comparison_card") {
-    const before = (current.before ?? record.before) as Record<string, unknown> | undefined;
-    const after = (current.after ?? record.after) as Record<string, unknown> | undefined;
-    const beforeItems = list(before?.items, 2, 4);
-    const afterItems = list(after?.items, 2, 4);
-    if (!beforeItems || !afterItems) return null;
-    const items = (values: unknown[]): string[] | null => {
-      const out: string[] = [];
-      for (const value of values) {
-        const text = clean(value, 90);
-        if (!text) return null;
-        out.push(text);
+    const directBefore = normalizeComparisonSide(
+      current.before ?? current.left ?? record.before ?? record.left,
+      clean(current.left_title ?? record.left_title, 36) || "Before",
+    );
+    const directAfter = normalizeComparisonSide(
+      current.after ?? current.right ?? record.after ?? record.right,
+      clean(current.right_title ?? record.right_title, 36) || "After",
+    );
+    if (directBefore && directAfter) {
+      return {
+        kind: "comparison_card",
+        title,
+        before: directBefore,
+        after: directAfter,
+      };
+    }
+
+    const rows = list(current.rows ?? record.rows, 2, 6);
+    if (rows) {
+      const leftTitle =
+        clean(current.left_title ?? record.left_title ?? current.before_label, 36) || "Before";
+      const rightTitle =
+        clean(current.right_title ?? record.right_title ?? current.after_label, 36) || "After";
+      const beforeItems: string[] = [];
+      const afterItems: string[] = [];
+      for (const row of rows) {
+        if (Array.isArray(row) && row.length >= 2) {
+          const l = clean(row[0], 110);
+          const r = clean(row[1], 110);
+          if (l && r) {
+            beforeItems.push(l);
+            afterItems.push(r);
+          }
+        } else if (row && typeof row === "object") {
+          const r = row as Record<string, unknown>;
+          const prefix = clean(r.label ?? r.metric ?? r.topic, 32);
+          const leftVal = clean(r.left ?? r.before ?? r.old ?? r.a, 96);
+          const rightVal = clean(r.right ?? r.after ?? r.new ?? r.b, 96);
+          if (leftVal && rightVal) {
+            beforeItems.push(prefix ? `${prefix}: ${leftVal}` : leftVal);
+            afterItems.push(prefix ? `${prefix}: ${rightVal}` : rightVal);
+          }
+        }
       }
-      return out;
-    };
-    const beforeList = items(beforeItems);
-    const afterList = items(afterItems);
-    if (!beforeList || !afterList) return null;
-    return {
-      kind: "comparison_card",
-      title,
-      before: { label: clean(before?.label, 32) || "Before", items: beforeList },
-      after: { label: clean(after?.label, 32) || "After", items: afterList },
-    };
+      if (beforeItems.length >= 2 && afterItems.length >= 2) {
+        return {
+          kind: "comparison_card",
+          title,
+          before: { label: leftTitle, items: beforeItems },
+          after: { label: rightTitle, items: afterItems },
+        };
+      }
+    }
+    return null;
   }
 
   if (kind === "step_flow") {
-    const rows = list(current.steps ?? record.steps, 2, 5);
+    const rows = list(current.steps ?? current.items ?? record.steps ?? record.items, 2, 6);
     if (!rows) return null;
     const steps: { label: string; detail: string }[] = [];
     for (const row of rows) {
+      if (typeof row === "string") {
+        const label = clean(row, 60);
+        if (label) steps.push({ label, detail: "" });
+        continue;
+      }
       if (!row || typeof row !== "object") return null;
       const item = row as Record<string, unknown>;
-      const label = clean(item.label, 60);
+      const label = clean(item.label ?? item.title ?? item.step, 60);
       if (!label) return null;
-      steps.push({ label, detail: clean(item.detail, 120) });
+      steps.push({ label, detail: clean(item.detail ?? item.description ?? item.note, 120) });
     }
+    if (steps.length < 2) return null;
     return { kind: "step_flow", title, steps };
   }
 
   return null;
 }
 
-const FENCED_VISUAL = /```[ \t]*(?:visual|chart|diagram|data|json-visual)[ \t]*\r?\n([\s\S]*?)```/gi;
+const FENCED_VISUAL =
+  /```[ \t]*(?:visual|chart|diagram|data|json-visual|json)?[ \t]*\r?\n([\s\S]*?)```/gi;
 const FENCED_SVG = /```[ \t]*(?:svg|html)[ \t]*\r?\n[\s\S]*?```/gi;
 const INLINE_SVG = /<svg\b[\s\S]*?<\/svg\s*>/gi;
 const SVG_OPEN_TAG = /<\/?svg\b[^>]*>/gi;
 const SVG_SELF_CLOSING = /<svg\b[^>]*\/>/gi;
+
+const ORPHAN_LEADIN_LINE =
+  /(?:^|\n)[ \t]*(?:below is|here is|the chart below|the table below|see the visual|side-by-side look|below you(?:'ll| will) find)[^\n]{0,140}(?::|\.)?\s*$/i;
+
+function tryParseJsonWithRepair(raw: string): unknown {
+  const trimmed = raw
+    .trim()
+    .replace(/^\s*(?:visual|json)\s*\r?\n/i, "")
+    .trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const repaired = trimmed
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/,\s*([}\]])/g, "$1");
+    try {
+      return JSON.parse(repaired);
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** Finds balanced `{ ... }` objects that look like visual blocks (contain "kind" or "type"). */
+function extractUnfencedVisualBlocks(input: string): {
+  text: string;
+  blocks: VisualBlock[];
+  hadMalformed: boolean;
+} {
+  const blocks: VisualBlock[] = [];
+  let hadMalformed = false;
+  let out = "";
+  let i = 0;
+
+  while (i < input.length) {
+    const rest = input.slice(i);
+    const labelMatch = rest.match(/^(?:^|\n)[ \t]*(?:visual|json)[ \t]*\r?\n(?=[ \t]*\{)/i);
+    const braceStart =
+      labelMatch !== null
+        ? i + labelMatch[0].length
+        : rest.match(/^[ \t]*\{/) && (i === 0 || input[i - 1] === "\n")
+          ? i + rest.indexOf("{")
+          : -1;
+
+    if (braceStart >= 0) {
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      let end = -1;
+      for (let j = braceStart; j < input.length; j += 1) {
+        const ch = input[j];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (ch === "\\") escaped = true;
+          else if (ch === '"') inString = false;
+          continue;
+        }
+        if (ch === '"') inString = true;
+        else if (ch === "{") depth += 1;
+        else if (ch === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            end = j + 1;
+            break;
+          }
+        }
+      }
+
+      if (end > braceStart) {
+        const candidate = input.slice(braceStart, end);
+        if (/"(?:kind|type|visual)"\s*:/.test(candidate)) {
+          const parsed = tryParseJsonWithRepair(candidate);
+          const valid = validateVisualBlock(parsed);
+          if (valid) {
+            blocks.push(valid);
+          } else {
+            hadMalformed = true;
+            out = out.replace(ORPHAN_LEADIN_LINE, "");
+          }
+          i = end;
+          continue;
+        }
+      } else if (/"(?:kind|type|visual)"\s*:/.test(input.slice(braceStart))) {
+        // Truncated/unclosed JSON visual block at EOF: strip it completely.
+        hadMalformed = true;
+        out = out.replace(ORPHAN_LEADIN_LINE, "");
+        break;
+      }
+    }
+
+    out += input[i];
+    i += 1;
+  }
+
+  return { text: out, blocks, hadMalformed };
+}
 
 /** Removes every raw SVG: chapters never print model-drawn vector clutter. */
 export function stripInlineSvg(markdown: string): string {
@@ -164,27 +362,61 @@ export function stripInlineSvg(markdown: string): string {
 
 /**
  * Pulls validated visual blocks out of the chapter markdown and strips the
- * fences plus any raw SVG. At most one block survives per chapter.
+ * fences, unfenced visual JSON, malformed blocks (plus orphan lead-ins),
+ * and any raw SVG. At most one block survives per chapter.
  */
 export function extractVisualBlocks(markdown: string): {
   markdown: string;
   blocks: VisualBlock[];
 } {
   const blocks: VisualBlock[] = [];
-  const withoutFences = (markdown ?? "").replace(FENCED_VISUAL, (_match, body: string) => {
-    if (blocks.length >= MAX_VISUAL_BLOCKS_PER_CHAPTER) return "";
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(body);
-    } catch {
-      return "";
-    }
-    const block = validateVisualBlock(parsed);
-    if (block) blocks.push(block);
-    return "";
-  });
+  const source = markdown ?? "";
 
-  const cleaned = stripInlineSvg(withoutFences)
+  // 1. Replace fenced visual/json blocks (leave non-visual code fences untouched).
+  let withoutFences = "";
+  let lastIndex = 0;
+  for (const match of source.matchAll(FENCED_VISUAL)) {
+    const start = match.index ?? 0;
+    const full = match[0];
+    const body = match[1] ?? "";
+    const tag = full.slice(3, full.indexOf("\n")).trim().toLowerCase();
+    const looksVisual =
+      tag === "visual" ||
+      tag === "chart" ||
+      tag === "diagram" ||
+      tag === "data" ||
+      tag === "json-visual" ||
+      /"(?:kind|type|visual)"\s*:/.test(body);
+
+    if (!looksVisual) {
+      withoutFences += source.slice(lastIndex, start + full.length);
+      lastIndex = start + full.length;
+      continue;
+    }
+
+    let prefix = source.slice(lastIndex, start);
+    const parsed = tryParseJsonWithRepair(body);
+    const block = validateVisualBlock(parsed);
+    if (block) {
+      if (blocks.length < MAX_VISUAL_BLOCKS_PER_CHAPTER) blocks.push(block);
+    } else {
+      prefix = prefix.replace(ORPHAN_LEADIN_LINE, "");
+    }
+    withoutFences += prefix;
+    lastIndex = start + full.length;
+  }
+  withoutFences += source.slice(lastIndex);
+
+  // 2. Also strip/parse unfenced `visual\n{ ... }` or bare `{ "kind": ... }` blocks.
+  const unfenced = extractUnfencedVisualBlocks(withoutFences);
+  for (const block of unfenced.blocks) {
+    if (blocks.length < MAX_VISUAL_BLOCKS_PER_CHAPTER) blocks.push(block);
+  }
+
+  // 3. Final safety sweep: remove any leftover orphan `visual` marker or raw visual JSON line.
+  const cleaned = stripInlineSvg(unfenced.text)
+    .replace(/^[ \t]*visual[ \t]*$/gim, "")
+    .replace(/^[ \t]*\{[^\n]*"(?:kind|type)"\s*:[^\n]*$/gim, "")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -193,8 +425,6 @@ export function extractVisualBlocks(markdown: string): {
 
 /**
  * Replaces (or adds) the single structured block at the end of the chapter.
- * Existing fences and raw SVG are stripped first, so the chapter never carries
- * two competing visuals.
  */
 export function upsertVisualBlock(markdown: string, block: VisualBlock): string {
   const prose = extractVisualBlocks(markdown).markdown.trimEnd();

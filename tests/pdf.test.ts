@@ -78,7 +78,7 @@ describe("print-grade ebook template", () => {
       expect(html).toContain("Action checklist");
       expect(html).toContain("14-Day Action Tracker");
       expect(html).toContain("Day 14");
-      expect(html).toContain("Sources &amp; References");
+      expect(html).toContain("References &amp; Further Reading");
 
       expect(html).toContain(`href="${SOURCE_URL}"`);
       expect(html).toContain("<table>");
@@ -89,7 +89,7 @@ describe("print-grade ebook template", () => {
       expect(html).toContain("chapter-opener");
       expect(html).toContain("chapter-lede");
       expect(html).toContain("chapter-end");
-      expect(html).toContain("feature-banner");
+      expect(html).not.toContain("feature-typographic");
       expect(html).toContain("callout-grid");
       expect(html).toContain("tracker-grid");
       expect(html).toContain("source-list");
@@ -148,9 +148,8 @@ describe("print-grade ebook template", () => {
     expect(html).not.toContain("alert(1)");
     expect(html).not.toContain("Buffer first");
     expect(html).not.toContain("class=\"framework\"");
-    // A clean typographic divider replaces a missing photo.
-    expect(html).toContain("feature-typographic");
-    expect(html).toContain("A wide editorial banner caption.");
+    // Missing chapter image produces no giant empty box; only the single clean opener renders.
+    expect(html).not.toContain("feature-typographic");
     // The structured JSON block becomes print-perfect HTML/CSS.
     expect(html).toContain('class="vb vb-bar_chart"');
     expect(html).toContain("Weekly buffer");

@@ -233,7 +233,10 @@ export function ExportPanel({ project, chapters, onError, onNotice }: Props) {
       <div className="mt-4 rounded-lg border border-line bg-[#F7F5F1] px-4 py-3 text-xs leading-5 text-muted">
         <strong className="font-semibold text-ink">Why two engines?</strong> Cloudflare Browser Run
         gives a stored, sharable PDF. Browser print is the zero-key guarantee: it uses the same
-        print CSS, opens instantly, and never depends on a third party.
+        print CSS, opens instantly, and never depends on a third party.{" "}
+        <span className="font-medium text-ink">
+          Tip: Uncheck &ldquo;Headers and footers&rdquo; in Print settings if using Browser Print.
+        </span>
       </div>
     </section>
   );

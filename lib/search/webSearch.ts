@@ -132,7 +132,20 @@ export function extractDomain(url: string): string {
   }
 }
 
-/** A real, public, clickable source URL — never a placeholder. */
+const JUNK_SOURCE_PATTERNS: RegExp[] = [
+  /upwork\.com\/freelance-jobs\/apply\//i,
+  /upwork\.com\/freelance-jobs\//i,
+  /fiverr\.com\/categories\//i,
+  /\/(?:login|signin|sign-in|signup|sign-up|register|oauth|auth\/login)(?:[/?#]|$)/i,
+  /^accounts\.google\.com$/i,
+  /^consent\.(?:google|yahoo)\.com$/i,
+  /^t\.co$/i,
+  /^bit\.ly$/i,
+  /^tinyurl\.com$/i,
+  /pinterest\.com\/pin\//i,
+];
+
+/** A real, public, clickable source URL — never a placeholder, job ad, or login wall. */
 export function isRealSourceUrl(url: string): boolean {
   const clean = cleanResultUrl(url);
   if (!clean) return false;
@@ -142,6 +155,9 @@ export function isRealSourceUrl(url: string): boolean {
     if (host === "localhost" || host.endsWith(".local")) return false;
     if (host === "example.com" || host.endsWith(".example.com")) return false;
     if (host.endsWith("duckduckgo.com") && parsed.pathname.startsWith("/l/")) return false;
+    if (JUNK_SOURCE_PATTERNS.some((pattern) => pattern.test(host) || pattern.test(clean))) {
+      return false;
+    }
     return Boolean(parsed.pathname) || Boolean(parsed.search);
   } catch {
     return false;

@@ -19,7 +19,9 @@ export const PROVIDER_IDS: ProviderId[] = [
   "apify",
   "whop",
   "youtube",
-  "pexels",
+  "pollinations",
+  "huggingface",
+  "unsplash",
 ];
 
 export function isProviderId(value: unknown): value is ProviderId {
@@ -103,13 +105,31 @@ export const PROVIDER_UI: ProviderUiMeta[] = [
     freeTier: "$5 free monthly usage",
   },
   {
-    id: "pexels",
-    label: "Pexels",
+    id: "pollinations",
+    label: "Pollinations.ai",
     group: "media",
-    blurb: "Free stock photos and video for Shorts scenes. Optional — clean SVG storyboards work without it.",
-    docsUrl: "https://www.pexels.com/api/",
-    keyPlaceholder: "Pexels API key",
-    freeTier: "200 requests/hour",
+    blurb: "Free AI image generation (flux / zimage / klein). Works keyless or with a free enter.pollinations.ai key.",
+    docsUrl: "https://enter.pollinations.ai",
+    keyPlaceholder: "Optional Pollinations key",
+    freeTier: "Keyless or free key",
+  },
+  {
+    id: "huggingface",
+    label: "Hugging Face Inference",
+    group: "media",
+    blurb: "Free monthly Inference Providers credits for FLUX.1-schnell. Enable 'Inference Providers' permission on your token.",
+    docsUrl: "https://huggingface.co/settings/tokens",
+    keyPlaceholder: "hf_… (enable Inference Providers)",
+    freeTier: "Free monthly credits",
+  },
+  {
+    id: "unsplash",
+    label: "Unsplash",
+    group: "media",
+    blurb: "Optional real editorial stock photography search alongside AI illustrations.",
+    docsUrl: "https://unsplash.com/developers",
+    keyPlaceholder: "Unsplash Access Key",
+    freeTier: "50 requests/hour (Demo)",
   },
   {
     id: "whop",
@@ -149,7 +169,9 @@ const ENV_CREDENTIALS: Record<ProviderId, { key: string[]; account?: string }> =
   apify: { key: ["APIFY_TOKEN"] },
   whop: { key: ["WHOP_API_KEY"] },
   youtube: { key: ["YOUTUBE_API_KEY"] },
-  pexels: { key: ["PEXELS_API_KEY"] },
+  pollinations: { key: ["POLLINATIONS_API_KEY"] },
+  huggingface: { key: ["HUGGINGFACE_API_KEY", "HF_TOKEN"] },
+  unsplash: { key: ["UNSPLASH_ACCESS_KEY"] },
 };
 
 function envCredential(provider: ProviderId): { apiKey: string; accountId: string | null } | null {
@@ -327,6 +349,29 @@ export async function getCloudflareCredential(
   const credential = await resolveCredential(userId, "cloudflare");
   if (!credential?.accountId) return null;
   return { accountId: credential.accountId, apiToken: credential.apiKey };
+}
+
+export async function getImagePoolCredentials(userId: string): Promise<{
+  nvidia: string | null;
+  cloudflare: { accountId: string; apiToken: string } | null;
+  huggingface: string | null;
+  pollinations: string | null;
+  unsplash: string | null;
+}> {
+  const [nvidia, cloudflare, huggingface, pollinations, unsplash] = await Promise.all([
+    resolveCredential(userId, "nvidia"),
+    getCloudflareCredential(userId),
+    resolveCredential(userId, "huggingface"),
+    resolveCredential(userId, "pollinations"),
+    resolveCredential(userId, "unsplash"),
+  ]);
+  return {
+    nvidia: nvidia?.apiKey ?? null,
+    cloudflare,
+    huggingface: huggingface?.apiKey ?? null,
+    pollinations: pollinations?.apiKey ?? null,
+    unsplash: unsplash?.apiKey ?? null,
+  };
 }
 
 export const KEYLESS_BANNER =

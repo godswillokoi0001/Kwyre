@@ -42,6 +42,7 @@ export interface ProjectPatch {
   research?: ResearchPayload | null;
   outline?: EbookOutline | null;
   designTheme?: ThemeId;
+  authorName?: string | null;
   artDirection?: ArtDirection | null;
   visualStyle?: VisualStyleId;
   coverImageUrl?: string | null;

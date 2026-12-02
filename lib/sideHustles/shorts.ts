@@ -17,7 +17,7 @@ export interface ShortScene {
   caption: string;
   visualPrompt: string;
   imageUrl?: string | null;
-  imageSource?: "flux" | "pexels" | "storyboard" | null;
+  imageSource?: "nvidia" | "flux" | "huggingface" | "pollinations" | "unsplash" | "storyboard" | null;
 }
 
 export interface ShortsScript {
@@ -252,37 +252,43 @@ export function buildStoryboardSvg(scene: ShortScene, title: string): string {
 </svg>`;
 }
 
-export interface PexelsPhoto {
+export interface UnsplashPhoto {
   url: string;
   alt: string;
   photographer: string;
 }
 
-export function normalizePexelsPhoto(payload: unknown): PexelsPhoto | null {
+export function normalizeUnsplashPhoto(payload: unknown): UnsplashPhoto | null {
   const record = (payload ?? {}) as Record<string, unknown>;
-  const photos = Array.isArray(record.photos) ? record.photos : [];
-  for (const item of photos) {
+  const results = Array.isArray(record.results) ? record.results : [];
+  for (const item of results) {
     const photo = (item ?? {}) as Record<string, unknown>;
-    const src = (photo.src ?? {}) as Record<string, unknown>;
-    const url = [src.large2x, src.landscape, src.large, src.original].find(
+    const urls = (photo.urls ?? {}) as Record<string, unknown>;
+    const url = [urls.regular, urls.full, urls.small].find(
       (value): value is string => typeof value === "string" && value.startsWith("http"),
     );
     if (!url) continue;
+    const user = (photo.user ?? {}) as Record<string, unknown>;
     return {
       url,
-      alt: typeof photo.alt === "string" ? photo.alt : "",
-      photographer: typeof photo.photographer === "string" ? photo.photographer : "",
+      alt:
+        typeof photo.alt_description === "string"
+          ? photo.alt_description
+          : typeof photo.description === "string"
+            ? photo.description
+            : "",
+      photographer: typeof user.name === "string" ? user.name : "",
     };
   }
   return null;
 }
 
-export async function searchPexels(input: {
+export async function searchUnsplash(input: {
   apiKey: string;
   query: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
-}): Promise<PexelsPhoto | null> {
+}): Promise<UnsplashPhoto | null> {
   const key = (input.apiKey ?? "").trim();
   if (!key) return null;
   const fetchImpl = input.fetchImpl ?? fetch;
@@ -290,17 +296,17 @@ export async function searchPexels(input: {
   const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? 7_000);
   try {
     const res = await fetchImpl(
-      `https://api.pexels.com/v1/search?query=${encodeURIComponent(
+      `https://api.unsplash.com/search/photos?query=${encodeURIComponent(
         input.query,
       )}&orientation=portrait&per_page=1`,
       {
-        headers: { Authorization: key },
+        headers: { Authorization: `Client-ID ${key}`, "Accept-Version": "v1" },
         signal: controller.signal,
         cache: "no-store",
       },
     );
     if (!res.ok) return null;
-    return normalizePexelsPhoto(await res.json());
+    return normalizeUnsplashPhoto(await res.json());
   } catch {
     return null;
   } finally {

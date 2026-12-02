@@ -9,12 +9,13 @@ import {
 import { renderEbookHtml } from "@/lib/pdf/ebookTemplate";
 
 describe("cover generation", () => {
-  it("falls back to a clean typographic cover when Cloudflare is not configured", async () => {
+  it("falls back to a clean typographic cover when no image provider responds", async () => {
     const result = await generateCover({
       title: "Cash & Flow",
       subtitle: "A 14-day system for freelancers",
       theme: "editorial_serif",
       cloudflare: null,
+      includePollinations: false,
     });
 
     // No clip-art SVG: the print template itself becomes a typographic cover.
@@ -24,29 +25,16 @@ describe("cover generation", () => {
     expect(result.note).toContain("typography");
   });
 
-  it("uses a Pexels editorial photo between FLUX and the typographic fallback", async () => {
+  it("uses NVIDIA NIM before Cloudflare FLUX and Pollinations in the cover pool", async () => {
     const calls: string[] = [];
     const fetchImpl = (async (url: string | URL | Request) => {
       const target = String(url);
       calls.push(target);
-      if (target.startsWith("https://api.pexels.com/v1/search")) {
+      if (target.includes("ai.api.nvidia.com")) {
         return new Response(
-          JSON.stringify({
-            photos: [
-              {
-                photographer: "Sam Studio",
-                src: { large2x: "https://images.pexels.com/photos/1/cover.jpg" },
-              },
-            ],
-          }),
+          JSON.stringify({ artifacts: [{ base64: "nvidia-cover-b64" }] }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
-      }
-      if (target.startsWith("https://images.pexels.com/photos/1/cover.jpg")) {
-        return new Response(new Uint8Array([1, 2, 3, 4]), {
-          status: 200,
-          headers: { "content-type": "image/jpeg" },
-        });
       }
       return new Response("no", { status: 404 });
     }) as unknown as typeof fetch;
@@ -56,15 +44,14 @@ describe("cover generation", () => {
       subtitle: "A maker's field guide",
       theme: "editorial_serif",
       niche: "small-batch pottery",
-      cloudflare: null,
-      pexels: "pexels-key",
+      nvidia: "nvapi-test",
+      cloudflare: { accountId: "acct_123", apiToken: "token_123" },
       fetchImpl,
     });
 
-    expect(result.source).toBe("pexels");
-    expect(result.imageUrl.startsWith("data:image/jpeg;base64,")).toBe(true);
-    expect(result.note).toContain("Sam Studio");
-    expect(calls[0]).toContain("api.pexels.com");
+    expect(result.source).toBe("nvidia");
+    expect(result.imageUrl).toBe("data:image/jpeg;base64,nvidia-cover-b64");
+    expect(calls[0]).toContain("ai.api.nvidia.com");
   });
 
   it("returns a FLUX image when Workers AI responds", async () => {

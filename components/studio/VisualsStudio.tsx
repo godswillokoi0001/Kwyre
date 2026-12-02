@@ -1,7 +1,13 @@
 "use client";
 
-import { useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import type { EbookChapter, EbookProject, VisualStyleId } from "@/lib/types";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import type {
+  EbookChapter,
+  EbookProject,
+  VisualAssetSource,
+  VisualStyleId,
+} from "@/lib/types";
+import type { ImageProviderId } from "@/lib/media/imagePool";
 import { extractVisualBlocks, type VisualBlock } from "@/lib/pdf/visualBlocks";
 import {
   VISUAL_BLOCK_TYPES,
@@ -20,7 +26,15 @@ import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
 import { apiJson } from "./shared";
 
 type SlotTarget = { target: "cover" } | { target: "chapter"; chapterIndex: number };
-type SlotSource = "flux" | "pexels" | "upload" | "typographic";
+type SlotSource = VisualAssetSource;
+type ProviderChoice = ImageProviderId | "auto";
+
+interface ProviderStatus {
+  id: string;
+  label: string;
+  configured: boolean;
+  keyless: boolean;
+}
 
 interface SlotPayload {
   target: "cover" | "chapter";
@@ -41,7 +55,7 @@ interface SlotResponse {
   chapter: EbookChapter | null;
 }
 
-interface PexelsPhoto {
+interface UnsplashPhoto {
   id: string;
   thumbUrl: string;
   imageUrl: string;
@@ -49,8 +63,8 @@ interface PexelsPhoto {
   alt: string;
 }
 
-interface PexelsResponse {
-  photos: PexelsPhoto[];
+interface UnsplashResponse {
+  photos: UnsplashPhoto[];
   query: string;
   note?: string | null;
 }
@@ -71,13 +85,24 @@ const BADGE =
 const PILL_OK = "border-[#BFDCCF] bg-accentSoft text-accent";
 const PILL_ERROR = "border-[#E6C9C4] bg-[#FBF0EE] text-[#8C3A2B]";
 
+const PROVIDER_OPTIONS: { id: ProviderChoice; label: string }[] = [
+  { id: "auto", label: "Auto Cascade (NVIDIA → FLUX → HF → Pollinations)" },
+  { id: "nvidia", label: "NVIDIA NIM" },
+  { id: "cloudflare", label: "Cloudflare FLUX" },
+  { id: "huggingface", label: "Hugging Face" },
+  { id: "pollinations", label: "Pollinations" },
+];
+
 function slotKey(target: SlotTarget): string {
   return target.target === "cover" ? "cover" : `chapter-${target.chapterIndex}`;
 }
 
 function badgeFor(source: SlotSource, style: VisualStyleId): string {
   if (source === "flux") return visualStyleMeta(style).badge;
-  if (source === "pexels") return "Pexels";
+  if (source === "nvidia") return "NVIDIA NIM";
+  if (source === "huggingface") return "Hugging Face";
+  if (source === "pollinations") return "Pollinations";
+  if (source === "unsplash") return "Unsplash";
   if (source === "upload") return "Uploaded";
   return "Typographic Only";
 }
@@ -118,14 +143,16 @@ export function VisualsStudio({
   const busyKeyRef = useRef<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [savingStyle, setSavingStyle] = useState(false);
+  const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [status, setStatus] = useState<Record<string, Pill>>({});
   const [styleDrafts, setStyleDrafts] = useState<Record<string, VisualStyleId>>({});
+  const [providerDrafts, setProviderDrafts] = useState<Record<string, ProviderChoice>>({});
   const [promptDrafts, setPromptDrafts] = useState<Record<string, string>>({});
   const [queryDrafts, setQueryDrafts] = useState<Record<string, string>>({});
-  const [pexels, setPexels] = useState<{
+  const [unsplash, setUnsplash] = useState<{
     key: string;
     query: string;
-    photos: PexelsPhoto[];
+    photos: UnsplashPhoto[];
   } | null>(null);
   const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [run, setRun] = useState<{ total: number; done: number } | null>(null);
@@ -134,8 +161,22 @@ export function VisualsStudio({
   const [chartBusy, setChartBusy] = useState<number | null>(null);
   const [chartType, setChartType] = useState<Record<number, VisualBlockType>>({});
   const [chartStatus, setChartStatus] = useState<Record<number, Pill>>({});
+  const [editingChart, setEditingChart] = useState<number | null>(null);
+  const [chartDraft, setChartDraft] = useState<Record<number, string>>({});
 
   const activeDefault = project.visualStyle ?? DEFAULT_VISUAL_STYLE;
+
+  useEffect(() => {
+    let cancelled = false;
+    apiJson<{ providers: ProviderStatus[] }>(`/api/ebooks/${project.id}/visuals/slot`)
+      .then((data) => {
+        if (!cancelled && Array.isArray(data.providers)) setProviders(data.providers);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id]);
 
   function setStatusFor(key: string, next: Pill | null) {
     setStatus((current) => {
@@ -224,6 +265,7 @@ export function VisualsStudio({
         : null;
     const style = styleDrafts[key] ?? chapter?.featureImageStyle ?? activeDefault;
     const customPrompt = (promptDrafts[key] ?? "").trim();
+    const providerOverride = providerDrafts[key] ?? "auto";
 
     busyKeyRef.current = key;
     setBusyKey(key);
@@ -234,6 +276,7 @@ export function VisualsStudio({
         {
           action: "regenerate",
           style,
+          providerOverride,
           ...(customPrompt ? { customPrompt } : {}),
         },
         options.signal,
@@ -243,8 +286,8 @@ export function VisualsStudio({
         tone: data.slot.source === "typographic" ? "error" : "ok",
         text:
           data.slot.source === "typographic"
-            ? data.slot.note || "No image provider responded, so this slot uses a typographic divider."
-            : `${data.slot.badge} saved to this slot only.`,
+            ? data.slot.note || "No image provider responded, so this slot uses a typographic opener."
+            : `${data.slot.badge} (${data.slot.model}) saved to this slot only.`,
       });
       return true;
     } catch (error) {
@@ -261,32 +304,32 @@ export function VisualsStudio({
     }
   }
 
-  async function browsePexels(target: SlotTarget) {
+  async function browseUnsplash(target: SlotTarget) {
     const key = slotKey(target);
     setBusyKey(key);
     setStatusFor(key, null);
     try {
       const query = (queryDrafts[key] ?? "").trim();
-      const data = await apiJson<PexelsResponse>(
+      const data = await apiJson<UnsplashResponse>(
         `/api/ebooks/${project.id}/visuals/slot`,
         {
           method: "POST",
           body: JSON.stringify({
             ...targetFields(target),
-            action: "search_pexels",
-            ...(query ? { pexelsQuery: query } : {}),
+            action: "search_unsplash",
+            ...(query ? { unsplashQuery: query } : {}),
           }),
         },
       );
-      setPexels({ key, query: data.query, photos: data.photos });
+      setUnsplash({ key, query: data.query, photos: data.photos });
       if (data.photos.length === 0) {
         setStatusFor(key, {
           tone: "error",
-          text: data.note || "Pexels returned no photos. Try a broader search.",
+          text: data.note || "Unsplash returned no photos. Try a broader search.",
         });
       }
     } catch (error) {
-      setPexels(null);
+      setUnsplash(null);
       setStatusFor(key, {
         tone: "error",
         text: error instanceof Error ? error.message : String(error),
@@ -296,22 +339,22 @@ export function VisualsStudio({
     }
   }
 
-  async function pickPexels(target: SlotTarget, photo: PexelsPhoto) {
+  async function pickUnsplash(target: SlotTarget, photo: UnsplashPhoto) {
     const key = slotKey(target);
     setBusyKey(key);
     setStatusFor(key, null);
     try {
       const data = await postSlot(target, {
-        action: "select_pexels",
-        pexelsPhotoUrl: photo.imageUrl,
+        action: "pick_unsplash",
+        unsplashPhotoUrl: photo.imageUrl,
       });
       applySlot(data);
-      setPexels(null);
+      setUnsplash(null);
       setStatusFor(key, {
         tone: "ok",
         text: photo.photographer
-          ? `Pexels photo by ${photo.photographer}, converted for print.`
-          : "Pexels photo converted for print.",
+          ? `Unsplash photo by ${photo.photographer}, converted for print.`
+          : "Unsplash photo converted for print.",
       });
     } catch (error) {
       setStatusFor(key, {
@@ -364,7 +407,7 @@ export function VisualsStudio({
       applySlot(data);
       setStatusFor(key, {
         tone: "ok",
-        text: "Switched this slot to a minimal typographic divider. Other chapters are untouched.",
+        text: "Switched this slot to a clean typographic opener. Other chapters are untouched.",
       });
     } catch (error) {
       setStatusFor(key, {
@@ -380,6 +423,7 @@ export function VisualsStudio({
     chapterIndex: number,
     action: "regenerate" | "update" | "remove",
     blockType?: VisualBlockType,
+    visualBlock?: unknown,
   ) {
     setChartBusy(chapterIndex);
     setChartStatusFor(chapterIndex, null);
@@ -392,6 +436,7 @@ export function VisualsStudio({
             chapterIndex,
             action,
             ...(blockType ? { blockType } : {}),
+            ...(visualBlock !== undefined ? { visualBlock } : {}),
           }),
         },
       );
@@ -402,6 +447,7 @@ export function VisualsStudio({
             : chapter,
         ),
       );
+      setEditingChart((current) => (current === chapterIndex ? null : current));
       onRefreshPreview();
       setChartStatusFor(chapterIndex, {
         tone: "ok",
@@ -414,6 +460,19 @@ export function VisualsStudio({
       });
     } finally {
       setChartBusy((current) => (current === chapterIndex ? null : current));
+    }
+  }
+
+  async function saveEditedChart(chapterIndex: number) {
+    const raw = chartDraft[chapterIndex] ?? "";
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      await updateBlock(chapterIndex, "update", undefined, parsed);
+    } catch {
+      setChartStatusFor(chapterIndex, {
+        tone: "error",
+        text: "Chart JSON is invalid. Fix the JSON syntax and save again.",
+      });
     }
   }
 
@@ -464,7 +523,7 @@ export function VisualsStudio({
         ? `Slot ${Math.min(run.done + 1, run.total)} of ${run.total}`
         : "Art-directing visuals",
       detail:
-        "Each slot is generated in its own request, so a slow provider never runs the whole book into the Vercel timeout.",
+        "Each slot cascades across NVIDIA NIM → Cloudflare FLUX → Hugging Face → Pollinations.",
       expectedSeconds: 20,
     },
   ];
@@ -482,11 +541,12 @@ export function VisualsStudio({
         ? null
         : chapter?.featureImageStyle ?? null;
     const style = styleDrafts[key] ?? storedStyle ?? activeDefault;
+    const providerChoice = providerDrafts[key] ?? "auto";
     const inferred: SlotSource = target.target === "cover"
       ? project.coverImageSource ??
-        (imageUrl ? (imageUrl.startsWith("http") ? "pexels" : "flux") : "typographic")
+        (imageUrl ? (imageUrl.startsWith("http") ? "unsplash" : "flux") : "typographic")
       : chapter?.featureImageSource ??
-        (imageUrl ? (imageUrl.startsWith("http") ? "pexels" : "flux") : "typographic");
+        (imageUrl ? (imageUrl.startsWith("http") ? "unsplash" : "flux") : "typographic");
     const caption =
       target.target === "cover"
         ? project.outline?.subtitle || "Cover artwork"
@@ -550,10 +610,10 @@ export function VisualsStudio({
               <button
                 type="button"
                 className="btn-secondary btn-sm min-h-11"
-                onClick={() => void browsePexels(target)}
+                onClick={() => void browseUnsplash(target)}
                 disabled={busyKey !== null || run !== null}
               >
-                Pick Pexels Photo
+                Pick Unsplash Photo
               </button>
               <button
                 type="button"
@@ -593,28 +653,49 @@ export function VisualsStudio({
 
         <details className="mt-2 rounded-lg border border-line bg-white">
           <summary className="flex min-h-11 cursor-pointer items-center px-3 text-xs font-semibold">
-            Customize prompt
+            Customize prompt, style &amp; provider
           </summary>
           <div className="space-y-2 border-t border-line p-3">
-            <label className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-              Style
-              <select
-                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-white px-2.5 text-sm font-normal normal-case tracking-normal text-ink"
-                value={style}
-                onChange={(event) =>
-                  setStyleDrafts((current) => ({
-                    ...current,
-                    [key]: event.target.value as VisualStyleId,
-                  }))
-                }
-              >
-                {VISUAL_STYLES.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                Style
+                <select
+                  className="mt-1 min-h-11 w-full rounded-lg border border-line bg-white px-2.5 text-sm font-normal normal-case tracking-normal text-ink"
+                  value={style}
+                  onChange={(event) =>
+                    setStyleDrafts((current) => ({
+                      ...current,
+                      [key]: event.target.value as VisualStyleId,
+                    }))
+                  }
+                >
+                  {VISUAL_STYLES.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                Provider override
+                <select
+                  className="mt-1 min-h-11 w-full rounded-lg border border-line bg-white px-2.5 text-sm font-normal normal-case tracking-normal text-ink"
+                  value={providerChoice}
+                  onChange={(event) =>
+                    setProviderDrafts((current) => ({
+                      ...current,
+                      [key]: event.target.value as ProviderChoice,
+                    }))
+                  }
+                >
+                  {PROVIDER_OPTIONS.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
             <label className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               Prompt
               <textarea
@@ -635,7 +716,7 @@ export function VisualsStudio({
               />
             </label>
             <label className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-              Pexels search
+              Unsplash search
               <input
                 type="text"
                 className="mt-1 min-h-11 w-full rounded-lg border border-line bg-white px-2.5 text-sm font-normal normal-case tracking-normal text-ink"
@@ -663,33 +744,33 @@ export function VisualsStudio({
           </p>
         ) : null}
 
-        {pexels?.key === key ? (
+        {unsplash?.key === key ? (
           <div className="mt-2 rounded-lg border border-line bg-white p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="min-w-0 truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-                Pexels · {pexels.query}
+                Unsplash · {unsplash.query}
               </p>
               <button
                 type="button"
                 className="text-[11px] font-semibold text-muted"
-                onClick={() => setPexels(null)}
+                onClick={() => setUnsplash(null)}
               >
                 Close
               </button>
             </div>
-            {pexels.photos.length === 0 ? (
+            {unsplash.photos.length === 0 ? (
               <p className="mt-2 text-[11px] text-muted">
-                No photos matched. Change the Pexels search and try again.
+                No photos matched. Change the Unsplash search and try again.
               </p>
             ) : (
               <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-                {pexels.photos.map((photo) => (
+                {unsplash.photos.map((photo) => (
                   <button
                     key={photo.id}
                     type="button"
                     className="relative aspect-square min-h-11 overflow-hidden rounded-md border border-line"
                     title={photo.photographer ?? photo.alt}
-                    onClick={() => void pickPexels(target, photo)}
+                    onClick={() => void pickUnsplash(target, photo)}
                     disabled={busyKey !== null}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -699,7 +780,7 @@ export function VisualsStudio({
                       className="h-full w-full object-cover"
                     />
                     <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 py-0.5 text-[9px] text-white">
-                      {photo.photographer ?? "Pexels"}
+                      {photo.photographer ?? "Unsplash"}
                     </span>
                   </button>
                 ))}
@@ -760,17 +841,60 @@ export function VisualsStudio({
                       : "Add Chart"}
                 </button>
                 {currentBlock ? (
-                  <button
-                    type="button"
-                    className="btn-secondary btn-sm min-h-11"
-                    onClick={() => void updateBlock(target.chapterIndex, "remove")}
-                    disabled={chartBusy === target.chapterIndex || busyKey !== null}
-                  >
-                    Hide Chart
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm min-h-11"
+                      onClick={() => {
+                        if (editingChart === target.chapterIndex) {
+                          setEditingChart(null);
+                        } else {
+                          setChartDraft((prev) => ({
+                            ...prev,
+                            [target.chapterIndex]: JSON.stringify(currentBlock, null, 2),
+                          }));
+                          setEditingChart(target.chapterIndex);
+                        }
+                      }}
+                      disabled={chartBusy === target.chapterIndex || busyKey !== null}
+                    >
+                      {editingChart === target.chapterIndex ? "Close Editor" : "Edit Chart"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm min-h-11"
+                      onClick={() => void updateBlock(target.chapterIndex, "remove")}
+                      disabled={chartBusy === target.chapterIndex || busyKey !== null}
+                    >
+                      Hide Chart
+                    </button>
+                  </>
                 ) : null}
               </div>
             </div>
+            {editingChart === target.chapterIndex ? (
+              <div className="mt-2 space-y-2 border-t border-line pt-2">
+                <textarea
+                  rows={6}
+                  className="w-full rounded-lg border border-line bg-[#FAF9F7] p-2 font-mono text-xs text-ink"
+                  value={chartDraft[target.chapterIndex] ?? ""}
+                  onChange={(event) =>
+                    setChartDraft((prev) => ({
+                      ...prev,
+                      [target.chapterIndex]: event.target.value,
+                    }))
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn-primary btn-sm min-h-11"
+                  onClick={() => void saveEditedChart(target.chapterIndex)}
+                  disabled={chartBusy === target.chapterIndex}
+                >
+                  Save Chart Changes
+                </button>
+              </div>
+            ) : null}
             {chartStatus[target.chapterIndex] ? (
               <p
                 className={cn(
@@ -793,9 +917,9 @@ export function VisualsStudio({
         <div className="min-w-0">
           <p className="text-sm font-semibold">Visuals &amp; illustrations studio</p>
           <p className="mt-1 max-w-[62ch] text-xs leading-5 text-muted">
-            One cover and one banner per chapter, each editable on its own. Regenerate touches
-            only the slot you choose; Pexels photos are converted for print and uploads are
-            resized so the PDF stays fast.
+            One cover and one banner per chapter, each editable on its own. Regenerate cascades
+            across NVIDIA NIM → Cloudflare FLUX → Hugging Face → Pollinations, or pick Unsplash
+            stock or upload your own.
           </p>
         </div>
         <button
@@ -806,6 +930,35 @@ export function VisualsStudio({
           Refresh preview
         </button>
       </div>
+
+      {providers.length > 0 ? (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {providers.map((provider) => (
+            <span
+              key={provider.id}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold",
+                provider.configured
+                  ? "border-[#BFDCCF] bg-accentSoft text-accent"
+                  : "border-line bg-[#F7F5F1] text-muted",
+              )}
+            >
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  provider.configured ? "bg-accent" : "bg-[#C9C4BA]",
+                )}
+              />
+              {provider.label}:{" "}
+              {provider.keyless
+                ? "Keyless Ready"
+                : provider.configured
+                  ? "Ready"
+                  : "Optional"}
+            </span>
+          ))}
+        </div>
+      ) : null}
 
       <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
         <label className="block min-w-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
@@ -846,8 +999,8 @@ export function VisualsStudio({
         </div>
       </div>
       <p className="mt-2 text-[11px] leading-4 text-muted">
-        {visualStyleMeta(activeDefault).blurb} · Each slot is a separate request, so one slow
-        provider cannot time out the whole book.
+        {visualStyleMeta(activeDefault).blurb} · Each slot runs independently and updates the live
+        PDF preview immediately.
       </p>
 
       <LiveActionLoader

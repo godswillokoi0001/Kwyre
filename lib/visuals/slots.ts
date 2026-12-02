@@ -9,8 +9,12 @@ import type {
 } from "@/lib/types";
 import { decodeDataUrl } from "@/lib/sideHustles/media";
 import { truncate } from "@/lib/text";
-import { FLUX_MODEL, requestFluxImage } from "@/lib/cover/cover";
-import { searchPexelsPhoto } from "./pexels";
+import {
+  generateImageFromPool,
+  imageProviderLabel,
+  type ImagePoolCredentials,
+  type ImageProviderId,
+} from "@/lib/media/imagePool";
 import type { WorkspaceStore } from "@/lib/store/types";
 import { isVisualStyleId, visualStyleMeta } from "./styles";
 
@@ -29,10 +33,6 @@ export interface SlotArtwork {
   errors: string[];
 }
 
-/**
- * Cloudflare's FLUX prompt window is small; anything past it is truncated by
- * the API and the last instruction (the no-text guard) is the first to go.
- */
 export const MAX_FLUX_PROMPT_CHARS = 2_000;
 
 const NO_TEXT_GUARD =
@@ -89,7 +89,7 @@ export function buildVisualPrompt(input: SlotPromptInput): string {
       custom ||
       `Cover artwork for a practical guide titled "${cleanText(input.bookTitle, 120)}"${
         deck ? `, subtitled "${deck}"` : ""
-      }, about ${subject}. One evocative scene that promises the transformation inside, composed for a square crop with breathing room for live HTML title typography.`;
+      }, about ${subject}. One evocative scene that promises the transformation inside, composed with generous breathing room for live HTML title typography.`;
   } else {
     const chapter = input.chapter;
     scene =
@@ -103,14 +103,13 @@ export function buildVisualPrompt(input: SlotPromptInput): string {
       )}.`;
   }
 
-  // A typed prompt still needs the book's subject attached, or the model has
-  // no idea what the scene belongs to.
   const context = custom ? ` Part of a practical guide about ${subject}.` : "";
+  const crop = input.target === "cover" ? "portrait 3:4 composition" : "wide 16:9 composition";
 
   return `${meta.direction} ${scene}${context} ${paletteHint(
     input.theme,
     input.artDirection,
-  )}. Publication-ready color and tonal range, square 1:1 composition. ${meta.negative} ${NO_TEXT_GUARD}`.slice(
+  )}. Publication-ready color and tonal range, ${crop}. ${meta.negative} ${NO_TEXT_GUARD}`.slice(
     0,
     MAX_FLUX_PROMPT_CHARS,
   );
@@ -118,7 +117,10 @@ export function buildVisualPrompt(input: SlotPromptInput): string {
 
 export function slotSourceBadge(source: SlotSource, style: VisualStyleId): string {
   if (source === "flux") return visualStyleMeta(style).badge;
-  if (source === "pexels") return "Pexels";
+  if (source === "nvidia") return "NVIDIA NIM";
+  if (source === "huggingface") return "Hugging Face";
+  if (source === "pollinations") return "Pollinations";
+  if (source === "unsplash") return "Unsplash";
   if (source === "upload") return "Uploaded";
   return "Typographic Only";
 }
@@ -149,15 +151,15 @@ export function sanitizeSlotImageValue(value: unknown): string | null {
   return null;
 }
 
-function isPexelsHost(host: string): boolean {
-  return host === "images.pexels.com" || host.endsWith(".pexels.com");
+function isUnsplashHost(host: string): boolean {
+  return host === "images.unsplash.com" || host === "plus.unsplash.com" || host.endsWith(".unsplash.com");
 }
 
-export function isPexelsImageUrl(value: unknown): value is string {
+export function isUnsplashImageUrl(value: unknown): value is string {
   if (typeof value !== "string") return false;
   try {
     const url = new URL(value.trim());
-    return url.protocol === "https:" && isPexelsHost(url.hostname);
+    return url.protocol === "https:" && isUnsplashHost(url.hostname);
   } catch {
     return false;
   }
@@ -201,7 +203,7 @@ export async function normalizeUploadedImage(dataUrl: unknown): Promise<string> 
   return convertImageBuffer(decoded.buffer);
 }
 
-export interface PexelsChoice {
+export interface UnsplashChoice {
   id: string;
   thumbUrl: string;
   imageUrl: string;
@@ -209,35 +211,33 @@ export interface PexelsChoice {
   alt: string;
 }
 
-interface PexelsApiPhoto {
-  id?: number | string;
-  photographer?: string;
-  alt?: string;
-  src?: {
-    medium?: string;
-    large?: string;
-    large2x?: string;
-    original?: string;
-    landscape?: string;
-    portrait?: string;
+interface UnsplashApiPhoto {
+  id?: string;
+  alt_description?: string | null;
+  description?: string | null;
+  user?: { name?: string | null } | null;
+  urls?: {
+    small?: string;
+    regular?: string;
+    full?: string;
   };
 }
 
-/** Six clickable thumbnails so the user picks the exact real photo. */
-export async function searchPexelsChoices(input: {
+/** Six clickable thumbnails so the user picks the exact real Unsplash photo. */
+export async function searchUnsplashChoices(input: {
   apiKey: string | null;
   query: string;
   orientation?: "landscape" | "portrait";
   limit?: number;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
-}): Promise<{ configured: boolean; photos: PexelsChoice[]; error?: string }> {
+}): Promise<{ configured: boolean; photos: UnsplashChoice[]; error?: string }> {
   const apiKey = (input.apiKey ?? "").trim();
   if (!apiKey) {
     return {
       configured: false,
       photos: [],
-      error: "Add a Pexels API key in Settings to browse real stock photos.",
+      error: "Add an Unsplash Access Key in Settings → Media & PDF to browse real stock photos.",
     };
   }
   const fetchImpl = input.fetchImpl ?? fetch;
@@ -248,11 +248,14 @@ export async function searchPexelsChoices(input: {
       query: cleanText(input.query, 120) || "editorial still life natural light",
       per_page: String(Math.min(6, Math.max(1, input.limit ?? 6))),
       orientation: input.orientation ?? "landscape",
-      size: "large",
     });
-    const res = await fetchImpl(`https://api.pexels.com/v1/search?${params.toString()}`, {
+    const res = await fetchImpl(`https://api.unsplash.com/search/photos?${params.toString()}`, {
       method: "GET",
-      headers: { Authorization: apiKey, Accept: "application/json" },
+      headers: {
+        Authorization: `Client-ID ${apiKey}`,
+        "Accept-Version": "v1",
+        Accept: "application/json",
+      },
       signal: controller.signal,
       cache: "no-store",
     });
@@ -260,21 +263,23 @@ export async function searchPexelsChoices(input: {
       return {
         configured: true,
         photos: [],
-        error: `Pexels search failed (HTTP ${res.status}). Check the saved Pexels key.`,
+        error: `Unsplash search failed (HTTP ${res.status}). Check your Unsplash Access Key.`,
       };
     }
-    const data = (await res.json()) as { photos?: PexelsApiPhoto[] };
-    const photos: PexelsChoice[] = [];
-    for (const photo of data.photos ?? []) {
-      const full = photo.src?.large2x ?? photo.src?.large ?? photo.src?.original ?? "";
-      const thumb = photo.src?.medium ?? photo.src?.large ?? full;
-      if (!isPexelsImageUrl(full) || !isPexelsImageUrl(thumb)) continue;
+    const data = (await res.json()) as { results?: UnsplashApiPhoto[] };
+    const photos: UnsplashChoice[] = [];
+    for (const photo of data.results ?? []) {
+      const full = photo.urls?.regular ?? photo.urls?.full ?? "";
+      const thumb = photo.urls?.small ?? photo.urls?.regular ?? full;
+      if (!isUnsplashImageUrl(full) || !isUnsplashImageUrl(thumb)) continue;
       photos.push({
         id: String(photo.id ?? photos.length),
         thumbUrl: thumb,
         imageUrl: full,
-        photographer: cleanText(photo.photographer, 80) || null,
-        alt: cleanText(photo.alt, 140) || "Pexels editorial photo",
+        photographer: cleanText(photo.user?.name ?? "", 80) || null,
+        alt:
+          cleanText(photo.alt_description ?? photo.description ?? "", 140) ||
+          "Unsplash editorial photo",
       });
       if (photos.length >= 6) break;
     }
@@ -282,7 +287,7 @@ export async function searchPexelsChoices(input: {
       return {
         configured: true,
         photos,
-        error: "Pexels returned no usable photos for that search. Try a broader query.",
+        error: "Unsplash returned no usable photos for that search. Try a broader query.",
       };
     }
     return { configured: true, photos };
@@ -290,20 +295,20 @@ export async function searchPexelsChoices(input: {
     return {
       configured: true,
       photos: [],
-      error: `Pexels search failed: ${error instanceof Error ? error.message : String(error)}`,
+      error: `Unsplash search failed: ${error instanceof Error ? error.message : String(error)}`,
     };
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** Downloads the picked Pexels photo and converts it for PDF print. */
-export async function downloadPexelsImage(
+/** Downloads the picked Unsplash photo and converts it for PDF print. */
+export async function downloadUnsplashImage(
   imageUrl: unknown,
   fetchImpl: typeof fetch = fetch,
 ): Promise<string> {
-  if (!isPexelsImageUrl(imageUrl)) {
-    throw new Error("Choose a photo from the Pexels results.");
+  if (!isUnsplashImageUrl(imageUrl)) {
+    throw new Error("Choose a photo from the Unsplash results.");
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
@@ -314,14 +319,14 @@ export async function downloadPexelsImage(
       signal: controller.signal,
       cache: "no-store",
     });
-    if (!res.ok) throw new Error(`That Pexels photo could not be downloaded (HTTP ${res.status}).`);
+    if (!res.ok) throw new Error(`That Unsplash photo could not be downloaded (HTTP ${res.status}).`);
     const type = (res.headers.get("content-type") ?? "").split(";")[0].trim();
     if (type && !/^image\/(?:jpeg|jpg|png|webp)$/i.test(type)) {
-      throw new Error("That Pexels file is not a print-ready image.");
+      throw new Error("That Unsplash file is not a print-ready image.");
     }
     const bytes = Buffer.from(await res.arrayBuffer());
     if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMAGE_BYTES) {
-      throw new Error("That Pexels photo is empty or too large to print cleanly.");
+      throw new Error("That Unsplash photo is empty or too large to print cleanly.");
     }
     return convertImageBuffer(bytes);
   } finally {
@@ -333,69 +338,50 @@ export interface SlotArtworkInput {
   prompt: string;
   caption: string;
   style: VisualStyleId;
-  cloudflare: { accountId: string; apiToken: string } | null;
-  pexels: string | null;
-  pexelsQuery?: string;
+  credentials?: ImagePoolCredentials;
+  /** Backwards-compatible field when callers only pass cloudflare. */
+  cloudflare?: { accountId: string; apiToken: string } | null;
+  providerOverride?: ImageProviderId | "auto" | null;
+  includePollinations?: boolean;
   orientation?: "landscape" | "portrait";
   fetchImpl?: typeof fetch;
 }
 
 /**
- * One slot's art chain: Cloudflare FLUX → Pexels photo → a clean typographic
- * divider. Exactly like the book pass, so a missing key never hard-fails.
+ * One slot's art chain: NVIDIA NIM -> Cloudflare FLUX -> Hugging Face ->
+ * Pollinations -> a clean typographic divider.
  */
 export async function generateSlotArtwork(input: SlotArtworkInput): Promise<SlotArtwork> {
   const caption = truncate(input.caption || "", 150);
-  const errors: string[] = [];
+  const credentials: ImagePoolCredentials = {
+    ...(input.credentials ?? {}),
+    cloudflare: input.credentials?.cloudflare ?? input.cloudflare ?? null,
+  };
+  const width = input.orientation === "portrait" ? 1024 : 1280;
+  const height = input.orientation === "portrait" ? 1280 : 720;
 
-  if (input.cloudflare) {
-    const result = await requestFluxImage({
-      prompt: input.prompt,
-      cloudflare: input.cloudflare,
-      fetchImpl: input.fetchImpl,
-    });
-    if (result.imageUrl) {
-      return {
-        imageUrl: result.imageUrl,
-        source: "flux",
-        model: FLUX_MODEL,
-        caption,
-        errors,
-      };
-    }
-    if (result.error) errors.push(result.error);
-  }
+  const result = await generateImageFromPool({
+    prompt: input.prompt,
+    width,
+    height,
+    credentials,
+    providerOverride: input.providerOverride,
+    includePollinations: input.includePollinations,
+    fetchImpl: input.fetchImpl,
+  });
 
-  if (input.pexels?.trim()) {
-    const photo = await searchPexelsPhoto({
-      apiKey: input.pexels,
-      query:
-        cleanText(input.pexelsQuery, 110) ||
-        (input.orientation === "portrait"
-          ? "editorial still life natural light"
-          : "editorial photography natural light"),
-      orientation: input.orientation ?? "landscape",
-      fetchImpl: input.fetchImpl,
-    });
-    if (photo.imageUrl) {
-      let imageUrl = photo.imageUrl;
-      try {
-        imageUrl = await normalizeUploadedImage(photo.imageUrl);
-      } catch {
-        // A photo that sharp cannot read still prints as the original data URL.
-      }
-      return {
-        imageUrl,
-        source: "pexels",
-        model: "pexels-editorial-photo",
-        caption,
-        note: photo.photographer
-          ? `Pexels editorial photo by ${photo.photographer}.`
-          : "Pexels editorial photo.",
-        errors,
-      };
-    }
-    if (photo.error) errors.push(photo.error);
+  if (result.imageUrl && result.source) {
+    return {
+      imageUrl: result.imageUrl,
+      source: result.source,
+      model: result.model ?? result.provider ?? "image-pool",
+      caption,
+      note:
+        result.errors.length > 0
+          ? `Generated via ${imageProviderLabel(result.source)} after failover.`
+          : undefined,
+      errors: result.errors,
+    };
   }
 
   return {
@@ -404,10 +390,10 @@ export async function generateSlotArtwork(input: SlotArtworkInput): Promise<Slot
     model: "typographic-divider",
     caption,
     note:
-      errors.length > 0
-        ? errors.join(" ")
-        : "Clean typographic divider: no photo provider is available for this slot.",
-    errors,
+      result.errors.length > 0
+        ? result.errors.join(" ")
+        : "Clean typographic opener: no image provider responded for this slot.",
+    errors: result.errors,
   };
 }
 

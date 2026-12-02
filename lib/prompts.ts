@@ -127,7 +127,9 @@ HARD RULES
 - Open with the work, not with an announcement. Never restate the chapter title or explain what the chapter will cover.
 - Do not end with a summary, a motivational send-off, or a formulaic bridge. Stop on the last concrete action or decision.
 - Never invent statistics, studies, quotes, prices, or URLs.
-- Cite only the verified sources provided, as inline markdown links: [short label](exact url). If no source fits, cite nothing.
+- Cite only the verified sources provided, as inline markdown links: [short label](exact url) integrated naturally into sentences. Never slam a bare website name onto the end of a sentence without punctuation. If no source fits, cite nothing.
+- Never write LaTeX math ($...$ or \$). Write currency directly as $250 and percentages as 25%.
+- Never leave uppercase bracket placeholders like [INSERT OFFER] or [INSERT SNIPPET] in prose; give concrete examples or use clean template blocks with {{merge_tag}} placeholders.
 - No phrases from this banned list: ${BANNED_PHRASES.join(", ")}.
 - Use markdown: ## subheads, short lists, at least one table or checklist where it genuinely helps.
 - At most one structured visual block per chapter, as fenced JSON labelled visual. Never write raw <svg> or any hand-drawn SVG markup at all.
@@ -141,6 +143,7 @@ export function buildChapterPrompt(input: {
   corePromise: string;
   theme: ThemeId;
   previousChapters: string[];
+  consistencySheet?: string;
   sources: VerifiedSource[];
   researchNotes?: string;
 }): string {
@@ -159,6 +162,7 @@ REQUIRED TAKEAWAYS: ${chapter.key_takeaways.join(" | ")}
 REQUIRED ACTIONS: ${chapter.action_checklist.join(" | ")}
 ${next ? `NEXT CHAPTER (context only — do not announce, preview, or summarize it): ${next.title}` : "This is the final chapter: close with the 14-day execution rhythm."}
 ${input.previousChapters.length > 0 ? `ALREADY WRITTEN: ${input.previousChapters.join(" | ")} — do not repeat their content.` : "This is the first chapter: start with the first action immediately."}
+${input.consistencySheet ? `\nBOOK CONSISTENCY SHEET (do not contradict these rules, timings, thresholds, or tool names):\n${input.consistencySheet}` : ""}
 
 VERIFIED SOURCES YOU MAY CITE:
 ${input.sources.map((source) => `- ${truncate(source.title, 120)} — ${source.url}`).join("\n") || "(none — cite nothing)"}

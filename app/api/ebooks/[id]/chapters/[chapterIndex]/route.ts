@@ -4,6 +4,7 @@ import { countWords } from "@/lib/text";
 import type { Citation } from "@/lib/types";
 import type { ChapterPatch } from "@/lib/store/types";
 import { extractCitations, stripUnknownLinks } from "@/lib/citations";
+import { sanitizeChapterProse } from "@/lib/ebooks/sanitizeChapter";
 import { extractVisualBlocks } from "@/lib/pdf/visualBlocks";
 
 export const runtime = "nodejs";
@@ -46,7 +47,7 @@ export async function PATCH(
     patch.summary = body.summary.trim().slice(0, 320);
   }
   if (typeof body.contentMarkdown === "string") {
-    const extracted = extractVisualBlocks(body.contentMarkdown);
+    const extracted = extractVisualBlocks(sanitizeChapterProse(body.contentMarkdown));
     const markdown = stripUnknownLinks(extracted.markdown, idea?.verified_sources ?? []);
     const citations: Citation[] = extractCitations(
       markdown,
