@@ -4,7 +4,7 @@ import { countWords } from "@/lib/text";
 import type { Citation } from "@/lib/types";
 import type { ChapterPatch } from "@/lib/store/types";
 import { extractCitations, stripUnknownLinks } from "@/lib/citations";
-import { extractVisualSvg } from "@/lib/svg/sanitizeSvg";
+import { extractVisualBlocks } from "@/lib/pdf/visualBlocks";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,7 +46,7 @@ export async function PATCH(
     patch.summary = body.summary.trim().slice(0, 320);
   }
   if (typeof body.contentMarkdown === "string") {
-    const extracted = extractVisualSvg(body.contentMarkdown);
+    const extracted = extractVisualBlocks(body.contentMarkdown);
     const markdown = stripUnknownLinks(extracted.markdown, idea?.verified_sources ?? []);
     const citations: Citation[] = extractCitations(
       markdown,
@@ -54,7 +54,8 @@ export async function PATCH(
     );
     patch.contentMarkdown = markdown;
     patch.citations = citations;
-    if (extracted.visualSvg) patch.visualSvg = extracted.visualSvg;
+    // Visual blocks live inline in the markdown; raw SVG is never stored again.
+    patch.visualSvg = null;
   }
 
   const chapter = await store.updateChapter(auth.viewer.userId, id, index, patch);

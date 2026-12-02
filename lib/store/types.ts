@@ -1,4 +1,5 @@
 import type {
+  ArtDirection,
   CreatorContactStatus,
   CreatorEmailType,
   CreatorLead,
@@ -39,6 +40,7 @@ export interface ProjectPatch {
   research?: ResearchPayload | null;
   outline?: EbookOutline | null;
   designTheme?: ThemeId;
+  artDirection?: ArtDirection | null;
   coverImageUrl?: string | null;
   pdfStoragePath?: string | null;
   pdfPublicUrl?: string | null;

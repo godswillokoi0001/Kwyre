@@ -1,8 +1,15 @@
 "use client";
 
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import type { EbookChapter, EbookProject } from "@/lib/types";
+import type { ArtDirectionInput, EbookChapter, EbookProject } from "@/lib/types";
 import { THEMES } from "@/lib/types";
+import {
+  ART_DIRECTION_PRESETS,
+  TOPIC_LABELS,
+  autoArtDirection,
+  contrastReport,
+} from "@/lib/pdf/artDirection";
+import { extractVisualBlocks } from "@/lib/pdf/visualBlocks";
 import {
   COVER_LAYOUTS,
   coverLayoutStorageKey,
@@ -58,8 +65,8 @@ const DESIGN_STAGES: Record<"theme" | "cover" | "visuals", ProgressStage[]> = {
     },
     {
       key: "visual-art",
-      label: "Generating AI artwork with SVG fallback…",
-      detail: "Every visual falls back to theme-matched artwork at $0.",
+      label: "Generating editorial photography…",
+      detail: "Cloudflare FLUX first, then Pexels, then a clean typographic divider.",
       expectedSeconds: 22,
     },
     {
@@ -81,19 +88,22 @@ interface Props {
   onDone: () => void;
 }
 
+type VisualSource = "flux" | "pexels" | "typographic";
+
 interface VisualResponse {
-  cover: { imageUrl: string; source: "flux" | "svg"; model: string; note?: string };
+  cover: { imageUrl: string; source: VisualSource; model: string; note?: string };
   features: {
     chapterIndex: number;
     imageUrl: string;
     caption: string;
-    source: "flux" | "svg";
+    source: VisualSource;
     model: string;
     note?: string;
   }[];
   project: EbookProject;
   chapters: EbookChapter[];
-  engine: "cloudflare-flux" | "svg-fallback";
+  engine: "cloudflare-flux" | "pexels-photo" | "typographic";
+  counts?: { flux: number; pexels: number; typographic: number };
 }
 
 export function DesignPanel({
@@ -106,6 +116,7 @@ export function DesignPanel({
   onDone,
 }: Props) {
   const [busy, setBusy] = useState<"theme" | "cover" | "visuals" | null>(null);
+  const [paletteBusy, setPaletteBusy] = useState(false);
   const [previewKey, setPreviewKey] = useState(0);
   const [coverNote, setCoverNote] = useState<string | null>(null);
   const [coverLayout, setCoverLayout] = useState<CoverLayoutId>("stripe_press");
@@ -116,7 +127,21 @@ export function DesignPanel({
   }, [project.id]);
 
   const featured = chapters.filter((chapter) => chapter.featureImageUrl);
-  const frameworks = chapters.filter((chapter) => chapter.visualSvg).length;
+  const visualBlocks = chapters.reduce(
+    (sum, chapter) => sum + extractVisualBlocks(chapter.contentMarkdown).blocks.length,
+    0,
+  );
+  const topicText = [
+    project.outline?.title,
+    project.outline?.subtitle,
+    project.selectedTopic,
+    project.nicheQuery,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const art = project.artDirection ?? autoArtDirection(topicText);
+  const report = contrastReport(art.palette);
+  const autoMatched = project.artDirection?.mode !== "preset";
 
   async function chooseTheme(theme: EbookProject["designTheme"]) {
     if (theme === project.designTheme) return;
@@ -134,6 +159,29 @@ export function DesignPanel({
     } finally {
       setBusy(null);
     }
+  }
+
+  async function applyArtDirection(input: ArtDirectionInput) {
+    setPaletteBusy(true);
+    onError(null);
+    try {
+      const data = await apiJson<{ project: EbookProject }>(`/api/ebooks/${project.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ artDirection: input }),
+      });
+      onProject((previous) => ({ ...previous, artDirection: data.project.artDirection }));
+      setPreviewKey((key) => key + 1);
+      onNotice(data.project.artDirection?.note ?? "Palette updated for the print template.");
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPaletteBusy(false);
+    }
+  }
+
+  function regeneratePalette() {
+    const seed = (project.artDirection?.seed ?? 0) + 1;
+    void applyArtDirection({ mode: "auto", seed });
   }
 
   async function generateVisuals() {
@@ -160,19 +208,22 @@ export function DesignPanel({
           }),
         );
       }
-      const flux = data.features.filter((feature) => feature.source === "flux").length;
-      const svg = data.features.length - flux;
+      const counts = data.counts ?? {
+        flux: data.features.filter((feature) => feature.source === "flux").length,
+        pexels: data.features.filter((feature) => feature.source === "pexels").length,
+        typographic: data.features.filter((feature) => feature.source === "typographic").length,
+      };
       setCoverNote(
         data.cover.source === "flux"
           ? "FLUX Schnell cover generated with Cloudflare Workers AI."
-          : data.cover.note || "Bespoke geometric cover artwork generated at $0.",
+          : data.cover.source === "pexels"
+            ? "Pexels editorial cover photo. Title and type stay live HTML."
+            : data.cover.note || "Typographic cover on the matched palette.",
       );
       onNotice(
-        data.engine === "cloudflare-flux"
-          ? `Visual set ready: ${flux} FLUX image${flux === 1 ? "" : "s"}${
-              svg > 0 ? ` and ${svg} SVG fallback${svg === 1 ? "" : "s"}` : ""
-            }.`
-          : "Visual set ready: all artwork generated as theme-matched SVG at $0.",
+        `Visual set ready: ${counts.flux} FLUX, ${counts.pexels} Pexels, ${counts.typographic} typographic divider${
+          counts.typographic === 1 ? "" : "s"
+        }.`,
       );
       setPreviewKey((key) => key + 1);
     } catch (error) {
@@ -189,7 +240,7 @@ export function DesignPanel({
     try {
       const data = await apiJson<{
         imageUrl: string;
-        source: "flux" | "svg";
+        source: VisualSource;
         model: string;
         note: string | null;
         project: EbookProject;
@@ -205,13 +256,17 @@ export function DesignPanel({
       setCoverNote(
         data.source === "flux"
           ? "FLUX Schnell cover generated with Cloudflare Workers AI."
-          : data.note || "Bespoke geometric cover artwork generated at $0.",
+          : data.source === "pexels"
+            ? data.note || "Pexels editorial cover photo."
+            : data.note || "Typographic cover on the matched palette.",
       );
       setPreviewKey((key) => key + 1);
       onNotice(
         data.source === "flux"
           ? "AI cover generated. Title and subtitle stay crisp HTML typography."
-          : "Geometric cover generated. No Cloudflare key needed.",
+          : data.source === "pexels"
+            ? "Pexels cover photo generated. No Cloudflare key needed."
+            : "Typographic cover generated. No image key needed.",
       );
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
@@ -249,7 +304,7 @@ export function DesignPanel({
       <PanelHeading
         eyebrow="Step 4 · Design"
         title="Art-directed like a magazine, printed like a field guide."
-        description="One full-bleed cover plus in-chapter editorial banners and SVG frameworks. FLUX runs on Cloudflare Workers AI; without a key, every visual falls back to bespoke theme-matched geometric artwork at $0."
+        description="One full-bleed cover plus 3–4 editorial chapter banners. FLUX runs on Cloudflare Workers AI, then Pexels when a free key is saved; without either, the print template uses a clean typographic divider — never clip-art SVG."
       />
 
       <LiveActionLoader
@@ -297,6 +352,80 @@ export function DesignPanel({
         ))}
       </div>
 
+      <div className="card mt-4 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">Color &amp; type engine</p>
+            <p className="mt-1 max-w-[62ch] text-xs leading-5 text-muted">
+              {art.note} Ink, muted, and accent text are each checked to WCAG AA (4.5:1) on paper
+              before anything reaches the PDF.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center rounded-full border border-[#BFDCCF] bg-accentSoft px-2.5 py-1 text-[11px] font-semibold text-accent">
+              {autoMatched ? "Auto-matched to topic" : "Curated preset"}
+            </span>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={regeneratePalette}
+              disabled={paletteBusy || busy !== null}
+            >
+              {paletteBusy ? "Regenerating…" : "Regenerate palette"}
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+          <span className="flex gap-1" aria-hidden="true">
+            {(["paper", "ink", "accent", "soft"] as const).map((key) => (
+              <span
+                key={key}
+                className="h-6 w-6 rounded-sm border border-black/5"
+                style={{ backgroundColor: art.palette[key] }}
+              />
+            ))}
+          </span>
+          <span className="text-[11px] leading-4 text-muted">
+            {TOPIC_LABELS[art.topic]} · {art.displayFont} + {art.bodyFont} · ink {report.inkOnPaper}
+            :1 · accent {report.accentOnPaper}:1
+          </span>
+        </div>
+
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {ART_DIRECTION_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => void applyArtDirection({ mode: "preset", presetId: preset.id })}
+              disabled={paletteBusy || busy !== null}
+              aria-pressed={art.presetId === preset.id}
+              className={cn(
+                "rounded-lg border p-3 text-left transition-colors",
+                art.presetId === preset.id
+                  ? "border-accent/60 bg-accentSoft ring-1 ring-accent/20"
+                  : "border-line hover:border-[#C9C4BA]",
+              )}
+            >
+              <span className="flex gap-1" aria-hidden="true">
+                {(["paper", "ink", "accent", "soft"] as const).map((key) => (
+                  <span
+                    key={key}
+                    className="h-4 w-4 rounded-sm border border-black/5"
+                    style={{ backgroundColor: preset.palette[key] }}
+                  />
+                ))}
+              </span>
+              <span className="mt-1.5 block text-xs font-semibold">{preset.label}</span>
+              <span className="mt-0.5 block text-[11px] leading-4 text-muted">{preset.blurb}</span>
+              <span className="mt-1 block text-[10px] font-semibold uppercase tracking-wide text-accent">
+                {art.presetId === preset.id ? "Active palette" : "Use palette"}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="card mt-4 flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="min-w-0">
           <p className="text-sm font-semibold">Magazine visual set</p>
@@ -307,8 +436,8 @@ export function DesignPanel({
                 : "No visuals yet. Generate a cover plus 3–4 in-chapter banners and framework diagrams.")}
           </p>
           <p className="mt-1 text-[11px] text-muted">
-            {featured.length} chapter banner{featured.length === 1 ? "" : "s"} · {frameworks} SVG
-            framework{frameworks === 1 ? "" : "s"}
+            {featured.length} chapter banner{featured.length === 1 ? "" : "s"} · {visualBlocks} structured
+            visual block{visualBlocks === 1 ? "" : "s"}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

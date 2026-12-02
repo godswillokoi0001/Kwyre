@@ -1,6 +1,6 @@
 import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
 import { extractCitations, stripUnknownLinks } from "@/lib/citations";
-import { extractVisualSvg } from "@/lib/svg/sanitizeSvg";
+import { extractVisualBlocks } from "@/lib/pdf/visualBlocks";
 import { GatewayUnavailableError, LLMGateway } from "@/lib/llm/gateway";
 import { WRITE_SYSTEM, buildChapterPrompt } from "@/lib/prompts";
 import { getGatewayKeys } from "@/lib/settings";
@@ -73,7 +73,9 @@ export async function POST(
       .trim()
       .replace(/^```(?:markdown|md)?\s*/i, "")
       .replace(/\s*```$/i, "");
-    const extracted = extractVisualSvg(rawMarkdown);
+    // Validates any structured visual block and strips every raw SVG before
+    // the chapter is stored. Legacy SVG output is never printed again.
+    const extracted = extractVisualBlocks(rawMarkdown);
     const markdown = stripUnknownLinks(extracted.markdown, sources);
     if (!markdown) throw new Error("The writer returned an empty chapter.");
 
@@ -81,7 +83,7 @@ export async function POST(
     const updated = await store.updateChapter(auth.viewer.userId, id, index, {
       contentMarkdown: markdown,
       citations,
-      visualSvg: extracted.visualSvg,
+      visualSvg: null,
       status: "done",
     });
 

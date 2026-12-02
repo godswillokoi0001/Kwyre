@@ -1,5 +1,5 @@
 import type { ThemeId } from "@/lib/types";
-import { editorialArtworkDataUrl } from "./editorialArtwork";
+import { searchPexelsPhoto } from "@/lib/visuals/pexels";
 import type { CoverLayoutId } from "./layouts";
 
 export interface CoverRequest {
@@ -10,12 +10,13 @@ export interface CoverRequest {
   niche?: string;
   layout?: CoverLayoutId;
   cloudflare?: { accountId: string; apiToken: string } | null;
+  pexels?: string | null;
   fetchImpl?: typeof fetch;
 }
 
 export interface CoverResult {
   imageUrl: string;
-  source: "flux" | "svg";
+  source: "flux" | "pexels" | "typographic";
   model: string;
   note?: string;
 }
@@ -54,7 +55,7 @@ export function buildCoverArtPrompt(
   const audienceDirection = targetBuyer
     ? `Make the visual feel credible and useful to ${targetBuyer}, not aspirational stock photography.`
     : "Make the visual feel credible, practical, and human, not aspirational stock photography.";
-  return `Create the original photographic artwork only for a premium practical guide titled "${title}". ${nicheDirection} ${audienceDirection} ${artDirection[layout]} Quiet editorial art direction, one intentional focal subject, nuanced natural light, tactile material detail, considered negative space. ${PALETTE_PROMPT[theme]}. Publication-ready color and tonal range. Absolutely no text, no typography, and no symbols of any kind: no words, letters, glyphs, numbers, labels, signage, marks, logos, watermarks, or interface elements. No book imagery and no book edges: do not depict a book, book cover, book spine, page, paper stack, open book, publication, or printed sheet. No fake lettering or pseudo-type.`;
+  return `Create the original photographic artwork only for a premium practical guide titled "${title}". ${nicheDirection} ${audienceDirection} ${artDirection[layout]} Quiet editorial art direction, one intentional focal subject, nuanced natural light, tactile material detail, considered negative space. ${PALETTE_PROMPT[theme]}. Publication-ready color and tonal range. Absolutely no text, no typography, and no symbols of any kind: no words, letters, glyphs, numbers, labels, signage, marks, logos, watermarks, or interface elements. No book imagery and no book edges: do not depict a book, book cover, book spine, page, paper stack, open book, publication, or printed sheet. No fake lettering or pseudo-type. Photographic only: no cartoon, no illustration, no 3D render, no flat vector graphic.`;
 }
 
 export interface FluxImageResult {
@@ -110,41 +111,72 @@ export async function requestFluxImage(input: {
   }
 }
 
+function pexelsCoverQuery(request: CoverRequest): string {
+  const niche = (request.niche ?? "").replace(/[^\p{L}\p{N}\s]/gu, " ").trim();
+  const layout = request.layout ?? "stripe_press";
+  const mood =
+    layout === "dark_obsidian_playbook"
+      ? "low key dark editorial still life"
+      : layout === "bestseller_split"
+        ? "quiet desk editorial still life"
+        : "natural light editorial still life";
+  return `${niche || request.title} ${mood}`.replace(/\s+/g, " ").trim().slice(0, 110);
+}
+
 /**
- * Cover art with a guaranteed bespoke fallback. The fallback is deliberately
- * text-free geometric artwork: the print template overlays HTML typography.
+ * Cover art chain: Cloudflare FLUX → Pexels editorial photo → a deliberately
+ * typographic cover. Nothing here draws clip-art SVG into the PDF.
  */
 export async function generateCover(request: CoverRequest): Promise<CoverResult> {
   const fallback = (note?: string): CoverResult => ({
-    imageUrl: editorialArtworkDataUrl({
-      seed: `${request.title}:${request.theme}:cover`,
-      theme: request.theme,
-      aspect: "cover",
-    }),
-    source: "svg",
-    model: "geometric-editorial-svg",
-    note: note ?? "Bespoke geometric cover artwork generated at $0.",
+    imageUrl: "",
+    source: "typographic",
+    model: "typographic-cover",
+    note:
+      note ??
+      "No photo was generated, so the cover uses clean typography on the matched palette.",
   });
 
-  if (!request.cloudflare?.accountId || !request.cloudflare.apiToken) return fallback();
+  let fluxError: string | undefined;
+  if (request.cloudflare?.accountId && request.cloudflare.apiToken) {
+    const result = await requestFluxImage({
+      prompt: buildCoverArtPrompt(
+        request.title,
+        request.theme,
+        request.niche,
+        request.layout,
+        request.targetBuyer,
+      ),
+      cloudflare: request.cloudflare,
+      fetchImpl: request.fetchImpl,
+    });
+    if (result.imageUrl) {
+      return { imageUrl: result.imageUrl, source: "flux", model: FLUX_MODEL };
+    }
+    fluxError = result.error;
+  }
 
-  const result = await requestFluxImage({
-    prompt: buildCoverArtPrompt(
-      request.title,
-      request.theme,
-      request.niche,
-      request.layout,
-      request.targetBuyer,
-    ),
-    cloudflare: request.cloudflare,
-    fetchImpl: request.fetchImpl,
-  });
+  if (request.pexels?.trim()) {
+    const photo = await searchPexelsPhoto({
+      apiKey: request.pexels,
+      query: pexelsCoverQuery(request),
+      orientation: "portrait",
+      fetchImpl: request.fetchImpl,
+    });
+    if (photo.imageUrl) {
+      return {
+        imageUrl: photo.imageUrl,
+        source: "pexels",
+        model: "pexels-editorial-photo",
+        note: photo.photographer
+          ? `Pexels editorial photo by ${photo.photographer}. Title and type stay live HTML.`
+          : "Pexels editorial photo. Title and type stay live HTML.",
+      };
+    }
+    return fallback(
+      [fluxError, photo.error].filter(Boolean).join(" ") || undefined,
+    );
+  }
 
-  if (!result.imageUrl) return fallback(result.error);
-
-  return {
-    imageUrl: result.imageUrl,
-    source: "flux",
-    model: FLUX_MODEL,
-  };
+  return fallback(fluxError);
 }

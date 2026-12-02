@@ -6,10 +6,6 @@ import {
   selectFeatureChapters,
 } from "@/lib/visuals/generateVisuals";
 
-function decodeSvg(dataUrl: string): string {
-  return Buffer.from(dataUrl.split(",")[1] ?? "", "base64").toString("utf8");
-}
-
 describe("SVG sanitizer", () => {
   it("removes scripts, handlers, foreign objects, and external paint", () => {
     const clean = sanitizeSvg(
@@ -105,7 +101,7 @@ describe("multi-asset visual pipeline", () => {
     expect(selectFeatureChapters([])).toHaveLength(0);
   });
 
-  it("falls back to bespoke SVG cover and banners without Cloudflare", async () => {
+  it("falls back to clean typographic cover and dividers without an image key", async () => {
     const result = await generateMagazineVisuals({
       title: "Cash Flow Field Guide",
       subtitle: "A 14-day system",
@@ -115,13 +111,12 @@ describe("multi-asset visual pipeline", () => {
       cloudflare: null,
     });
 
-    expect(result.cover.source).toBe("svg");
-    expect(decodeSvg(result.cover.imageUrl)).toContain('viewBox="0 0 1200 1600"');
+    expect(result.cover.source).toBe("typographic");
+    expect(result.cover.imageUrl).toBe("");
     expect(result.features).toHaveLength(4);
     for (const feature of result.features) {
-      expect(feature.source).toBe("svg");
-      expect(feature.imageUrl.startsWith("data:image/svg+xml;base64,")).toBe(true);
-      expect(decodeSvg(feature.imageUrl)).toContain('viewBox="0 0 1600 800"');
+      expect(feature.source).toBe("typographic");
+      expect(feature.imageUrl).toBe("");
       expect(feature.caption).toContain("Summary for chapter");
     }
   });

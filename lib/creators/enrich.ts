@@ -237,6 +237,13 @@ export function isLoginWall(page: FetchedPage): boolean {
   return /(?:log ?in|sign ?in)/i.test(title);
 }
 
+const MAX_REDIRECT_HOPS = 3;
+
+/**
+ * Fetches a public page and follows at most three redirects manually, so every
+ * `Location` hop is re-checked against the private-IP/host SSRF guard. A page
+ * that redirects into a private range is never fetched.
+ */
 async function fetchPublicPage(
   url: string,
   fetchImpl: typeof fetch,
@@ -245,21 +252,43 @@ async function fetchPublicPage(
   if (!isPublicHttpUrl(url)) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let current = url.trim();
+
   try {
-    const res = await fetchImpl(url, {
-      headers: {
-        "User-Agent": CREATOR_FETCH_UA,
-        Accept: "text/html,application/xhtml+xml",
-      },
-      signal: controller.signal,
-      cache: "no-store",
-      redirect: "follow",
-    });
-    if (!res.ok) return null;
-    const type = res.headers.get("content-type") ?? "";
-    if (type && !/text\/html|application\/xhtml/i.test(type)) return null;
-    const html = (await res.text()).slice(0, 600_000);
-    return { url: res.url || url, html };
+    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+      if (!isPublicHttpUrl(current)) return null;
+      const res = await fetchImpl(current, {
+        headers: {
+          "User-Agent": CREATOR_FETCH_UA,
+          Accept: "text/html,application/xhtml+xml",
+        },
+        signal: controller.signal,
+        cache: "no-store",
+        redirect: "manual",
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        if (!location) return null;
+        let next: string;
+        try {
+          next = new URL(location, current).toString();
+        } catch {
+          return null;
+        }
+        // The redirect target must pass the same public-http guard as the start.
+        if (!isPublicHttpUrl(next)) return null;
+        current = next;
+        continue;
+      }
+
+      if (!res.ok) return null;
+      const type = res.headers.get("content-type") ?? "";
+      if (type && !/text\/html|application\/xhtml/i.test(type)) return null;
+      const html = (await res.text()).slice(0, 600_000);
+      return { url: res.url || current, html };
+    }
+    return null;
   } catch {
     return null;
   } finally {

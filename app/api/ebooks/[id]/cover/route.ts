@@ -1,6 +1,6 @@
 import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
 import { generateCover } from "@/lib/cover/cover";
-import { getCloudflareCredential } from "@/lib/settings";
+import { getCloudflareCredential, resolveCredential } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
 
@@ -28,7 +28,10 @@ export async function POST(
     } catch {
       requestedLayout = undefined;
     }
-    const cloudflare = await getCloudflareCredential(auth.viewer.userId);
+    const [cloudflare, pexelsCredential] = await Promise.all([
+      getCloudflareCredential(auth.viewer.userId),
+      resolveCredential(auth.viewer.userId, "pexels"),
+    ]);
     const cover = await generateCover({
       title: project.outline.title,
       subtitle: project.outline.subtitle,
@@ -37,11 +40,13 @@ export async function POST(
       niche: project.selectedTopic || project.nicheQuery || project.outline.title,
       layout: isCoverLayoutId(requestedLayout) ? requestedLayout : undefined,
       cloudflare,
+      pexels: pexelsCredential?.apiKey ?? null,
     });
 
     const status = project.status === "ready" ? "ready" : "designed";
     const updated = await store.updateProject(auth.viewer.userId, id, {
-      coverImageUrl: cover.imageUrl,
+      // An empty image means the typographic cover; store null, not "".
+      coverImageUrl: cover.imageUrl || null,
       status,
     });
 

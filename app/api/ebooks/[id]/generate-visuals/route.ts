@@ -1,5 +1,6 @@
 import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
-import { getCloudflareCredential } from "@/lib/settings";
+import { getCloudflareCredential, resolveCredential } from "@/lib/settings";
+import { autoArtDirection } from "@/lib/pdf/artDirection";
 import { getStore } from "@/lib/store";
 import { generateMagazineVisuals } from "@/lib/visuals/generateVisuals";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
@@ -34,11 +35,22 @@ export async function POST(
       requestedLayout = undefined;
     }
 
+    const topicText = [
+      project.outline.title,
+      project.outline.subtitle,
+      project.selectedTopic,
+      project.nicheQuery,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const artDirection = project.artDirection ?? autoArtDirection(topicText);
+
     const input = {
       title: project.outline.title,
       subtitle: project.outline.subtitle,
       niche: project.selectedTopic || project.nicheQuery || project.outline.title,
       theme: project.designTheme,
+      artDirection,
       targetBuyer: project.targetBuyer ?? project.outline.target_buyer,
       coverLayout: isCoverLayoutId(requestedLayout) ? requestedLayout : undefined,
       chapters: chapters.map((chapter) => ({
@@ -50,23 +62,30 @@ export async function POST(
 
     let fallbackNote: string | null = null;
     let cloudflare: { accountId: string; apiToken: string } | null = null;
+    let pexels: string | null = null;
     try {
-      cloudflare = await getCloudflareCredential(auth.viewer.userId);
+      const [cloudflareCredential, pexelsCredential] = await Promise.all([
+        getCloudflareCredential(auth.viewer.userId),
+        resolveCredential(auth.viewer.userId, "pexels"),
+      ]);
+      cloudflare = cloudflareCredential;
+      pexels = pexelsCredential?.apiKey ?? null;
     } catch (error) {
       fallbackNote = `Cloudflare credentials unavailable: ${messageOf(error)}`;
     }
 
     let visuals;
     try {
-      visuals = await generateMagazineVisuals({ ...input, cloudflare });
+      visuals = await generateMagazineVisuals({ ...input, cloudflare, pexels });
     } catch (error) {
       fallbackNote = `Visual generator fell back to zero-cost artwork: ${messageOf(error)}`;
-      visuals = await generateMagazineVisuals({ ...input, cloudflare: null });
+      visuals = await generateMagazineVisuals({ ...input, cloudflare: null, pexels: null });
     }
 
     const status = project.status === "ready" ? "ready" : "designed";
     const updatedProject = await store.updateProject(auth.viewer.userId, id, {
-      coverImageUrl: visuals.cover.imageUrl,
+      // An empty image means the typographic cover; store null, not "".
+      coverImageUrl: visuals.cover.imageUrl || null,
       status,
     });
 
@@ -88,13 +107,21 @@ export async function POST(
     const fluxCount =
       visuals.features.filter((feature) => feature.source === "flux").length +
       (visuals.cover.source === "flux" ? 1 : 0);
+    const pexelsCount =
+      visuals.features.filter((feature) => feature.source === "pexels").length +
+      (visuals.cover.source === "pexels" ? 1 : 0);
+    const typographicCount = visuals.features.filter(
+      (feature) => feature.source === "typographic",
+    ).length;
 
     return okResponse({
       cover: visuals.cover,
       features: visuals.features,
       project: updatedProject,
       chapters: updatedChapters,
-      engine: fluxCount > 0 ? "cloudflare-flux" : "svg-fallback",
+      engine:
+        fluxCount > 0 ? "cloudflare-flux" : pexelsCount > 0 ? "pexels-photo" : "typographic",
+      counts: { flux: fluxCount, pexels: pexelsCount, typographic: typographicCount },
       note: fallbackNote,
     });
   } catch (error) {

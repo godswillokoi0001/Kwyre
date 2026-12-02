@@ -3,6 +3,7 @@ import { discoverCreators, type CreatorPlatformFilter } from "@/lib/creators/dis
 import { searchYouTubeChannels } from "@/lib/creators/youtube";
 import { isCreatorPlatform } from "@/lib/types";
 import { runApifySearch } from "@/lib/search/apify";
+import { emptySearchWarning, mergeWarnings } from "@/lib/search/warnings";
 import { cascadeSearch } from "@/lib/search/webSearch";
 import { getSearchKeys, resolveCredential } from "@/lib/settings";
 import { getStore } from "@/lib/store";
@@ -107,10 +108,14 @@ export async function POST(request: Request) {
 
     return okResponse({
       creators: ordered,
+      warning: emptySearchWarning(searchKeys, ordered.length),
       meta: {
         queries: outcome.queries,
         providersUsed: outcome.providersUsed,
-        warnings: outcome.warnings,
+        warnings: mergeWarnings(
+          ...outcome.warnings,
+          emptySearchWarning(searchKeys, ordered.length),
+        ),
         youtube: Boolean(youtubeCredential),
         apify: Boolean(searchKeys.apify),
         niche,

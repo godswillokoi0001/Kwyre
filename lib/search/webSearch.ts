@@ -3,12 +3,18 @@ import type { SearchProviderId } from "@/lib/types";
 export const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36 DigitalProductSuite/1.0";
 
+export type KeylessSearchProvider =
+  | "duckduckgo"
+  | "hackernews"
+  | "googlenews"
+  | "wikipedia";
+
 export interface SearchResult {
   title: string;
   url: string;
   snippet: string;
   domain: string;
-  provider: SearchProviderId | "duckduckgo" | "apify";
+  provider: SearchProviderId | KeylessSearchProvider | "apify";
   publishedAt?: string;
 }
 
@@ -245,6 +251,133 @@ export async function searchDuckDuckGo(
   return parseDuckDuckGoHtml(lite).slice(0, limit);
 }
 
+interface HackerNewsHit {
+  objectID?: string;
+  title?: string;
+  story_text?: string | null;
+  url?: string | null;
+  created_at?: string;
+}
+
+/** Keyless Hacker News (Algolia) search: readable from cloud hosts. */
+async function searchHackerNews(
+  query: string,
+  limit: number,
+  fetchImpl: typeof fetch,
+): Promise<SearchResult[]> {
+  const raw = await fetchText(
+    `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(
+      query,
+    )}&tags=story&hitsPerPage=${Math.min(20, Math.max(1, limit))}`,
+    { method: "GET", headers: { Accept: "application/json" } },
+    6_000,
+    fetchImpl,
+  );
+  const data = JSON.parse(raw) as { hits?: HackerNewsHit[] };
+  const results: SearchResult[] = [];
+
+  for (const hit of data.hits ?? []) {
+    const objectId = typeof hit.objectID === "string" ? hit.objectID : "";
+    const url = cleanResultUrl(
+      hit.url || (objectId ? `https://news.ycombinator.com/item?id=${objectId}` : ""),
+    );
+    const title = stripHtml(hit.title ?? "");
+    if (!title || !isRealSourceUrl(url)) continue;
+    results.push({
+      title,
+      url,
+      snippet: stripHtml(hit.story_text ?? "").slice(0, 600),
+      domain: extractDomain(url),
+      provider: "hackernews" as const,
+      publishedAt: typeof hit.created_at === "string" ? hit.created_at : undefined,
+    });
+    if (results.length >= limit) break;
+  }
+
+  return results;
+}
+
+/** Keyless Google News RSS search: cloud-friendly and dated. */
+async function searchGoogleNewsRss(
+  query: string,
+  limit: number,
+  fetchImpl: typeof fetch,
+): Promise<SearchResult[]> {
+  const raw = await fetchText(
+    `https://news.google.com/rss/search?q=${encodeURIComponent(
+      query,
+    )}&hl=en-US&gl=US&ceid=US:en`,
+    { method: "GET", headers: { Accept: "application/rss+xml, application/xml" } },
+    6_000,
+    fetchImpl,
+  );
+  const results: SearchResult[] = [];
+
+  for (const match of raw.matchAll(/<item>([\s\S]*?)<\/item>/gi)) {
+    const item = match[1] ?? "";
+    const field = (name: string) => {
+      const value =
+        new RegExp(`<${name}[^>]*>([\\s\\S]*?)<\\/${name}>`, "i").exec(item)?.[1] ?? "";
+      return stripHtml(value.replace(/<!\[CDATA\[|\]\]>/g, ""));
+    };
+    const title = field("title");
+    const url = cleanResultUrl(field("link"));
+    if (!title || !isRealSourceUrl(url)) continue;
+    const publishedAt = field("pubDate");
+    results.push({
+      title,
+      url,
+      snippet: field("description").slice(0, 600),
+      domain: extractDomain(url),
+      provider: "googlenews" as const,
+      publishedAt: Number.isFinite(Date.parse(publishedAt))
+        ? new Date(publishedAt).toISOString()
+        : undefined,
+    });
+    if (results.length >= limit) break;
+  }
+
+  return results;
+}
+
+/** Keyless Wikipedia search: encyclopedic background links. */
+async function searchWikipedia(
+  query: string,
+  limit: number,
+  fetchImpl: typeof fetch,
+): Promise<SearchResult[]> {
+  const raw = await fetchText(
+    `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+      query,
+    )}&format=json&origin=*&srlimit=${Math.min(20, Math.max(1, limit))}`,
+    { method: "GET", headers: { Accept: "application/json" } },
+    6_000,
+    fetchImpl,
+  );
+  const data = JSON.parse(raw) as {
+    query?: { search?: { title?: string; snippet?: string; pageid?: number }[] };
+  };
+  const results: SearchResult[] = [];
+
+  for (const hit of data.query?.search ?? []) {
+    const title = stripHtml(hit.title ?? "");
+    const pageId = Number(hit.pageid ?? 0);
+    if (!title || !Number.isFinite(pageId) || pageId <= 0) continue;
+    const url = `https://en.wikipedia.org/?curid=${pageId}`;
+    if (!isRealSourceUrl(url)) continue;
+    results.push({
+      title,
+      url,
+      snippet: stripHtml(hit.snippet ?? "").slice(0, 600),
+      domain: "en.wikipedia.org",
+      provider: "wikipedia" as const,
+    });
+    if (results.length >= limit) break;
+  }
+
+  return results;
+}
+
 async function searchTavily(
   query: string,
   apiKey: string,
@@ -404,8 +537,10 @@ function sanitizeResults(results: SearchResult[], limit: number): SearchResult[]
 }
 
 /**
- * Tavily → Exa → Serper → Firecrawl → DuckDuckGo. Configured keys are tried
- * first; the keyless DuckDuckGo layer guarantees $0 operation.
+ * Tavily → Exa → Serper → Firecrawl → DuckDuckGo → Hacker News Algolia →
+ * Google News RSS → Wikipedia. Configured keys are tried first; the parallel
+ * keyless layer keeps search working at $0 from cloud hosts that Reddit and
+ * DuckDuckGo often block.
  */
 export async function cascadeSearch(
   query: string,
@@ -459,6 +594,30 @@ export async function cascadeSearch(
     } catch (error) {
       errors.push(`duckduckgo: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  // Cloud-safe keyless layer: HN Algolia, Google News RSS, and Wikipedia run in
+  // parallel because DuckDuckGo and Reddit block some cloud provider IPs.
+  if (sanitizeResults(collected, limit).length < limit) {
+    const keyless: { id: KeylessSearchProvider; run: () => Promise<SearchResult[]> }[] = [
+      { id: "hackernews", run: () => searchHackerNews(query, limit, fetchImpl) },
+      { id: "googlenews", run: () => searchGoogleNewsRss(query, limit, fetchImpl) },
+      { id: "wikipedia", run: () => searchWikipedia(query, limit, fetchImpl) },
+    ];
+    const settled = await Promise.allSettled(keyless.map((entry) => entry.run()));
+    settled.forEach((outcome, index) => {
+      const entry = keyless[index];
+      providersTried.push(entry.id);
+      if (outcome.status === "fulfilled") {
+        collected.push(...outcome.value);
+      } else {
+        errors.push(
+          `${entry.id}: ${
+            outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason)
+          }`,
+        );
+      }
+    });
   }
 
   return { results: sanitizeResults(collected, limit), providersTried, errors };

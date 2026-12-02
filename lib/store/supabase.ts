@@ -20,6 +20,7 @@ import type {
   WhopListing,
 } from "@/lib/types";
 import { isThemeId } from "@/lib/types";
+import { readArtDirection } from "@/lib/pdf/artDirection";
 import type {
   ChapterPatch,
   ChapterSeed,
@@ -59,6 +60,7 @@ function rowToProject(row: Row): EbookProject {
     research: (row.research_json as ResearchPayload | null) ?? null,
     outline: (row.outline_json as EbookOutline | null) ?? null,
     designTheme: (isThemeId(theme) ? theme : "editorial_serif") as ThemeId,
+    artDirection: readArtDirection(row.art_direction_json),
     coverImageUrl: text(row.cover_image_url),
     pdfStoragePath: text(row.pdf_storage_path),
     pdfPublicUrl: text(row.pdf_public_url),
@@ -320,6 +322,7 @@ function projectPatchToRow(patch: ProjectPatch): Row {
   if (patch.research !== undefined) row.research_json = patch.research;
   if (patch.outline !== undefined) row.outline_json = patch.outline;
   if (patch.designTheme !== undefined) row.design_theme = patch.designTheme;
+  if (patch.artDirection !== undefined) row.art_direction_json = patch.artDirection;
   if (patch.coverImageUrl !== undefined) row.cover_image_url = patch.coverImageUrl;
   if (patch.pdfStoragePath !== undefined) row.pdf_storage_path = patch.pdfStoragePath;
   if (patch.pdfPublicUrl !== undefined) row.pdf_public_url = patch.pdfPublicUrl;

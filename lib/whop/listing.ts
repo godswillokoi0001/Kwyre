@@ -166,7 +166,7 @@ export async function publishWhopProduct(input: {
   const product = asRecord(saved.parsed);
   const productId = text(product.id) ?? existing ?? null;
   const variant = asRecord(product.default_variant);
-  const checkoutUrl =
+  let checkoutUrl =
     httpUrl(variant.purchase_url) ?? httpUrl(product.checkout_url) ?? httpUrl(product.purchase_url);
 
   const productRoute = text(product.route);
@@ -179,10 +179,30 @@ export async function publishWhopProduct(input: {
         : null);
 
   const notes = ["Product saved on Whop."];
-  if (input.draft.price > 0) {
+  // Only create a plan when the product is new or has no checkout yet, so a
+  // republish never stacks duplicate prices on the same product.
+  const needsPrice = !existing || !checkoutUrl;
+  if (productId && input.draft.price > 0 && needsPrice) {
+    const price = await attachWhopPrice({
+      apiKey,
+      productId,
+      price: input.draft.price,
+      currency: input.draft.currency,
+      timeoutMs: input.timeoutMs,
+      fetchImpl: input.fetchImpl,
+    });
+    if (price.checkoutUrl) checkoutUrl = price.checkoutUrl;
     notes.push(
-      `Confirm the ${input.draft.price} ${input.draft.currency.toUpperCase()} price on the product's variant in your Whop dashboard.`,
+      price.ok
+        ? `Live price attached: ${input.draft.price} ${input.draft.currency.toUpperCase()}.`
+        : `Product saved, but the price plan was not attached (${price.error ?? "unknown error"}). Add the ${input.draft.price} ${input.draft.currency.toUpperCase()} price in your Whop dashboard.`,
     );
+  } else if (productId && input.draft.price > 0) {
+    notes.push(
+      `Existing ${input.draft.price} ${input.draft.currency.toUpperCase()} price plan kept.`,
+    );
+  } else if (productId) {
+    notes.push("No price was configured, so no checkout plan was created.");
   }
   if (checkoutUrl) notes.push("Checkout link came back from Whop.");
 
@@ -195,6 +215,76 @@ export async function publishWhopProduct(input: {
   };
 }
 
+export interface WhopPriceResult {
+  ok: boolean;
+  planId: string | null;
+  checkoutUrl: string | null;
+  error: string | null;
+}
+
+/**
+ * Creates the checkout plan/price alongside the product, as Whop's v1 payments
+ * API requires. A product without a plan cannot be bought, so this runs directly
+ * after the product is saved. The documented `/plans` route is tried first and
+ * the older `/access_passes` route only when the first one is missing.
+ */
+export async function attachWhopPrice(input: {
+  apiKey: string;
+  productId: string;
+  price: number;
+  currency: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<WhopPriceResult> {
+  const price = clampPrice(input.price, 0);
+  if (!(price > 0)) {
+    return { ok: false, planId: null, checkoutUrl: null, error: "No price was configured." };
+  }
+  const currency = normalizeCurrency(input.currency).toUpperCase();
+  const payload: Record<string, unknown> = {
+    product_id: input.productId,
+    initial_price: price,
+    renewal_price: 0,
+    currency,
+    billing_period: "one_time",
+    plan_type: "one_time",
+  };
+
+  let lastError = "Whop did not create a price plan.";
+  for (const path of ["/plans", "/access_passes"]) {
+    const saved = await whopRequest(path, {
+      apiKey: input.apiKey,
+      method: "POST",
+      body: payload,
+      timeoutMs: input.timeoutMs,
+      fetchImpl: input.fetchImpl,
+    });
+    if (saved.status === 404) {
+      lastError = `Whop returned 404 for ${path}.`;
+      continue;
+    }
+    if (!saved.ok) {
+      return {
+        ok: false,
+        planId: null,
+        checkoutUrl: null,
+        error: `${saved.status}: ${errorMessage(saved.parsed, saved.raw, saved.status)}`,
+      };
+    }
+
+    const plan = asRecord(saved.parsed);
+    const id = text(plan.id);
+    const checkoutUrl =
+      httpUrl(plan.purchase_url) ??
+      httpUrl(plan.checkout_url) ??
+      httpUrl(plan.direct_link) ??
+      httpUrl(asRecord(plan.product).checkout_url);
+    return { ok: true, planId: id, checkoutUrl, error: null };
+  }
+
+  return { ok: false, planId: null, checkoutUrl: null, error: lastError };
+}
+
 export interface WhopSalesResult {
   ok: boolean;
   sales: number | null;
@@ -203,9 +293,16 @@ export interface WhopSalesResult {
   error: string | null;
 }
 
+/** Whop reports payment amounts in integer cents; the UI shows dollars. */
+export function centsToAmount(value: unknown): number | null {
+  const cents = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(cents) || cents <= 0) return null;
+  return Math.round(cents) / 100;
+}
+
 function sumRevenue(payments: Record<string, unknown>[]): { sales: number; revenue: number | null } {
   let sales = 0;
-  let revenue = 0;
+  let revenueCents = 0;
   let hasAmount = false;
   for (const payment of payments) {
     const status = text(payment.status) ?? text(payment.substatus);
@@ -216,11 +313,14 @@ function sumRevenue(payments: Record<string, unknown>[]): { sales: number; reven
       .map((value) => (typeof value === "number" ? value : Number(value)))
       .find((value) => Number.isFinite(value) && value > 0);
     if (typeof amount === "number" && Number.isFinite(amount)) {
-      revenue += amount;
+      revenueCents += amount;
       hasAmount = true;
     }
   }
-  return { sales, revenue: hasAmount ? Math.round(revenue * 100) / 100 : null };
+  return {
+    sales,
+    revenue: hasAmount ? Math.round(revenueCents) / 100 : null,
+  };
 }
 
 /** Reads real payments for the authenticated account. Returns nulls when the

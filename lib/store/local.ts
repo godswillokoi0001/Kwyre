@@ -83,7 +83,12 @@ export class LocalStore implements WorkspaceStore {
       const raw = await fs.readFile(this.file, "utf8");
       const parsed = JSON.parse(raw) as Partial<LocalData>;
       return {
-        projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+        projects: Array.isArray(parsed.projects)
+          ? parsed.projects.map((project) => ({
+              ...project,
+              artDirection: project.artDirection ?? null,
+            }))
+          : [],
         chapters: Array.isArray(parsed.chapters) ? parsed.chapters : [],
         keys: Array.isArray(parsed.keys) ? parsed.keys : [],
         logs: Array.isArray(parsed.logs) ? parsed.logs : [],
@@ -133,6 +138,7 @@ export class LocalStore implements WorkspaceStore {
         research: null,
         outline: null,
         designTheme: "editorial_serif",
+        artDirection: null,
         coverImageUrl: null,
         pdfStoragePath: null,
         pdfPublicUrl: null,

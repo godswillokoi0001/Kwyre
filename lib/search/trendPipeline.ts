@@ -294,7 +294,7 @@ export function clusterRecentPain(
     if (!record.text.trim() || !withinRecency(record.publishedAt, cutoff)) continue;
     const host = extractDomain(record.url).toLowerCase();
     if (host.includes("reddit.com") || host === "news.ycombinator.com") continue;
-    if (!/google news|tavily|exa|serper|firecrawl/i.test(record.source)) continue;
+    if (!/google news|google-news|hacker-news|wikipedia|tavily|exa|serper|firecrawl/i.test(record.source)) continue;
     const category = problemCategory(record.text);
     const list = groups.get(category.key);
     if (!list) continue;

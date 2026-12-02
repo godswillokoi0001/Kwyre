@@ -1,4 +1,5 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { emptySearchWarning } from "@/lib/search/warnings";
 import { searchListingIdeas } from "@/lib/sideHustles/ideas";
 import { getSearchKeys } from "@/lib/settings";
 
@@ -23,7 +24,11 @@ export async function POST(request: Request) {
   try {
     const keys = await getSearchKeys(auth.viewer.userId);
     const result = await searchListingIdeas(location, keys);
-    return okResponse({ ...result, location });
+    return okResponse({
+      ...result,
+      location,
+      warning: emptySearchWarning(keys, result.ideas.length),
+    });
   } catch (error) {
     return errorResponse(`Listing ideas search failed. ${messageOf(error)}`, 502);
   }

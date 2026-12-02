@@ -5,6 +5,7 @@ import { getStore } from "@/lib/store";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { renderPdfWithCloudflare } from "./browserRender";
 import { renderEbookHtml, type RenderChapter } from "./ebookTemplate";
+import { autoArtDirection } from "./artDirection";
 import type { CoverLayoutId } from "@/lib/cover/layouts";
 
 export function toRenderChapters(chapters: EbookChapter[]): RenderChapter[] {
@@ -34,6 +35,15 @@ export function buildProjectHtml(
   } = {},
 ): string {
   const outline = project.outline;
+  // Default is Auto-Matched to Topic: a stored palette wins, otherwise the
+  // topic matcher picks a WCAG-checked palette and Google font pair.
+  const artDirection =
+    project.artDirection ??
+    autoArtDirection(
+      [outline?.title, outline?.subtitle, project.selectedTopic, project.nicheQuery]
+        .filter(Boolean)
+        .join(" "),
+    );
   return renderEbookHtml({
     title: outline?.title || project.selectedTopic || "Untitled Field Guide",
     subtitle:
@@ -43,6 +53,7 @@ export function buildProjectHtml(
     targetBuyer: project.targetBuyer ?? outline?.target_buyer ?? undefined,
     corePromise: project.corePromise ?? outline?.core_promise ?? undefined,
     theme: project.designTheme,
+    artDirection,
     coverImageUrl: project.coverImageUrl,
     coverLayout: options.coverLayout,
     chapters: toRenderChapters(chapters),

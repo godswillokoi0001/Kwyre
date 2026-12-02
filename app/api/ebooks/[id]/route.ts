@@ -1,4 +1,5 @@
 import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
+import { buildArtDirection, parseArtDirectionInput } from "@/lib/pdf/artDirection";
 import { getStore } from "@/lib/store";
 import { isThemeId } from "@/lib/types";
 import type { ProjectPatch } from "@/lib/store/types";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 interface PatchBody {
   ideaId?: unknown;
   designTheme?: unknown;
+  artDirection?: unknown;
   selectedTopic?: unknown;
 }
 
@@ -46,6 +48,22 @@ export async function PATCH(
   if (body.designTheme !== undefined) {
     if (!isThemeId(body.designTheme)) return errorResponse("Unknown design theme.", 400);
     patch.designTheme = body.designTheme;
+  }
+
+  if (body.artDirection !== undefined) {
+    const input = parseArtDirectionInput(body.artDirection);
+    if (!input) return errorResponse("Unknown palette preset.", 400);
+    const topicText = [
+      project.outline?.title,
+      project.outline?.subtitle,
+      patch.selectedTopic ?? project.selectedTopic,
+      project.nicheQuery,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const artDirection = buildArtDirection(input, topicText || "field guide");
+    if (!artDirection) return errorResponse("Unknown palette preset.", 400);
+    patch.artDirection = artDirection;
   }
 
   if (Object.keys(patch).length === 0) {

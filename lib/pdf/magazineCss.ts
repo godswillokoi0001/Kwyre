@@ -1,5 +1,5 @@
-import type { ThemeId } from "@/lib/types";
-import { paletteFor } from "@/lib/themePalettes";
+import type { ArtDirection, ThemeId } from "@/lib/types";
+import { printFonts, printPalette } from "./artDirection";
 
 const THEME_EXTRA: Record<ThemeId, string> = {
   editorial_serif: `
@@ -331,7 +331,7 @@ const BASE = `
 
   @page {
     size: A4;
-    margin: 24mm 18mm 20mm;
+    margin: 20mm 19mm 20mm;
     @top-left {
       content: string(book-title);
       font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 7.6pt;
@@ -408,9 +408,13 @@ const BASE = `
   }
 `;
 
-export function magazineCss(theme: ThemeId): string {
-  const palette = paletteFor(theme);
+export function magazineCss(theme: ThemeId, artDirection: ArtDirection | null = null): string {
+  const palette = printPalette(artDirection, theme);
+  const fonts = printFonts(artDirection, theme);
+  // A Google Fonts @import is only valid as the first rule in the stylesheet.
+  const fontImport = fonts.googleFontsUrl ? `@import url("${fonts.googleFontsUrl}");` : "";
   return `
+    ${fontImport}
     :root {
       --paper: ${palette.paper};
       --ink: ${palette.ink};
@@ -418,15 +422,56 @@ export function magazineCss(theme: ThemeId): string {
       --accent: ${palette.accent};
       --rule: ${palette.rule};
       --soft: ${palette.soft};
-      --display: ${
-        theme === "editorial_serif"
-          ? "Georgia, 'Iowan Old Style', 'Times New Roman', serif"
-          : "'Helvetica Neue', Arial, sans-serif"
-      };
-      --body: 'Helvetica Neue', Arial, sans-serif;
+      --display: ${fonts.display};
+      --body: ${fonts.body};
       ${THEME_EXTRA[theme]}
     }
     ${BASE}
     ${THEME_CSS[theme]}
+    ${VISUALS}
   `;
 }
+
+/** Structured HTML/CSS visual blocks: no raw SVG reaches print. */
+const VISUALS = `
+  .vb {
+    margin: 8mm 0; padding: 5mm; background: var(--paper);
+    border-top: 3px solid var(--ink); border-bottom: 1px solid var(--rule);
+    break-inside: avoid; page-break-inside: avoid;
+  }
+  .vb-title { font-family: var(--display); font-size: 13pt; line-height: 1.25; color: var(--ink); margin: 0 0 3.4mm; }
+  .vb-body { margin: 0; }
+  .vb-row { display: grid; grid-template-columns: 36mm 1fr 20mm; gap: 3mm; align-items: center; margin-bottom: 2.4mm; font-size: 9.4pt; }
+  .vb-label { color: var(--ink); line-height: 1.3; }
+  .vb-track { display: block; height: 6mm; background: var(--soft); border: 1px solid var(--rule); }
+  .vb-fill { display: block; height: 100%; background: var(--accent); }
+  .vb-value { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .vb-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(38mm, 1fr)); gap: 4mm; }
+  .vb-stat { border-left: 2px solid var(--accent); padding-left: 3mm; }
+  .vb-stat-value { display: block; font-family: var(--display); font-size: 22pt; line-height: 1; color: var(--ink); }
+  .vb-stat-label { display: block; font-size: 8.4pt; line-height: 1.4; color: var(--muted); margin-top: 1.6mm; }
+  .vb-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; }
+  .vb-col { padding: 4mm; border: 1px solid var(--rule); background: var(--paper); }
+  .vb-col-before { background: var(--soft); }
+  .vb-col-after { border-color: var(--accent); }
+  .vb-col-label { font-size: 8pt; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent); margin: 0 0 2.4mm; font-weight: 700; }
+  .vb-col ul { margin: 0; padding-left: 15px; font-size: 9.2pt; line-height: 1.5; }
+  .vb-flow { list-style: none; margin: 0; padding: 0; }
+  .vb-flow li { display: grid; grid-template-columns: 12mm 1fr; gap: 3mm; padding: 2.6mm 0; border-top: 1px solid var(--rule); }
+  .vb-flow li:first-child { border-top: none; }
+  .vb-step-num { font-family: var(--display); font-size: 14pt; line-height: 1; color: var(--accent); }
+  .vb-step-copy strong { display: block; font-size: 10.4pt; line-height: 1.3; }
+  .vb-step-copy span { display: block; font-size: 9pt; line-height: 1.45; color: var(--muted); margin-top: 0.8mm; }
+
+  /* Clean typographic chapter divider: used when no photo was generated. */
+  .feature-banner.feature-typographic {
+    background: var(--soft); border-top: 6px solid var(--accent); border-bottom: 1px solid var(--rule);
+    display: flex; align-items: flex-end; gap: 6mm; padding: 6mm;
+  }
+  .feature-typographic .feature-crop { margin: 0; font-family: var(--display); font-size: 64pt; line-height: 0.78; color: var(--accent); opacity: 0.92; }
+  .feature-typographic .feature-copy { display: flex; flex-direction: column; gap: 1.6mm; padding-bottom: 2mm; }
+  .feature-typographic .feature-kicker { font-size: 7.8pt; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); }
+  .feature-typographic .feature-title { font-family: var(--display); font-size: 21pt; line-height: 1.1; color: var(--ink); }
+  .feature-typographic .feature-caption { font-size: 9pt; line-height: 1.45; color: var(--muted); }
+  .cover-no-art { background: linear-gradient(160deg, var(--cover-bg) 0%, var(--cover-bg) 46%, var(--paper) 130%); }
+`;

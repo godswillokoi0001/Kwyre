@@ -47,6 +47,7 @@ function project(overrides: Partial<EbookProject> = {}): EbookProject {
     research: null,
     outline: null,
     designTheme: "editorial_serif",
+    artDirection: null,
     coverImageUrl: null,
     pdfStoragePath: null,
     pdfPublicUrl: null,
@@ -313,9 +314,15 @@ describe("Whop listings", () => {
     expect(result.productId).toBe("prod_1");
     expect(result.checkoutUrl).toBe("https://whop.com/checkout/prod_1");
     expect(result.storeUrl).toBe("https://whop.com/rate-card-shop");
-    expect(calls.map((call) => call.method)).toEqual(["GET", "POST"]);
+    // The product is saved first, then the price plan is attached so the
+    // listing can actually be purchased.
+    expect(calls.map((call) => call.method)).toEqual(["GET", "POST", "POST"]);
     expect(calls[1].body).toContain("Access:");
     expect(calls[1].body).toContain("Instant digital download");
+    expect(calls[2].url).toContain("/plans");
+    expect(calls[2].body).toContain('"initial_price":29');
+    expect(calls[2].body).toContain('"currency":"USD"');
+    expect(result.note).toContain("Live price attached");
   });
 
   it("updates an existing product with PATCH", async () => {
@@ -363,9 +370,9 @@ describe("Whop listings", () => {
       new Response(
         JSON.stringify({
           data: [
-            { status: "paid", total: 29, currency: "USD" },
-            { status: "paid", total: 19, currency: "USD" },
-            { status: "open", total: 29, currency: "USD" },
+            { status: "paid", total: 2900, currency: "USD" },
+            { status: "paid", total: 1900, currency: "USD" },
+            { status: "open", total: 2900, currency: "USD" },
           ],
         }),
         { status: 200 },

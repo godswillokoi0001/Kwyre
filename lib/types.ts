@@ -9,6 +9,37 @@ export type EbookStatus =
 
 export type ThemeId = "editorial_serif" | "modern_minimal" | "bold_playbook";
 
+export type ArtTopic = "food" | "finance" | "fitness" | "wellness" | "creator" | "general";
+
+export interface ArtPalette {
+  paper: string;
+  ink: string;
+  muted: string;
+  accent: string;
+  rule: string;
+  soft: string;
+}
+
+export interface ArtDirection {
+  mode: "auto" | "preset";
+  presetId: string;
+  topic: ArtTopic;
+  palette: ArtPalette;
+  displayFont: string;
+  bodyFont: string;
+  displayStack: string;
+  bodyStack: string;
+  googleFontsUrl: string;
+  seed: number;
+  note: string;
+}
+
+export interface ArtDirectionInput {
+  mode: "auto" | "preset";
+  seed?: number;
+  presetId?: string;
+}
+
 export type ChapterStatus = "pending" | "writing" | "done";
 
 export type AiProviderId =
@@ -134,6 +165,7 @@ export interface EbookProject {
   research: ResearchPayload | null;
   outline: EbookOutline | null;
   designTheme: ThemeId;
+  artDirection: ArtDirection | null;
   coverImageUrl: string | null;
   pdfStoragePath: string | null;
   pdfPublicUrl: string | null;

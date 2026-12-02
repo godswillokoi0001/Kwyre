@@ -54,6 +54,7 @@ describe("print-grade ebook template", () => {
         targetBuyer: "Freelancers with late-paying clients",
         corePromise: "A predictable 30-day cash buffer",
         theme,
+        coverImageUrl: "data:image/jpeg;base64,AAAA",
         chapters: CHAPTERS,
         generatedAt: "2026-12-01",
       });
@@ -119,30 +120,42 @@ describe("print-grade ebook template", () => {
     expect(html).toContain("fabricated link");
   });
 
-  it("sanitizes an inline framework and renders editorial chapter art", () => {
+  it("strips raw SVG and renders a structured visual block as HTML/CSS", () => {
     const html = renderEbookHtml({
       title: "Visual Book",
-      subtitle: "Diagrams and banners",
+      subtitle: "Charts and dividers",
       theme: "bold_playbook",
       chapters: [
         {
           ...CHAPTERS[0],
           featureCaption: "A wide editorial banner caption.",
-          featureImageUrl:
-            "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg==",
+          featureImageUrl: null,
           visualSvg:
-            '<svg viewBox="0 0 680 220" xmlns="http://www.w3.org/2000/svg"><title>Flow</title><script>alert(1)</script><rect x="10" y="10" width="80" height="40" fill="#0F6E4F" onload="alert(2)" /><foreignObject><div>bad</div></foreignObject><text x="20" y="80" fill="#12201A">Buffer first</text></svg>',
+            '<svg viewBox="0 0 680 220" xmlns="http://www.w3.org/2000/svg"><title>Flow</title><script>alert(1)</script><text x="20" y="80">Buffer first</text></svg>',
+          contentMarkdown: `${CHAPTERS[0].contentMarkdown}
+
+\`\`\`visual
+{"kind":"bar_chart","title":"Weekly buffer","unit":"%","series":[{"label":"Week 1","value":10},{"label":"Week 2","value":25}]}
+\`\`\`
+
+<svg viewBox="0 0 10 10"><circle r="4" /></svg>`,
         },
       ],
     });
 
-    expect(html).toContain('class="framework"');
-    expect(html).toContain("Buffer first");
-    expect(html).toContain('fill="#0F6E4F"');
+    // No raw vector art survives print, and legacy SVG is never rendered.
+    expect(html).not.toContain("<svg");
     expect(html).not.toContain("alert(1)");
-    expect(html).not.toContain("alert(2)");
-    expect(html).not.toContain("foreignObject");
+    expect(html).not.toContain("Buffer first");
+    expect(html).not.toContain("class=\"framework\"");
+    // A clean typographic divider replaces a missing photo.
+    expect(html).toContain("feature-typographic");
     expect(html).toContain("A wide editorial banner caption.");
+    // The structured JSON block becomes print-perfect HTML/CSS.
+    expect(html).toContain('class="vb vb-bar_chart"');
+    expect(html).toContain("Weekly buffer");
+    expect(html).toContain("Week 1");
+    expect(html).toContain('style="width:100%"');
   });
 
   it("adds the print toolbar with a working Save-as-PDF trigger", () => {

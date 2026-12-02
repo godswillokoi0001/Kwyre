@@ -24,10 +24,16 @@ export async function GET() {
     ? Math.round(storedRevenueValues.reduce((sum, value) => sum + value, 0) * 100) / 100
     : null;
 
-  let sales = storedSales;
-  let revenue = storedRevenue;
+  // Saved listings never stand in for real payment data. Without a key the
+  // overview reports zero sales and a null revenue instead of guessed numbers.
+  let sales = credential ? storedSales : 0;
+  let revenue = credential ? storedRevenue : null;
   let currency = listings[0]?.currency ?? "usd";
-  let warning: string | null = null;
+  let warning: string | null = credential
+    ? null
+    : listings.length > 0
+      ? "Preview listings are saved. Connect a Whop API key in Settings to read real sales and revenue."
+      : null;
 
   if (credential) {
     const live = await fetchWhopSales({ apiKey: credential.apiKey, timeoutMs: 8_000 });

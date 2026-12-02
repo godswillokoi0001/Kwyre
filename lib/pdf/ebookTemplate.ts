@@ -1,8 +1,7 @@
-import type { Citation, ThemeId } from "@/lib/types";
+import type { ArtDirection, Citation, ThemeId } from "@/lib/types";
 import { countWords, truncate } from "@/lib/text";
-import { editorialArtworkDataUrl } from "@/lib/cover/editorialArtwork";
-import { sanitizeSvg } from "@/lib/svg/sanitizeSvg";
 import { renderCoverMarkup, type CoverLayoutId } from "@/lib/cover/layouts";
+import { extractVisualBlocks, renderVisualBlocks } from "./visualBlocks";
 import {
   escapeAttribute,
   escapeHtml,
@@ -33,6 +32,7 @@ export interface RenderEbookInput {
   targetBuyer?: string;
   corePromise?: string;
   theme: ThemeId;
+  artDirection?: ArtDirection | null;
   badge?: string;
   coverImageUrl?: string | null;
   coverLayout?: CoverLayoutId;
@@ -69,13 +69,8 @@ function renderCover(
   chapterCount: number,
   totalWords: number,
 ): string {
-  const image =
-    sanitizeImageSrc(input.coverImageUrl ?? "") ||
-    editorialArtworkDataUrl({
-      seed: `${input.title}:${input.theme}:cover`,
-      theme: input.theme,
-      aspect: "cover",
-    });
+  // No generated photo means a deliberately typographic cover, never clip art.
+  const image = sanitizeImageSrc(input.coverImageUrl ?? "");
   return renderCoverMarkup({
     title: input.title,
     subtitle: input.subtitle,
@@ -161,14 +156,31 @@ function renderToc(chapters: RenderChapter[]): string {
 }
 
 function renderFeatureBanner(chapter: RenderChapter, theme: ThemeId): string {
-  const image =
-    sanitizeImageSrc(chapter.featureImageUrl ?? "") ||
-    editorialArtworkDataUrl({
-      seed: `${chapter.title}:${chapter.chapterIndex}:banner`,
-      theme,
-      aspect: "banner",
-    });
+  const image = sanitizeImageSrc(chapter.featureImageUrl ?? "");
   const caption = truncate(chapter.featureCaption || chapter.summary || chapter.title, 160);
+
+  // A missing photo becomes a minimal typographic magazine divider: no SVG,
+  // no clip art, just the chapter crop number and clean type.
+  if (!image) {
+    return `<figure class="feature-banner feature-typographic">
+      <p class="feature-crop" aria-hidden="true">${String(chapter.chapterIndex).padStart(
+        2,
+        "0",
+      )}</p>
+      <div class="feature-copy">
+        <span class="feature-kicker">Chapter ${String(chapter.chapterIndex).padStart(2, "0")} · ${escapeHtml(
+          theme === "editorial_serif"
+            ? "Field notes"
+            : theme === "modern_minimal"
+              ? "Working guide"
+              : "Playbook",
+        )}</span>
+        <span class="feature-title">${escapeHtml(chapter.title)}</span>
+        <span class="feature-caption">${escapeHtml(caption)}</span>
+      </div>
+    </figure>`;
+  }
+
   return `<figure class="feature-banner">
     <img class="feature-image" src="${escapeAttribute(image)}" alt="Editorial artwork for ${escapeAttribute(
       chapter.title,
@@ -185,10 +197,12 @@ function renderChapter(chapter: RenderChapter, theme: ThemeId): string {
   const takeaways = (chapter.keyTakeaways ?? []).filter(Boolean);
   const checklist = (chapter.actionChecklist ?? []).filter(Boolean);
   const citations = (chapter.citations ?? []).filter((citation) => sanitizeHref(citation.url));
-  const visualSvg = sanitizeSvg(chapter.visualSvg ?? "");
+  // Structured JSON visual blocks are rendered as HTML/CSS; any raw SVG is
+  // stripped before the prose is converted to print HTML.
+  const { markdown, blocks } = extractVisualBlocks(chapter.contentMarkdown ?? "");
   const hasCallouts = takeaways.length > 0 || checklist.length > 0;
-  const chapterBody = chapter.contentMarkdown
-    ? markdownToHtml(chapter.contentMarkdown).replace("<p>", '<p class="chapter-lede">')
+  const chapterBody = markdown
+    ? markdownToHtml(markdown).replace("<p>", '<p class="chapter-lede">')
     : '<p class="chapter-lede">This chapter has not been written yet.</p>';
 
   return `<section class="chapter" id="chapter-${chapter.chapterIndex}">
@@ -229,18 +243,7 @@ function renderChapter(chapter: RenderChapter, theme: ThemeId): string {
           </div>`
         : ""
     }
-    ${
-      visualSvg
-        ? `<figure class="framework">
-            <div class="framework-head">
-              <span class="card-kicker">Framework</span>
-              <span class="framework-note">Visual model</span>
-            </div>
-            <div class="framework-svg">${visualSvg}</div>
-            <figcaption>The working model for this chapter. Redraw it, annotate it, or use it as the checklist for your first pass.</figcaption>
-          </figure>`
-        : ""
-    }
+    ${renderVisualBlocks(blocks)}
     ${
       citations.length > 0
         ? `<div class="citations"><h4>Sources used in this chapter</h4><ul>${citations
@@ -315,12 +318,16 @@ export function renderEbookHtml(input: RenderEbookInput): string {
     ? `<div class="dps-toolbar no-print">
         <span class="dps-badge">${escapeHtml(input.preview.badge)}</span>
         ${input.preview.note ? `<span class="dps-note">${escapeHtml(input.preview.note)}</span>` : ""}
-        <button type="button" onclick="window.print()">Print / Save as PDF</button>
+        <button type="button" onclick="dpsPrint()">Print / Save as PDF</button>
       </div>`
     : "";
-  const autoPrint = input.autoPrint
-    ? `<script>window.addEventListener("load",function(){setTimeout(function(){window.print();},400);});</script>`
-    : "";
+  // Wait for Google Fonts to finish loading before printing, so the exported
+  // PDF never falls back to a substitute typeface.
+  const printScript = `<script>
+function dpsPrint(){var run=function(){window.print()};
+if(document.fonts&&document.fonts.ready){document.fonts.ready.then(run).catch(run)}else{run()}}
+${input.autoPrint ? 'window.addEventListener("load",function(){setTimeout(dpsPrint,300)});' : ""}
+</script>`;
 
   return `<!doctype html>
 <html lang="en">
@@ -328,7 +335,7 @@ export function renderEbookHtml(input: RenderEbookInput): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(input.title)}</title>
-<style>${magazineCss(input.theme)}</style>
+<style>${magazineCss(input.theme, input.artDirection ?? null)}</style>
 </head>
 <body class="theme-${input.theme}${input.preview ? " has-toolbar" : ""}">
 ${toolbar}
@@ -340,7 +347,7 @@ ${toolbar}
   ${renderTracker()}
   ${renderSources(sources)}
 </main>
-${autoPrint}
+${printScript}
 </body>
 </html>`;
 }

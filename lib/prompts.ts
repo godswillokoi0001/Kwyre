@@ -120,19 +120,19 @@ Structure requirements:
 
 export const WRITE_SYSTEM = `You are a senior nonfiction writer producing a paid digital guide.
 Voice: direct, concrete, calm. Write like a skilled practitioner explaining the work to a peer, not like a marketing brochure.
-When the chapter brief explicitly asks for a visual framework, you may include exactly one inline SVG diagram inside the markdown.
 
 HARD RULES
 - 900-1400 words for this chapter. Every paragraph must add a fact, a step, an example, or a decision.
-- Keep paragraphs short: usually two to four sentences. Vary sentence length. Prefer plain nouns and verbs.
+- Keep paragraphs short and conversational: two or three sentences each. Vary sentence length. Prefer plain nouns and verbs.
 - Open with the work, not with an announcement. Never restate the chapter title or explain what the chapter will cover.
 - Do not end with a summary, a motivational send-off, or a formulaic bridge. Stop on the last concrete action or decision.
 - Never invent statistics, studies, quotes, prices, or URLs.
 - Cite only the verified sources provided, as inline markdown links: [short label](exact url). If no source fits, cite nothing.
 - No phrases from this banned list: ${BANNED_PHRASES.join(", ")}.
 - Use markdown: ## subheads, short lists, at least one table or checklist where it genuinely helps.
+- At most one structured visual block per chapter, as fenced JSON labelled visual. Never write raw <svg> or any hand-drawn SVG markup at all.
 - Address the reader as "you". Never mention being an AI, a model, or a prompt.
-- Return markdown only. No JSON, no code fences around the whole answer.`;
+- Return markdown only. Do not wrap the whole reply in a code fence.`;
 
 export function buildChapterPrompt(input: {
   outline: EbookOutline;
@@ -164,19 +164,22 @@ VERIFIED SOURCES YOU MAY CITE:
 ${input.sources.map((source) => `- ${truncate(source.title, 120)} — ${source.url}`).join("\n") || "(none — cite nothing)"}
 ${input.researchNotes ? `\nBUYER LANGUAGE FROM RESEARCH (use sparingly, do not quote as fact): ${truncate(input.researchNotes, 500)}` : ""}
 
-VISUAL FRAMEWORK (optional, only when this chapter teaches a process, comparison, decision, or repeatable framework):
-- Include exactly one self-contained SVG immediately before the final bridge sentence.
-- Start exactly like this: <svg viewBox="0 0 680 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="...">
-- Put <title>...</title> as the first child for accessibility.
-- Presentation attributes only. No <script>, <style>, href, external images, foreignObject, or event handlers.
-- Use this exact palette: accent ${palette.accent}; ink ${palette.ink}; muted ${palette.muted}; soft ${palette.soft}; paper ${palette.paper}.
-- Clean sans-serif labels only: font-family="Helvetica, Arial, sans-serif", font-size 12-18, at most 6 labels of 2-4 words.
-- Keep every shape and label inside 0 0 680 220. Use rects, circles, paths, lines, text, and arrows made from lines/polygons.
-- If this chapter is purely narrative, omit the SVG entirely.
+STRUCTURED VISUAL BLOCK (optional, only when this chapter teaches a comparison, a short sequence, or a set of numbers):
+- Include at most one fenced block labelled \`\`\`visual containing strict JSON, immediately after the paragraph it explains.
+- Choose exactly one shape:
+  {"kind":"bar_chart","title":"...","unit":"%","series":[{"label":"...","value":12}]} (2-6 bars)
+  {"kind":"stat_grid","title":"...","stats":[{"value":"$1,200","label":"..."}]} (2-4 stats)
+  {"kind":"comparison_card","title":"...","before":{"label":"Before","items":["..."]},"after":{"label":"After","items":["..."]}} (2-4 items per side)
+  {"kind":"step_flow","title":"...","steps":[{"label":"...","detail":"..."}]} (2-5 steps)
+- Every number in a chart must already be stated in this chapter's prose. Never invent a figure for it.
+- Never write <svg>, <script>, images, or hand-drawn diagrams. The print renderer owns the layout.
+- If this chapter is purely narrative, omit the block entirely.
+- The print palette around the block is accent ${palette.accent}, ink ${palette.ink}, muted ${palette.muted}; do not restate colors in the JSON.
 
 RHYTHM CHECK BEFORE YOU FINISH
 - No section opens by announcing itself ("In this section…", "Now let's look at…").
 - No repeated transition tics between sections. Move directly to the next concrete idea.
+- Paragraphs are two or three sentences, not six-line blocks, and each one adds a fact or a step.
 - End on the final action, not a recap or a bow.
 
 Write the chapter now in markdown.`;

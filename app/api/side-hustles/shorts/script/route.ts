@@ -1,5 +1,6 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
 import { LLMGateway } from "@/lib/llm/gateway";
+import { emptySearchWarning } from "@/lib/search/warnings";
 import { ideaTitles, searchAngleSignals } from "@/lib/sideHustles/ideas";
 import {
   buildShortsOutreach,
@@ -126,7 +127,13 @@ export async function POST(request: Request) {
             }),
           );
 
-    return okResponse({ project, source, note, signals: signals.ideas });
+    return okResponse({
+      project,
+      source,
+      note,
+      warning: emptySearchWarning(searchKeys, signals.ideas.length),
+      signals: signals.ideas,
+    });
   } catch (error) {
     return errorResponse(`Shorts script failed. ${messageOf(error)}`, 502);
   }
