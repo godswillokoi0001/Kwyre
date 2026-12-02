@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
+  ChapterVisualItem,
   CreatorLead,
   CreatorPitch,
   CreatorVoiceProfile,
@@ -47,6 +48,52 @@ function iso(value: unknown): string {
   return typeof value === "string" ? value : new Date(0).toISOString();
 }
 
+function readChapterVisuals(value: unknown): ChapterVisualItem[] {
+  if (!Array.isArray(value)) return [];
+  const items: ChapterVisualItem[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    const id = typeof obj.id === "string" ? obj.id : "";
+    const dataUrl = typeof obj.dataUrl === "string" ? obj.dataUrl : "";
+    const caption = typeof obj.caption === "string" ? obj.caption : "";
+    const afterHeadingIndex =
+      typeof obj.afterHeadingIndex === "number" && Number.isFinite(obj.afterHeadingIndex)
+        ? Math.max(0, Math.floor(obj.afterHeadingIndex))
+        : 0;
+    const kind = obj.kind === "real_photo" ? "real_photo" : "ai_illustration";
+    const source = (typeof obj.source === "string" ? obj.source : "cloudflare") as VisualAssetSource;
+    const attribution = typeof obj.attribution === "string" ? obj.attribution : null;
+    if (!id || !dataUrl) continue;
+    items.push({ id, afterHeadingIndex, source, kind, dataUrl, caption, attribution });
+  }
+  return items;
+}
+
+export const PROJECT_LIST_COLUMNS = [
+  "id",
+  "user_id",
+  "status",
+  "niche_query",
+  "selected_topic",
+  "target_buyer",
+  "core_promise",
+  "before_state",
+  "after_state",
+  "research_json",
+  "outline_json",
+  "design_theme",
+  "author_name",
+  "art_direction_json",
+  "visual_style",
+  "cover_image_source",
+  "pdf_storage_path",
+  "pdf_public_url",
+  "word_count",
+  "created_at",
+  "updated_at",
+].join(", ");
+
 function rowToProject(row: Row): EbookProject {
   const theme = text(row.design_theme);
   return {
@@ -67,6 +114,7 @@ function rowToProject(row: Row): EbookProject {
     visualStyle: (text(row.visual_style) as VisualStyleId | null) ?? "editorial_photo",
     coverImageUrl: text(row.cover_image_url),
     coverImageSource: text(row.cover_image_source) as VisualAssetSource | null,
+    coverImagePrompt: text(row.cover_image_prompt),
     pdfStoragePath: text(row.pdf_storage_path),
     pdfPublicUrl: text(row.pdf_public_url),
     wordCount: Number(row.word_count ?? 0) || 0,
@@ -97,6 +145,9 @@ function rowToChapter(row: Row): EbookChapter {
     featureImageStyle: text(row.feature_image_style) as VisualStyleId | null,
     featureImagePrompt: text(row.feature_image_prompt),
     featureImageSource: text(row.feature_image_source) as VisualAssetSource | null,
+    heroImageUrl: text(row.hero_image_url),
+    heroImageSource: text(row.hero_image_source) as VisualAssetSource | null,
+    chapterVisuals: readChapterVisuals(row.chapter_visuals_json),
     status: (text(row.status) ?? "pending") as EbookChapter["status"],
     updatedAt: iso(row.updated_at),
   };
@@ -335,6 +386,7 @@ function projectPatchToRow(patch: ProjectPatch): Row {
   if (patch.visualStyle !== undefined) row.visual_style = patch.visualStyle;
   if (patch.coverImageUrl !== undefined) row.cover_image_url = patch.coverImageUrl;
   if (patch.coverImageSource !== undefined) row.cover_image_source = patch.coverImageSource;
+  if (patch.coverImagePrompt !== undefined) row.cover_image_prompt = patch.coverImagePrompt;
   if (patch.pdfStoragePath !== undefined) row.pdf_storage_path = patch.pdfStoragePath;
   if (patch.pdfPublicUrl !== undefined) row.pdf_public_url = patch.pdfPublicUrl;
   if (patch.wordCount !== undefined) row.word_count = patch.wordCount;
@@ -355,6 +407,9 @@ function chapterPatchToRow(patch: ChapterPatch): Row {
   if (patch.featureImageStyle !== undefined) row.feature_image_style = patch.featureImageStyle;
   if (patch.featureImagePrompt !== undefined) row.feature_image_prompt = patch.featureImagePrompt;
   if (patch.featureImageSource !== undefined) row.feature_image_source = patch.featureImageSource;
+  if (patch.heroImageUrl !== undefined) row.hero_image_url = patch.heroImageUrl;
+  if (patch.heroImageSource !== undefined) row.hero_image_source = patch.heroImageSource;
+  if (patch.chapterVisuals !== undefined) row.chapter_visuals_json = patch.chapterVisuals;
   if (patch.status !== undefined) row.status = patch.status;
   return row;
 }
@@ -371,11 +426,11 @@ export class SupabaseStore implements WorkspaceStore {
   async listProjects(userId: string): Promise<EbookProject[]> {
     const { data, error } = await this.client
       .from("ebook_projects")
-      .select("*")
+      .select(PROJECT_LIST_COLUMNS)
       .eq("user_id", userId)
       .order("updated_at", { ascending: false });
     if (error) this.fail(error);
-    return (data ?? []).map((row) => rowToProject(row as Row));
+    return ((data ?? []) as unknown as Row[]).map((row) => rowToProject(row));
   }
 
   async createProject(userId: string, input: CreateProjectInput): Promise<EbookProject> {

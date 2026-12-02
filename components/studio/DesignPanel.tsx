@@ -1,7 +1,13 @@
 "use client";
 
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import type { ArtDirectionInput, EbookChapter, EbookProject, VisualAssetSource } from "@/lib/types";
+import Link from "next/link";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import type {
+  ArtDirectionInput,
+  EbookChapter,
+  EbookProject,
+  VisualAssetSource,
+} from "@/lib/types";
 import { THEMES } from "@/lib/types";
 import {
   ART_DIRECTION_PRESETS,
@@ -20,7 +26,6 @@ import { cn } from "@/lib/cn";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
 import { apiJson, PanelHeading } from "./shared";
-import { VisualsStudio } from "./VisualsStudio";
 
 const DESIGN_STAGES: Record<"theme" | "cover" | "visuals", ProgressStage[]> = {
   theme: [
@@ -40,41 +45,41 @@ const DESIGN_STAGES: Record<"theme" | "cover" | "visuals", ProgressStage[]> = {
   cover: [
     {
       key: "cover-read",
-      label: "Reading title, subtitle, and theme…",
+      label: "Art-directing cover palette & negative space…",
       detail: "Keeping live HTML typography crisp outside the artwork.",
       expectedSeconds: 4,
     },
     {
       key: "cover-art",
-      label: "Art-directing a full-bleed cover…",
-      detail: "Composing the image around the print theme.",
+      label: "Generating bespoke Cloudflare FLUX cover art…",
+      detail: "Compressing to 800×1120 JPEG with clean typographic hardcover fallback.",
       expectedSeconds: 12,
     },
     {
       key: "cover-save",
-      label: "Storing the cover on your project…",
-      detail: "Preparing the design step and PDF export.",
-      expectedSeconds: 4,
+      label: "Updating the live 3D cover & print template…",
+      detail: "Zero SVG artwork guaranteed.",
+      expectedSeconds: 3,
     },
   ],
   visuals: [
     {
       key: "visual-plan",
-      label: "Choosing cover, chapter banners, and frameworks…",
-      detail: "One visual set, not a pile of unrelated images.",
-      expectedSeconds: 5,
+      label: "Planning 3–5 contextual visual beats per chapter…",
+      detail: "Mixing Cloudflare FLUX bespoke art (~75%) with selective real photos (~25%) and data blocks.",
+      expectedSeconds: 6,
     },
     {
       key: "visual-art",
-      label: "Generating editorial artwork…",
-      detail: "Cascading Cloudflare FLUX → Pixabay → Unsplash → Pollinations → typographic fallback.",
-      expectedSeconds: 22,
+      label: "Illustrating cover and chapters sequentially…",
+      detail: "Compressing every visual with sharp and weaving them across subheadings.",
+      expectedSeconds: 35,
     },
     {
       key: "visual-save",
-      label: "Attaching visuals to chapters…",
-      detail: "Refreshing captions and the live print preview.",
-      expectedSeconds: 5,
+      label: "Finalizing magazine layout & PDF rhythm…",
+      detail: "Refreshing live print preview.",
+      expectedSeconds: 4,
     },
   ],
 };
@@ -89,28 +94,33 @@ interface Props {
   onDone: () => void;
 }
 
-type VisualSource = VisualAssetSource;
+type VisualDensity = "balanced" | "rich";
 
-interface VisualResponse {
-  cover: { imageUrl: string; source: VisualSource; model: string; note?: string };
-  features: {
-    chapterIndex: number;
-    imageUrl: string;
-    caption: string;
-    source: VisualSource;
-    model: string;
-    note?: string;
-  }[];
+interface ProviderDiagnostic {
+  code: "ok" | "auth_error" | "quota_exceeded" | "no_key" | "partial";
+  message: string;
+}
+
+interface IllustrateCoverResponse {
+  scope: "cover";
+  coverImageUrl: string;
+  coverImageSource: VisualAssetSource;
+  diagnostic: ProviderDiagnostic;
   project: EbookProject;
-  chapters: EbookChapter[];
-  engine: string;
-  counts?: {
-    flux?: number;
-    pixabay?: number;
-    unsplash?: number;
-    pollinations?: number;
-    typographic?: number;
+}
+
+interface IllustrateChapterResponse {
+  scope: "chapter";
+  chapterIndex: number;
+  chapter: EbookChapter;
+  counts: {
+    totalVisuals: number;
+    images: number;
+    fluxIllustrations: number;
+    realPhotos: number;
+    visualBlocks: number;
   };
+  diagnostic: ProviderDiagnostic;
 }
 
 export function DesignPanel({
@@ -127,8 +137,11 @@ export function DesignPanel({
   const [authorBusy, setAuthorBusy] = useState(false);
   const [authorDraft, setAuthorDraft] = useState(project.authorName ?? "");
   const [previewKey, setPreviewKey] = useState(0);
-  const [coverNote, setCoverNote] = useState<string | null>(null);
+  const [density, setDensity] = useState<VisualDensity>("balanced");
+  const [progressLabel, setProgressLabel] = useState<string | null>(null);
+  const [providerDiag, setProviderDiag] = useState<ProviderDiagnostic | null>(null);
   const [coverLayout, setCoverLayout] = useState<CoverLayoutId>("stripe_press");
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setAuthorDraft(project.authorName ?? "");
@@ -139,11 +152,20 @@ export function DesignPanel({
     if (isCoverLayoutId(saved)) setCoverLayout(saved);
   }, [project.id]);
 
-  const featured = chapters.filter((chapter) => chapter.featureImageUrl);
-  const visualBlocks = chapters.reduce(
+  // Summarize autonomous visuals + legacy fallback across chapters
+  const allChapterVisuals = chapters.flatMap((chapter) => chapter.chapterVisuals ?? []);
+  const inlineImageCount =
+    allChapterVisuals.length > 0
+      ? allChapterVisuals.length
+      : chapters.filter((chapter) => chapter.featureImageUrl).length;
+  const fluxCount = allChapterVisuals.filter((item) => item.source === "flux").length;
+  const realPhotoCount = allChapterVisuals.filter((item) => item.kind === "real_photo").length;
+  const visualBlocksCount = chapters.reduce(
     (sum, chapter) => sum + extractVisualBlocks(chapter.contentMarkdown).blocks.length,
     0,
   );
+  const totalBookVisuals = inlineImageCount + visualBlocksCount;
+
   const topicText = [
     project.outline?.title,
     project.outline?.subtitle,
@@ -219,96 +241,129 @@ export function DesignPanel({
     }
   }
 
-  async function generateVisuals() {
-    setBusy("visuals");
+  function stopIllustrationRun() {
+    abortRef.current?.abort();
+  }
+
+  async function illustrateCoverOnly() {
+    setBusy("cover");
+    setProgressLabel("Generating bespoke book cover…");
+    setProviderDiag(null);
     onError(null);
     onNotice(null);
     try {
-      const data = await apiJson<VisualResponse>(`/api/ebooks/${project.id}/generate-visuals`, {
+      const data = await apiJson<IllustrateCoverResponse>(`/api/ebooks/${project.id}/illustrate`, {
         method: "POST",
-        body: JSON.stringify({ coverLayout }),
+        body: JSON.stringify({ scope: "cover", coverLayout }),
       });
       onProject((previous) => ({
         ...previous,
-        coverImageUrl: data.cover.imageUrl,
+        coverImageUrl: data.coverImageUrl || null,
+        coverImageSource: data.coverImageSource,
         status: data.project.status,
       }));
-      if (data.chapters.length > 0) {
-        onChapters((previous) =>
-          previous.map((chapter) => {
-            const next = data.chapters.find(
-              (item) => item.chapterIndex === chapter.chapterIndex,
-            );
-            return next ? { ...chapter, ...next } : chapter;
-          }),
-        );
+      if (data.diagnostic.code !== "ok") {
+        setProviderDiag(data.diagnostic);
       }
-      const counts = data.counts ?? {
-        flux: data.features.filter((feature) => feature.source === "flux").length,
-        pixabay: data.features.filter((feature) => feature.source === "pixabay").length,
-        unsplash: data.features.filter((feature) => feature.source === "unsplash").length,
-        pollinations: data.features.filter((feature) => feature.source === "pollinations").length,
-        typographic: data.features.filter((feature) => feature.source === "typographic").length,
-      };
-      const imageCount =
-        (counts.flux ?? 0) +
-        (counts.pixabay ?? 0) +
-        (counts.unsplash ?? 0) +
-        (counts.pollinations ?? 0);
-      setCoverNote(
-        data.cover.source === "typographic"
-          ? data.cover.note || "Typographic cover on the matched palette."
-          : `Cover generated via ${data.cover.source.toUpperCase()} (${data.cover.model}). Title and type stay live HTML.`,
-      );
-      const typoCount = counts.typographic ?? 0;
-      onNotice(
-        `Visual set ready: ${imageCount} image${imageCount === 1 ? "" : "s"}, ${typoCount} typographic opener${
-          typoCount === 1 ? "" : "s"
-        }.`,
-      );
       setPreviewKey((key) => key + 1);
+      onNotice(
+        data.coverImageUrl
+          ? "Cover regenerated via Creative Director."
+          : "Clean typographic hardcover applied.",
+      );
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(null);
+      setProgressLabel(null);
     }
   }
 
-  async function generateCover() {
-    setBusy("cover");
+  async function autoIllustrateEntireBook() {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy("visuals");
+    setProviderDiag(null);
     onError(null);
     onNotice(null);
+
+    const orderedChapters = chapters
+      .slice()
+      .sort((a, b) => a.chapterIndex - b.chapterIndex);
+
     try {
-      const data = await apiJson<{
-        imageUrl: string;
-        source: VisualSource;
-        model: string;
-        note: string | null;
-        project: EbookProject;
-      }>(`/api/ebooks/${project.id}/cover`, {
+      // Step 1: Cover
+      setProgressLabel(`Step 1/${orderedChapters.length + 1} · Illustrating full-bleed cover…`);
+      const coverRes = await apiJson<IllustrateCoverResponse>(`/api/ebooks/${project.id}/illustrate`, {
         method: "POST",
-        body: JSON.stringify({ coverLayout }),
+        signal: controller.signal,
+        body: JSON.stringify({ scope: "cover", coverLayout }),
       });
       onProject((previous) => ({
         ...previous,
-        coverImageUrl: data.imageUrl,
-        status: data.project.status,
+        coverImageUrl: coverRes.coverImageUrl || null,
+        coverImageSource: coverRes.coverImageSource,
+        status: coverRes.project.status,
       }));
-      setCoverNote(
-        data.source === "typographic"
-          ? data.note || "Typographic cover on the matched palette."
-          : `${data.source.toUpperCase()} cover generated (${data.model}). Title and type stay crisp HTML.`,
-      );
+      let latestDiag: ProviderDiagnostic | null =
+        coverRes.diagnostic.code === "auth_error" || coverRes.diagnostic.code === "quota_exceeded"
+          ? coverRes.diagnostic
+          : null;
+
+      // Step 2..N+1: Sequential Chapter Illustration
+      let totalImages = 0;
+      let totalBlocks = 0;
+      for (let i = 0; i < orderedChapters.length; i += 1) {
+        if (controller.signal.aborted) break;
+        const ch = orderedChapters[i];
+        setProgressLabel(
+          `Step ${i + 2}/${orderedChapters.length + 1} · Illustrating Chapter ${ch.chapterIndex}: ${ch.title}`,
+        );
+        const chRes = await apiJson<IllustrateChapterResponse>(
+          `/api/ebooks/${project.id}/illustrate`,
+          {
+            method: "POST",
+            signal: controller.signal,
+            body: JSON.stringify({
+              scope: "chapter",
+              chapterIndex: ch.chapterIndex,
+              density,
+            }),
+          },
+        );
+        totalImages += chRes.counts.images;
+        totalBlocks += chRes.counts.visualBlocks;
+        if (
+          !latestDiag &&
+          (chRes.diagnostic.code === "auth_error" || chRes.diagnostic.code === "quota_exceeded")
+        ) {
+          latestDiag = chRes.diagnostic;
+        }
+        onChapters((previous) =>
+          previous.map((item) =>
+            item.chapterIndex === ch.chapterIndex ? { ...item, ...chRes.chapter } : item,
+          ),
+        );
+      }
+
+      if (latestDiag) setProviderDiag(latestDiag);
       setPreviewKey((key) => key + 1);
       onNotice(
-        data.source === "typographic"
-          ? "Typographic cover generated. No image key needed."
-          : "AI cover generated. Title and subtitle stay crisp HTML typography.",
+        controller.signal.aborted
+          ? "Illustration run stopped cleanly after completing finished chapters."
+          : `Entire book illustrated: cover + ${totalImages} chapter visuals + ${totalBlocks} structured visual blocks.`,
       );
     } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
+      if ((error as { name?: string })?.name === "AbortError") {
+        setPreviewKey((key) => key + 1);
+        onNotice("Illustration run paused. Completed visuals have been saved.");
+      } else {
+        onError(error instanceof Error ? error.message : String(error));
+      }
     } finally {
+      abortRef.current = null;
       setBusy(null);
+      setProgressLabel(null);
     }
   }
 
@@ -341,7 +396,7 @@ export function DesignPanel({
       <PanelHeading
         eyebrow="Step 4 · Design"
         title="Art-directed like a magazine, printed like a field guide."
-        description="One full-bleed cover plus 3–4 editorial chapter banners powered by Cloudflare FLUX, commercial-free Pixabay (photos, illustrations & vectors), Unsplash, and Pollinations — never clip-art SVG."
+        description="Autonomous Creative Director places 3–5 contextual visuals per chapter (Cloudflare FLUX artwork + selective real photos + HTML/CSS data blocks) alongside clean hardcover typography — zero SVG clip-art."
       />
 
       <LiveActionLoader
@@ -349,8 +404,8 @@ export function DesignPanel({
           busy === "theme"
             ? "Applying your print theme"
             : busy === "visuals"
-              ? "Building the magazine visual set"
-              : "Generating your cover"
+              ? progressLabel || "Auto-illustrating entire book"
+              : "Regenerating your cover"
         }
         stages={busy ? DESIGN_STAGES[busy] : DESIGN_STAGES.cover}
         isRunning={busy !== null}
@@ -487,55 +542,101 @@ export function DesignPanel({
         </div>
       </div>
 
-      <VisualsStudio
-        project={project}
-        chapters={chapters}
-        onProject={onProject}
-        onChapters={onChapters}
-        onRefreshPreview={() => setPreviewKey((key) => key + 1)}
-        onError={onError}
-        onNotice={onNotice}
-      />
+      <div className="card mt-4 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold">Autonomous Visual Direction</p>
+            <p className="mt-1 max-w-[64ch] text-xs leading-5 text-muted">
+              Cloudflare Workers AI generates bespoke editorial illustrations matched to your palette,
+              mixed selectively with real photography and print-ready HTML/CSS data blocks across
+              every chapter.
+            </p>
+            <p className="mt-2 text-xs font-medium text-ink">
+              {project.coverImageUrl ? "Cover" : "Typographic cover"} + {totalBookVisuals} visual
+              {totalBookVisuals === 1 ? "" : "s"} ready · {fluxCount} Cloudflare FLUX illustration
+              {fluxCount === 1 ? "" : "s"} · {realPhotoCount} real photo
+              {realPhotoCount === 1 ? "" : "s"} · {visualBlocksCount} visual block
+              {visualBlocksCount === 1 ? "" : "s"}
+            </p>
+            {progressLabel ? (
+              <p className="mt-1.5 text-xs font-semibold text-accent">{progressLabel}</p>
+            ) : null}
+          </div>
 
-      <div className="card mt-4 flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold">Magazine visual set</p>
-          <p className="text-xs leading-5 text-muted">
-            {coverNote ||
-              (project.coverImageUrl
-                ? "Cover stored. Generate the set to add in-chapter banners."
-                : "No visuals yet. Generate a cover plus 3–4 in-chapter banners and framework diagrams.")}
-          </p>
-          <p className="mt-1 text-[11px] text-muted">
-            {featured.length} chapter banner{featured.length === 1 ? "" : "s"} · {visualBlocks} structured
-            visual block{visualBlocks === 1 ? "" : "s"}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-line bg-[#F7F5F1] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setDensity("balanced")}
+                disabled={busy !== null}
+                aria-pressed={density === "balanced"}
+                className={cn(
+                  "rounded-md px-2.5 py-1 font-medium transition-colors",
+                  density === "balanced" ? "bg-white text-ink shadow-sm" : "text-muted",
+                )}
+              >
+                Balanced · 3/ch
+              </button>
+              <button
+                type="button"
+                onClick={() => setDensity("rich")}
+                disabled={busy !== null}
+                aria-pressed={density === "rich"}
+                className={cn(
+                  "rounded-md px-2.5 py-1 font-medium transition-colors",
+                  density === "rich" ? "bg-white text-ink shadow-sm" : "text-muted",
+                )}
+              >
+                Rich · 4–5/ch
+              </button>
+            </div>
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              onClick={() => void autoIllustrateEntireBook()}
+              disabled={busy !== null || chapters.length === 0}
+            >
+              {busy === "visuals" ? "Illustrating…" : "Auto-Illustrate Entire Book"}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => void illustrateCoverOnly()}
+              disabled={busy !== null}
+            >
+              {busy === "cover" ? "Regenerating…" : "Regenerate Cover Only"}
+            </button>
+            {busy === "visuals" ? (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={stopIllustrationRun}
+              >
+                Stop
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => setPreviewKey((key) => key + 1)}
+              disabled={busy !== null}
+            >
+              Refresh preview
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="btn-primary btn-sm"
-            onClick={() => void generateVisuals()}
-            disabled={busy !== null || chapters.length === 0}
-          >
-            {busy === "visuals" ? "Art-directing…" : "Generate visual set"}
-          </button>
-          <button
-            type="button"
-            className="btn-secondary btn-sm"
-            onClick={() => void generateCover()}
-            disabled={busy !== null}
-          >
-            {busy === "cover" ? "Generating…" : "Cover only"}
-          </button>
-          <button
-            type="button"
-            className="btn-secondary btn-sm"
-            onClick={() => setPreviewKey((key) => key + 1)}
-          >
-            Refresh preview
-          </button>
-        </div>
+
+        {providerDiag && (providerDiag.code === "auth_error" || providerDiag.code === "quota_exceeded") ? (
+          <div className="mt-3 rounded-lg border border-amber-300/80 bg-amber-50 px-3 py-2.5 text-xs text-amber-950">
+            <span className="font-semibold">
+              {providerDiag.code === "auth_error" ? "Cloudflare Auth Notice: " : "Cloudflare Quota Notice: "}
+            </span>
+            {providerDiag.message}{" "}
+            <Link href="/settings" className="font-semibold underline">
+              Open Settings → Media &amp; PDF
+            </Link>
+          </div>
+        ) : null}
       </div>
 
       <div className="card mt-4 p-4">
@@ -630,30 +731,6 @@ export function DesignPanel({
             The cover artwork is stored on the project. Title, subtitle, and promise are always
             rendered as live HTML typography, so nothing is garbled inside the image.
           </p>
-        </div>
-      ) : null}
-
-      {featured.length > 0 ? (
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {featured.map((chapter) => (
-            <figure
-              key={chapter.id}
-              className="overflow-hidden rounded-lg border border-line bg-white"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={chapter.featureImageUrl ?? ""}
-                alt={`Chapter ${chapter.chapterIndex} artwork`}
-                className="h-28 w-full object-cover"
-              />
-              <figcaption className="px-3 py-2 text-xs leading-5 text-muted">
-                <span className="font-semibold uppercase tracking-[0.12em] text-accent">
-                  Chapter {String(chapter.chapterIndex).padStart(2, "0")}
-                </span>
-                <span className="mt-0.5 block">{chapter.featureCaption || chapter.summary}</span>
-              </figcaption>
-            </figure>
-          ))}
         </div>
       ) : null}
 

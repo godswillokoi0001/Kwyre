@@ -18,9 +18,11 @@ export function toRenderChapters(chapters: EbookChapter[]): RenderChapter[] {
       keyTakeaways: chapter.keyTakeaways,
       actionChecklist: chapter.actionChecklist,
       citations: chapter.citations,
-      visualSvg: chapter.visualSvg,
+      visualSvg: null,
       featureImageUrl: chapter.featureImageUrl,
       featureCaption: chapter.featureCaption,
+      heroImageUrl: chapter.heroImageUrl,
+      chapterVisuals: chapter.chapterVisuals,
     }))
     .sort((a, b) => a.chapterIndex - b.chapterIndex);
 }

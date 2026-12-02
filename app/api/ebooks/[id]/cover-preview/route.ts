@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { apiViewer, errorResponse, messageOf } from "@/lib/api";
 import { isCoverLayoutId, renderCoverPreviewDocument } from "@/lib/cover/layouts";
-import { editorialArtworkDataUrl } from "@/lib/cover/editorialArtwork";
 import { magazineCss } from "@/lib/pdf/magazineCss";
 import { autoArtDirection } from "@/lib/pdf/artDirection";
 import { getStore } from "@/lib/store";
@@ -32,17 +31,12 @@ export async function GET(
           .filter(Boolean)
           .join(" "),
       );
-    const imageUrl = project.coverImageUrl || editorialArtworkDataUrl({
-      seed: `${project.outline?.title || project.selectedTopic || "cover"}:${project.designTheme}:cover`,
-      theme: project.designTheme,
-      aspect: "cover",
-    });
     const html = renderCoverPreviewDocument({
       title,
       subtitle,
       authorName: project.authorName ?? undefined,
       theme: project.designTheme,
-      imageUrl,
+      imageUrl: project.coverImageUrl ?? "",
       targetBuyer: project.targetBuyer || undefined,
       corePromise: project.corePromise || project.outline?.core_promise,
       layout,

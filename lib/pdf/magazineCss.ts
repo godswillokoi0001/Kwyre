@@ -95,78 +95,109 @@ const BASE = `
   .kicker { font-size: 8.4pt; letter-spacing: 0.24em; text-transform: uppercase; color: var(--accent); margin: 0 0 8px; font-weight: 700; }
   .card-kicker { font-size: 8pt; letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent); margin: 0 0 8px; font-weight: 700; }
 
-  /* Full-bleed cover */
+  /* Full-bleed cover — container-query typography so A4, 3D mockups, and thumbnails scale without clipping */
   .cover {
-    position: relative; min-height: 252mm; overflow: hidden;
+    position: relative; width: 100%; min-height: 252mm; overflow: hidden; box-sizing: border-box;
+    container-type: inline-size; container-name: cover;
     background: var(--cover-bg); color: var(--cover-ink);
-    display: flex; flex-direction: column; padding: 20mm 18mm 18mm;
+    display: flex; flex-direction: column; justify-content: space-between; padding: 10%;
     page-break-after: always; break-after: page;
   }
-  .cover-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  .cover-veil { position: absolute; inset: 0; background: var(--cover-veil); }
-  .cover-masthead {
-    position: relative; z-index: 2; display: flex; justify-content: space-between; gap: 12px;
-    font-size: 7.6pt; letter-spacing: 0.24em; text-transform: uppercase; color: var(--cover-muted);
-    border-bottom: 1px solid rgba(255,255,255,0.28); padding-bottom: 10px;
+  .cover * { box-sizing: border-box; }
+  .cover-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cover-veil {
+    position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(12,13,11,0.34) 0%, rgba(12,13,11,0.18) 38%, rgba(12,13,11,0.72) 72%, rgba(10,11,10,0.90) 100%);
   }
-  .cover-copy { position: relative; z-index: 2; margin-top: auto; max-width: 158mm; }
+  .cover-masthead {
+    position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: baseline; gap: 2.5cqw;
+    width: 100%; max-width: 100%; overflow: hidden;
+    font-size: 1.35cqw; letter-spacing: 0.16em; text-transform: uppercase; color: var(--cover-muted);
+    border-bottom: 1px solid rgba(255,255,255,0.28); padding-bottom: 1.5cqw;
+  }
+  .cover-brand { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cover-year { flex-shrink: 0; white-space: nowrap; }
+  .cover-copy {
+    position: relative; z-index: 2; margin-top: auto; width: 100%; max-width: 100%;
+    overflow: hidden;
+  }
   .cover-badge {
-    display: inline-block; margin: 0 0 5mm; padding: 5px 10px;
+    display: inline-block; max-width: 100%; margin: 0 0 2.2cqw; padding: 0.7cqw 1.6cqw;
     border: 1px solid rgba(255,255,255,0.45); border-radius: 999px;
-    font-size: 7.4pt; letter-spacing: 0.2em; text-transform: uppercase; color: var(--cover-ink);
+    font-size: 1.25cqw; letter-spacing: 0.16em; text-transform: uppercase; color: var(--cover-ink);
+  }
+  .cover-edition-badge {
+    display: inline-block; max-width: 100%; margin: 0 0 1.6cqw; margin-right: 1.2cqw;
+    padding: 0.65cqw 1.3cqw; background: var(--cover-accent); color: #141512;
+    font-size: 1.2cqw; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
   }
   .cover h1 {
-    font-size: 46pt; line-height: 0.98; letter-spacing: -1.8px; color: var(--cover-ink);
-    margin: 0 0 5mm; max-width: 14ch; text-wrap: balance;
+    font-size: 6.8cqw; line-height: 1.02; letter-spacing: -0.025em; color: var(--cover-ink);
+    margin: 0 0 2.2cqw; max-width: 100%; text-wrap: balance;
+    overflow-wrap: break-word; word-break: normal;
   }
-  .cover-deck { font-size: 14pt; line-height: 1.38; color: var(--cover-muted); margin: 0 0 5mm; max-width: 32ch; }
-  .cover-rule { width: 42mm; height: 4px; background: var(--cover-accent); margin: 0 0 4mm; }
-  .cover-foot { font-size: 8.2pt; letter-spacing: 0.14em; text-transform: uppercase; color: var(--cover-muted); margin: 0; }
-  .cover-layout-mark { position: absolute; z-index: 2; pointer-events: none; }
+  .cover h1.cover-title-compact { font-size: 5.5cqw; line-height: 1.05; }
+  .cover h1.cover-title-dense { font-size: 4.5cqw; line-height: 1.08; }
+  .cover-deck {
+    font-size: 2.25cqw; line-height: 1.38; color: var(--cover-muted);
+    margin: 0 0 2.4cqw; max-width: 34ch; overflow-wrap: break-word; word-break: normal;
+  }
+  .cover-rule { width: 18%; min-width: 16px; height: max(1px, 0.5cqw); background: var(--cover-accent); margin: 0 0 2cqw; }
+  .cover-foot {
+    font-size: 1.35cqw; letter-spacing: 0.14em; text-transform: uppercase; color: var(--cover-muted);
+    margin: 0; max-width: 100%; overflow-wrap: break-word;
+  }
+
+  /* Pure typographic hardcover fallback when no cover image is generated */
+  .cover-typographic-hardcover {
+    background: var(--cover-bg);
+    border-top: max(2px, 0.8cqw) solid var(--cover-accent);
+  }
+  .cover-typographic-hardcover .cover-veil {
+    background: radial-gradient(circle at 20% 20%, rgba(255,255,255,0.06), transparent 60%);
+  }
+
   .cover-layout-stripe_press { background: #F7F3EA; color: #24211B; }
-  .cover-layout-stripe_press .cover-art { height: 61%; }
-  .cover-layout-stripe_press .cover-veil { height: 61%; background: linear-gradient(180deg, rgba(20,18,14,.02), rgba(20,18,14,.12)); }
-  .cover-layout-stripe_press .cover-masthead { color: #FFF; border: 0; }
-  .cover-layout-stripe_press .cover-copy { max-width: 154mm; }
-  .cover-layout-stripe_press h1 { color: #24211B; font-size: 44pt; }
+  .cover-layout-stripe_press .cover-art { height: 58%; }
+  .cover-layout-stripe_press .cover-veil { height: 58%; background: linear-gradient(180deg, rgba(20,18,14,.02), rgba(20,18,14,.12)); }
+  .cover-layout-stripe_press.cover-has-art .cover-masthead { color: #FFF; border-color: rgba(255,255,255,0.45); }
+  .cover-layout-stripe_press.cover-typographic-hardcover .cover-masthead { color: #544D42; border-color: rgba(36,33,27,0.2); }
+  .cover-layout-stripe_press h1 { color: #24211B; font-size: 6.5cqw; }
+  .cover-layout-stripe_press h1.cover-title-compact { font-size: 5.3cqw; }
+  .cover-layout-stripe_press h1.cover-title-dense { font-size: 4.3cqw; }
   .cover-layout-stripe_press .cover-deck { color: #544D42; }
   .cover-layout-stripe_press .cover-foot { color: #746C60; }
   .cover-layout-stripe_press .cover-badge { border-color: var(--cover-accent); color: var(--cover-accent); }
-  .cover-layout-stripe_press .cover-rule { width: 18mm; height: 2px; }
-  .cover-layout-stripe_press .cover-layout-mark { top: 61%; left: 18mm; width: 22mm; height: 3px; background: var(--cover-accent); }
+  .cover-layout-stripe_press .cover-rule { width: 14%; height: max(1px, 0.35cqw); }
 
   .cover-layout-magazine_hero .cover-masthead { border-color: rgba(255,255,255,.55); }
-  .cover-layout-magazine_hero .cover-copy { max-width: 144mm; }
   .cover-layout-magazine_hero .cover-badge { border-radius: 0; }
-  .cover-edition-badge {
-    position: absolute; z-index: 3; top: 20mm; right: 18mm; max-width: 68mm;
-    padding: 2.2mm 3mm; background: var(--cover-accent); color: #141512;
-    font-size: 7.3pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
-  }
-  .cover-layout-magazine_hero .cover-layout-mark { top: 0; right: 0; width: 16mm; height: 100%; background: var(--cover-accent); opacity: .9; }
 
   .cover-layout-bestseller_split { background: #F3F0E9; color: #181A18; }
   .cover-layout-bestseller_split .cover-art { left: 53%; width: 47%; }
   .cover-layout-bestseller_split .cover-veil { left: 53%; width: 47%; background: linear-gradient(90deg, rgba(0,0,0,.05), rgba(0,0,0,.28)); }
   .cover-layout-bestseller_split .cover-masthead { color: #51554F; border-color: #C8CBC4; }
-  .cover-layout-bestseller_split .cover-copy { margin-top: 12mm; max-width: 48%; }
-  .cover-layout-bestseller_split h1 { color: #171A18; font-size: 42pt; }
-  .cover-layout-bestseller_split .cover-deck { color: #424943; }
+  .cover-layout-bestseller_split .cover-copy { margin-top: auto; max-width: 48%; }
+  .cover-layout-bestseller_split.cover-typographic-hardcover .cover-copy { max-width: 100%; }
+  .cover-layout-bestseller_split h1 { color: #171A18; font-size: 5.8cqw; }
+  .cover-layout-bestseller_split h1.cover-title-compact { font-size: 4.7cqw; }
+  .cover-layout-bestseller_split h1.cover-title-dense { font-size: 3.9cqw; }
+  .cover-layout-bestseller_split .cover-deck { color: #424943; font-size: 2cqw; }
   .cover-layout-bestseller_split .cover-foot { color: #5D655F; }
   .cover-layout-bestseller_split .cover-badge { border-color: var(--cover-accent); color: var(--cover-accent); border-radius: 2px; }
-  .cover-layout-bestseller_split .cover-layout-mark { left: 18mm; bottom: 17mm; width: 28mm; height: 5px; background: var(--cover-accent); }
 
-  .cover-layout-dark_obsidian_playbook { background: #101411; color: #F6F4ED; padding: 17mm; }
-  .cover-layout-dark_obsidian_playbook .cover-art { inset: 12mm 12mm auto; width: calc(100% - 24mm); height: 59%; }
-  .cover-layout-dark_obsidian_playbook .cover-veil { inset: 12mm 12mm auto; width: calc(100% - 24mm); height: 59%; background: linear-gradient(180deg, rgba(0,0,0,.04) 42%, rgba(12,15,13,.52)); }
+  .cover-layout-dark_obsidian_playbook { background: #101411; color: #F6F4ED; padding: 10%; }
+  .cover-layout-dark_obsidian_playbook .cover-art { inset: 8% 8% auto; width: 84%; height: 54%; }
+  .cover-layout-dark_obsidian_playbook .cover-veil { inset: 8% 8% auto; width: 84%; height: 54%; background: linear-gradient(180deg, rgba(0,0,0,.08) 38%, rgba(12,15,13,.64)); }
   .cover-layout-dark_obsidian_playbook .cover-masthead { color: #D7DED8; border-color: rgba(255,255,255,.22); }
-  .cover-layout-dark_obsidian_playbook .cover-copy { margin: auto 5mm 1mm; max-width: 155mm; }
-  .cover-layout-dark_obsidian_playbook h1 { color: #F6F4ED; font-size: 44pt; letter-spacing: -2px; }
+  .cover-layout-dark_obsidian_playbook .cover-copy { margin: auto 0 0; max-width: 100%; }
+  .cover-layout-dark_obsidian_playbook h1 { color: #F6F4ED; font-size: 6.4cqw; letter-spacing: -0.025em; }
+  .cover-layout-dark_obsidian_playbook h1.cover-title-compact { font-size: 5.2cqw; }
+  .cover-layout-dark_obsidian_playbook h1.cover-title-dense { font-size: 4.2cqw; }
   .cover-layout-dark_obsidian_playbook .cover-deck { color: #C8D1CA; }
   .cover-layout-dark_obsidian_playbook .cover-foot { color: #AEB9B0; }
   .cover-layout-dark_obsidian_playbook .cover-badge { border-color: #8AD5AF; color: #9AE0BC; }
   .cover-layout-dark_obsidian_playbook .cover-rule { width: 100%; background: #34443A; height: 1px; }
-  .cover-layout-dark_obsidian_playbook .cover-layout-mark { inset: 12mm; border: 1px solid rgba(173,205,184,.35); }
 
   /* Front matter */
   .frontmatter { padding: 2mm 0 0; position: relative; }
@@ -231,6 +262,44 @@ const BASE = `
     padding: 3.5mm 4.5mm; color: #FFFFFF; font-size: 8.4pt; line-height: 1.4;
   }
   .caption-num { flex-shrink: 0; font-size: 7.8pt; letter-spacing: 0.16em; border-top: 1px solid rgba(255,255,255,0.7); padding-top: 1mm; }
+
+  /* Autonomous inline magazine visuals (woven across sections, break-inside safe) */
+  .chapter-inline-visual {
+    margin: 6mm 0; padding: 0; overflow: hidden; border-radius: 10px;
+    border: 1px solid var(--rule); background: var(--soft);
+    break-inside: avoid; page-break-inside: avoid;
+  }
+  .chapter-inline-wide .inline-wide-media {
+    width: 100%; aspect-ratio: 16 / 10; max-height: 220px; overflow: hidden;
+  }
+  .chapter-inline-wide .inline-wide-media img {
+    width: 100%; height: 100%; object-fit: cover; display: block;
+  }
+  .inline-wide-caption {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 2mm 3.5mm;
+    padding: 2.8mm 4mm; border-top: 1px solid var(--rule);
+    font-size: 8.4pt; line-height: 1.45; color: var(--muted);
+  }
+  .chapter-inline-split {
+    display: grid; grid-template-columns: 1.35fr 1fr; align-items: stretch;
+  }
+  .inline-split-media {
+    width: 100%; aspect-ratio: 4 / 3; max-height: 205px; overflow: hidden;
+  }
+  .inline-split-media img {
+    width: 100%; height: 100%; object-fit: cover; display: block;
+  }
+  .inline-split-copy {
+    display: flex; flex-direction: column; justify-content: center; gap: 1.8mm;
+    padding: 4.5mm 5mm; border-left: 3px solid var(--accent);
+    font-size: 8.8pt; line-height: 1.5; color: var(--ink);
+  }
+  .inline-fig-label {
+    font-size: 7.2pt; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--accent);
+  }
+  .inline-fig-caption { color: var(--ink); font-weight: 500; }
+  .inline-fig-credit { font-size: 7.4pt; color: var(--muted); }
 
   /* Chapter body */
   .chapter-body { font-size: 11pt; line-height: 1.66; }

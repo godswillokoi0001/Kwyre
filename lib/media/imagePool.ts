@@ -115,6 +115,44 @@ function normalizeImageMime(header: string | null): string | null {
   return clean;
 }
 
+export const IMAGE_COMPRESSION_PRESETS = {
+  cover: { width: 800, height: 1120, quality: 82 },
+  chapter_wide: { width: 900, height: 540, quality: 80 },
+  chapter_split: { width: 720, height: 540, quality: 80 },
+} as const;
+
+export type ImageCompressionPreset = keyof typeof IMAGE_COMPRESSION_PRESETS;
+
+/** Compresses any raster base64 data URI to book-safe JPEG dimensions via sharp. */
+export async function compressImageDataUri(
+  dataUrl: string,
+  preset: ImageCompressionPreset = "chapter_wide",
+): Promise<string> {
+  const clean = (dataUrl ?? "").trim();
+  const match = clean.match(/^data:image\/(?:jpeg|jpg|png|webp);base64,([a-z0-9+/=\s]+)$/i);
+  if (!match) return clean;
+  const spec = IMAGE_COMPRESSION_PRESETS[preset];
+  try {
+    const raw = Buffer.from(match[1], "base64");
+    if (raw.byteLength === 0) return clean;
+    const out = await sharp(raw, { failOn: "none" })
+      .rotate()
+      .resize({
+        width: spec.width,
+        height: spec.height,
+        fit: "cover",
+        position: "attention",
+        withoutEnlargement: false,
+      })
+      .jpeg({ quality: spec.quality, mozjpeg: true })
+      .toBuffer();
+    if (out.byteLength === 0) return clean;
+    return `data:image/jpeg;base64,${out.toString("base64")}`;
+  } catch {
+    return clean;
+  }
+}
+
 async function toEmbeddedImageDataUri(bytes: Buffer, fallbackMime = "image/jpeg"): Promise<string> {
   try {
     const out = await sharp(bytes, { failOn: "none" })

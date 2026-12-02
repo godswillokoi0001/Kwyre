@@ -121,7 +121,12 @@ export class LocalStore implements WorkspaceStore {
     const data = await this.read();
     return data.projects
       .filter((project) => project.userId === userId)
-      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+      .map((project) => ({
+        ...project,
+        coverImageUrl: null,
+        coverImagePrompt: null,
+      }));
   }
 
   async createProject(userId: string, input: CreateProjectInput): Promise<EbookProject> {
@@ -146,6 +151,7 @@ export class LocalStore implements WorkspaceStore {
         visualStyle: "editorial_photo",
         coverImageUrl: null,
         coverImageSource: null,
+        coverImagePrompt: null,
         pdfStoragePath: null,
         pdfPublicUrl: null,
         wordCount: 0,
@@ -201,6 +207,9 @@ export class LocalStore implements WorkspaceStore {
         featureImageStyle: chapter.featureImageStyle ?? null,
         featureImagePrompt: chapter.featureImagePrompt ?? null,
         featureImageSource: chapter.featureImageSource ?? null,
+        heroImageUrl: chapter.heroImageUrl ?? null,
+        heroImageSource: chapter.heroImageSource ?? null,
+        chapterVisuals: Array.isArray(chapter.chapterVisuals) ? chapter.chapterVisuals : [],
       }));
   }
 
@@ -234,6 +243,9 @@ export class LocalStore implements WorkspaceStore {
         featureImageStyle: null,
         featureImagePrompt: null,
         featureImageSource: null,
+        heroImageUrl: null,
+        heroImageSource: null,
+        chapterVisuals: [],
         status: "pending" as const,
         updatedAt: now,
       }));

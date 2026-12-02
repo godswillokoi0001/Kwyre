@@ -1,5 +1,10 @@
 import type { ThemeId } from "@/lib/types";
-import { escapeAttribute, escapeHtml, sanitizeImageSrc } from "@/lib/pdf/markdown";
+import {
+  escapeAttribute,
+  escapeHtml,
+  sanitizeImageSrc,
+  stripDisallowedSvgMarkup,
+} from "@/lib/pdf/markdown";
 import { truncate } from "@/lib/text";
 
 export const COVER_LAYOUTS = [
@@ -38,36 +43,45 @@ export function renderCoverMarkup(input: CoverLayoutInput): string {
   const layout = input.layout ?? "stripe_press";
   const image = sanitizeImageSrc(input.imageUrl);
   const year = input.year ?? new Date().getFullYear();
-  const brand = input.authorName?.trim() || "Independent Edition";
+  const brand = truncate(input.authorName?.trim() || "Independent Edition", 34);
   const badge = input.badge?.trim() || "Practical Field Guide";
-  const deck = truncate((input.subtitle || input.corePromise || "").replace(/\s+/g, " ").trim(), 160);
+  const cleanTitle = (input.title || "Untitled Edition").replace(/\s+/g, " ").trim();
+  const titleSizeClass =
+    cleanTitle.length > 72
+      ? "cover-title-dense"
+      : cleanTitle.length > 42
+        ? "cover-title-compact"
+        : "";
+  const deck = truncate((input.subtitle || input.corePromise || "").replace(/\s+/g, " ").trim(), 150);
   const footerParts = [
     input.authorName?.trim() || null,
     input.chapterCount ? `${input.chapterCount} Chapters` : null,
   ].filter(Boolean);
   const footer = footerParts.join(" · ");
+  const hardcoverClass = image ? "cover-has-art" : "cover-typographic-hardcover";
 
-  return `<section class="cover theme-${input.theme} cover-layout-${layout}">
+  const html = `<section class="cover theme-${input.theme} cover-layout-${layout} ${hardcoverClass}">
     ${image ? `<img class="cover-art" src="${escapeAttribute(image)}" alt="" />` : ""}
     <div class="cover-veil"></div>
-    ${layout === "magazine_hero" ? `<span class="cover-edition-badge">Includes 14-Day Tracker</span>` : ""}
     <div class="cover-masthead">
-      <span>${escapeHtml(brand)}</span>
-      <span>${year} Edition</span>
+      <span class="cover-brand">${escapeHtml(brand)}</span>
+      <span class="cover-year">${year} Edition</span>
     </div>
     <div class="cover-copy">
+      ${layout === "magazine_hero" ? `<span class="cover-edition-badge">Includes 14-Day Tracker</span>` : ""}
       <p class="cover-badge">${escapeHtml(badge)}</p>
-      <h1 class="book-title">${escapeHtml(input.title)}</h1>
+      <h1 class="book-title ${titleSizeClass}">${escapeHtml(cleanTitle)}</h1>
       ${deck ? `<p class="cover-deck">${escapeHtml(deck)}</p>` : ""}
       <div class="cover-rule"></div>
       ${footer ? `<p class="cover-foot">${escapeHtml(footer)}</p>` : ""}
     </div>
-    <span class="cover-layout-mark" aria-hidden="true"></span>
   </section>`;
+
+  return stripDisallowedSvgMarkup(html);
 }
 
 export function renderCoverPreviewDocument(input: CoverLayoutInput, css: string): string {
-  return `<!doctype html>
+  const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -75,18 +89,21 @@ export function renderCoverPreviewDocument(input: CoverLayoutInput, css: string)
 <title>${escapeHtml(input.title)}</title>
 <style>
 ${css}
-html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #e8e5df; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #e8e5df; box-sizing: border-box; }
 body.cover-preview-document { display: grid; place-items: center; }
 body.cover-preview-document .cover {
-  width: 100%; height: 100%; min-height: 0; margin: 0; padding: 7%;
+  width: 100%; height: 100%; min-height: 0; margin: 0; padding: 10%;
+  box-sizing: border-box; overflow: hidden;
   box-shadow: 0 16px 48px rgba(0,0,0,.18);
 }
 @media print {
   @page { size: 210mm 297mm; margin: 0; }
-  body.cover-preview-document .cover { width: 210mm; height: 297mm; padding: 22mm 20mm 20mm; box-shadow: none; }
+  body.cover-preview-document .cover { width: 210mm; height: 297mm; padding: 10%; box-shadow: none; }
 }
 </style>
 </head>
 <body class="cover-preview-document">${renderCoverMarkup(input)}</body>
 </html>`;
+
+  return stripDisallowedSvgMarkup(html);
 }

@@ -47,6 +47,7 @@ export interface ProjectPatch {
   visualStyle?: VisualStyleId;
   coverImageUrl?: string | null;
   coverImageSource?: VisualAssetSource | null;
+  coverImagePrompt?: string | null;
   pdfStoragePath?: string | null;
   pdfPublicUrl?: string | null;
   wordCount?: number;
@@ -73,6 +74,9 @@ export interface ChapterPatch {
   featureImageStyle?: VisualStyleId | null;
   featureImagePrompt?: string | null;
   featureImageSource?: VisualAssetSource | null;
+  heroImageUrl?: string | null;
+  heroImageSource?: VisualAssetSource | null;
+  chapterVisuals?: import("@/lib/types").ChapterVisualItem[];
   status?: EbookChapter["status"];
 }
 

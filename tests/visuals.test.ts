@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { extractVisualSvg, isSafeSvgPaint, sanitizeSvg } from "@/lib/svg/sanitizeSvg";
-import { buildEditorialArtworkSvg } from "@/lib/cover/editorialArtwork";
+import { renderCoverMarkup, renderCoverPreviewDocument } from "@/lib/cover/layouts";
+import { magazineCss } from "@/lib/pdf/magazineCss";
+import { stripDisallowedSvgMarkup } from "@/lib/pdf/markdown";
 import {
   generateMagazineVisuals,
   selectFeatureChapters,
@@ -55,34 +57,38 @@ describe("SVG sanitizer", () => {
   });
 });
 
-describe("editorial artwork", () => {
-  it("is deterministic, theme-matched, and contains no text", () => {
-    const first = buildEditorialArtworkSvg({
-      seed: "Cash flow",
+describe("permanent SVG ban on cover artwork and mockups", () => {
+  it("renders a pure typographic hardcover with zero SVG artwork when no cover image exists", () => {
+    const markup = renderCoverMarkup({
+      title: "An Extraordinarily Detailed Playbook Title That Wraps Cleanly Across Multiple Lines",
+      subtitle: "Zero SVG artwork, zero clipping",
       theme: "editorial_serif",
-      aspect: "cover",
-    });
-    const second = buildEditorialArtworkSvg({
-      seed: "Cash flow",
-      theme: "editorial_serif",
-      aspect: "cover",
+      imageUrl: "",
+      authorName: "Kwyre Press",
+      layout: "magazine_hero",
     });
 
-    expect(first).toBe(second);
-    expect(first).toContain("#A2612C");
-    expect(first).not.toContain("<text");
-    expect(first).not.toContain("Cash flow");
-  });
+    expect(markup).toContain("cover-typographic-hardcover");
+    expect(markup).toContain("cover-title-dense");
+    expect(markup).not.toContain("<svg");
+    expect(markup).not.toContain("data:image/svg+xml");
 
-  it("uses the playbook dark palette for chapter banners", () => {
-    const banner = buildEditorialArtworkSvg({
-      seed: "Pricing",
-      theme: "bold_playbook",
-      aspect: "banner",
-    });
-    expect(banner).toContain('viewBox="0 0 1600 800"');
-    expect(banner).toContain("#0E1B15");
-    expect(banner).toContain("#7FD1A8");
+    const previewDoc = renderCoverPreviewDocument(
+      {
+        title: "Clean Hardcover",
+        subtitle: "Responsive container-query scaling",
+        theme: "modern_minimal",
+        imageUrl: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+        layout: "stripe_press",
+      },
+      magazineCss("modern_minimal"),
+    );
+
+    expect(previewDoc).toContain("cover-typographic-hardcover");
+    expect(previewDoc).toContain("container-type: inline-size");
+    expect(previewDoc).not.toContain("<svg");
+    expect(previewDoc).not.toContain("data:image/svg+xml");
+    expect(stripDisallowedSvgMarkup('<svg><rect/></svg><span>clean</span>')).toBe("<span>clean</span>");
   });
 });
 

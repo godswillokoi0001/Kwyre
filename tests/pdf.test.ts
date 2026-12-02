@@ -191,9 +191,10 @@ describe("URL and image sanitizers", () => {
     expect(sanitizeHref("data:text/html,<script>")).toBe("");
   });
 
-  it("allows base64 images and remote https images only", () => {
-    expect(sanitizeImageSrc("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=")).toContain(
-      "data:image/svg+xml;base64,",
+  it("allows raster base64 images and remote https images while blocking svg+xml", () => {
+    expect(sanitizeImageSrc("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=")).toBe("");
+    expect(sanitizeImageSrc("data:image/jpeg;base64,/9j/4AAQSkZJRg==")).toBe(
+      "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
     );
     expect(sanitizeImageSrc("https://cdn.example.org/cover.jpg")).toBe(
       "https://cdn.example.org/cover.jpg",

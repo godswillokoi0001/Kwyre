@@ -153,6 +153,16 @@ export interface EbookOutline {
   bonus?: string;
 }
 
+export interface ChapterVisualItem {
+  id: string;
+  afterHeadingIndex: number;
+  source: VisualAssetSource;
+  kind: "ai_illustration" | "real_photo";
+  dataUrl: string;
+  caption: string;
+  attribution?: string | null;
+}
+
 export interface EbookChapter {
   id: string;
   projectId: string;
@@ -169,6 +179,9 @@ export interface EbookChapter {
   featureImageStyle: VisualStyleId | null;
   featureImagePrompt: string | null;
   featureImageSource: VisualAssetSource | null;
+  heroImageUrl?: string | null;
+  heroImageSource?: VisualAssetSource | null;
+  chapterVisuals?: ChapterVisualItem[];
   status: ChapterStatus;
   updatedAt: string;
 }
@@ -191,6 +204,7 @@ export interface EbookProject {
   visualStyle: VisualStyleId;
   coverImageUrl: string | null;
   coverImageSource: VisualAssetSource | null;
+  coverImagePrompt?: string | null;
   pdfStoragePath: string | null;
   pdfPublicUrl: string | null;
   wordCount: number;

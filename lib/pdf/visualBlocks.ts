@@ -37,7 +37,7 @@ export type VisualBlock =
   | ComparisonCardBlock
   | StepFlowBlock;
 
-export const MAX_VISUAL_BLOCKS_PER_CHAPTER = 1;
+export const MAX_VISUAL_BLOCKS_PER_CHAPTER = 2;
 
 function clean(value: unknown, max: number): string {
   if (typeof value === "number" && Number.isFinite(value)) return String(value);

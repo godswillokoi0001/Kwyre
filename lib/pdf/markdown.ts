@@ -26,11 +26,18 @@ export function sanitizeHref(url: string): string {
 
 export function sanitizeImageSrc(url: string): string {
   const clean = (url ?? "").trim();
-  if (/^data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[a-z0-9+/=\s]+$/i.test(clean)) {
+  if (/^data:image\/(?:png|jpeg|jpg|webp);base64,[a-z0-9+/=\s]+$/i.test(clean)) {
     return clean;
   }
   if (/^https?:\/\//i.test(clean)) return sanitizeHref(clean);
   return "";
+}
+
+/** Permanent render-time guard: strip all <svg> blocks and data:image/svg+xml strings from ebook/cover HTML. */
+export function stripDisallowedSvgMarkup(html: string): string {
+  return (html ?? "")
+    .replace(/<svg\b[\s\S]*?<\/svg>/gi, "")
+    .replace(/data:image\/svg\+xml[^"'\s)]*/gi, "");
 }
 
 const LINK_PATTERN = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
@@ -131,7 +138,11 @@ export function markdownToHtml(
   markdown: string,
   options: InlineMarkdownOptions = {},
 ): string {
-  const lines = (markdown ?? "").replace(/\r\n/g, "\n").split("\n");
+  const cleanedInput = (markdown ?? "")
+    .replace(/\r\n/g, "\n")
+    .replace(/<svg\b[\s\S]*?<\/svg>/gi, "")
+    .replace(/!\[[^\]]*\]\(data:image\/svg\+xml[^)]*\)/gi, "");
+  const lines = cleanedInput.split("\n");
   const out: string[] = [];
   let paragraph: string[] = [];
   let listType: "ul" | "ol" | null = null;

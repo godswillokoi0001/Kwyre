@@ -234,9 +234,10 @@ export function isModelAllowed(provider: AiProviderId, modelId: string): boolean
   return true;
 }
 
-export type TaskName = "research" | "plan" | "write" | "score" | "cover";
+export type TaskName = "research" | "plan" | "write" | "score" | "cover" | "illustrate";
 
 export function seatForTask(task: TaskName): ModelSeat {
+  if (task === "illustrate") return "fast";
   if (task === "plan" || task === "score" || task === "research") return "smart";
   return "balanced";
 }

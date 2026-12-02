@@ -1,4 +1,4 @@
-import type { ArtDirection, Citation, ThemeId } from "@/lib/types";
+import type { ArtDirection, ChapterVisualItem, Citation, ThemeId } from "@/lib/types";
 import { countWords, truncate } from "@/lib/text";
 import { renderCoverMarkup, type CoverLayoutId } from "@/lib/cover/layouts";
 import {
@@ -6,13 +6,14 @@ import {
   sanitizeChapterProse,
 } from "@/lib/ebooks/sanitizeChapter";
 import { isRealSourceUrl } from "@/lib/search/webSearch";
-import { extractVisualBlocks, renderVisualBlocks } from "./visualBlocks";
+import { extractVisualBlocks, renderVisualBlocks, type VisualBlock } from "./visualBlocks";
 import {
   escapeAttribute,
   escapeHtml,
   markdownToHtml,
   sanitizeHref,
   sanitizeImageSrc,
+  stripDisallowedSvgMarkup,
 } from "./markdown";
 import { magazineCss } from "./magazineCss";
 
@@ -29,6 +30,8 @@ export interface RenderChapter {
   visualSvg?: string | null;
   featureImageUrl?: string | null;
   featureCaption?: string | null;
+  heroImageUrl?: string | null;
+  chapterVisuals?: ChapterVisualItem[];
 }
 
 export interface RenderEbookInput {
@@ -192,6 +195,150 @@ function renderFeatureBanner(chapter: RenderChapter): string {
   </figure>`;
 }
 
+function renderInlineVisualFigure(
+  chapterIndex: number,
+  item: ChapterVisualItem,
+  variantIndex: number,
+): string {
+  const image = sanitizeImageSrc(item.dataUrl);
+  if (!image) return "";
+  const caption = truncate(item.caption || "", 140);
+  const attribution = item.attribution?.trim() ? truncate(item.attribution.trim(), 70) : "";
+  const label = `Fig ${chapterIndex}.${variantIndex + 1}`;
+  const isSplit = variantIndex % 2 === 1;
+
+  if (isSplit) {
+    return `<figure class="chapter-inline-visual chapter-inline-split">
+      <div class="inline-split-media">
+        <img src="${escapeAttribute(image)}" alt="${escapeAttribute(caption || "Chapter illustration")}" />
+      </div>
+      <figcaption class="inline-split-copy">
+        <span class="inline-fig-label">${escapeHtml(label)}</span>
+        <span class="inline-fig-caption">${escapeHtml(caption || "Editorial perspective")}</span>
+        ${attribution ? `<span class="inline-fig-credit">${escapeHtml(attribution)}</span>` : ""}
+      </figcaption>
+    </figure>`;
+  }
+
+  return `<figure class="chapter-inline-visual chapter-inline-wide">
+    <div class="inline-wide-media">
+      <img src="${escapeAttribute(image)}" alt="${escapeAttribute(caption || "Chapter illustration")}" />
+    </div>
+    ${
+      caption || attribution
+        ? `<figcaption class="inline-wide-caption">
+            <span class="inline-fig-label">${escapeHtml(label)}</span>
+            <span class="inline-fig-caption">${escapeHtml(caption)}</span>
+            ${attribution ? `<span class="inline-fig-credit">${escapeHtml(attribution)}</span>` : ""}
+          </figcaption>`
+        : ""
+    }
+  </figure>`;
+}
+
+/**
+ * Weaves autonomous chapter images at their planned `afterHeadingIndex` positions
+ * and spreads up to 2 visual blocks between mid-chapter sections instead of dumping everything in one cluster.
+ */
+function interleaveChapterBody(
+  bodyHtml: string,
+  chapterIndex: number,
+  visuals: ChapterVisualItem[],
+  blocks: VisualBlock[],
+): { body: string; trailingBlocksHtml: string } {
+  const cleanVisuals = visuals
+    .filter((v) => Boolean(sanitizeImageSrc(v.dataUrl)))
+    .slice()
+    .sort((a, b) => a.afterHeadingIndex - b.afterHeadingIndex);
+
+  if (cleanVisuals.length === 0 && blocks.length === 0) {
+    return { body: bodyHtml, trailingBlocksHtml: "" };
+  }
+
+  // Split HTML into top-level block chunks so we can insert after specific heading sections or lede
+  const parts = bodyHtml
+    .split(/(?=<h[2-4]\b|<p\b|<ul\b|<ol\b|<blockquote\b|<div\b|<pre\b)/i)
+    .filter((part) => part.trim().length > 0);
+
+  if (parts.length === 0) {
+    const inline = cleanVisuals
+      .map((item, idx) => renderInlineVisualFigure(chapterIndex, item, idx))
+      .join("\n");
+    return {
+      body: `${bodyHtml}\n${inline}`,
+      trailingBlocksHtml: renderVisualBlocks(blocks),
+    };
+  }
+
+  // Identify safe insertion slots:
+  // Slot 0 = right after the first paragraph (<p class="chapter-lede">...)
+  // Slot k (k >= 1) = right after the first non-heading block following heading #k (or the heading itself)
+  const headingInsertAfterChunk = new Map<number, number>();
+  let headingCounter = 0;
+  let firstParaChunk = -1;
+
+  for (let i = 0; i < parts.length; i += 1) {
+    const trimmed = parts[i].trim();
+    if (firstParaChunk === -1 && /^<p\b/i.test(trimmed)) {
+      firstParaChunk = i;
+    }
+    if (/^<h[2-4]\b/i.test(trimmed)) {
+      headingCounter += 1;
+      const nextIsProse = i + 1 < parts.length && /^<(?:p|ul|ol)\b/i.test(parts[i + 1].trim());
+      headingInsertAfterChunk.set(headingCounter, nextIsProse ? i + 1 : i);
+    }
+  }
+  headingInsertAfterChunk.set(0, firstParaChunk >= 0 ? firstParaChunk : 0);
+
+  const insertionsAfterChunk = new Map<number, string[]>();
+  const usedChunkIndices = new Set<number>();
+
+  cleanVisuals.forEach((item, idx) => {
+    const html = renderInlineVisualFigure(chapterIndex, item, idx);
+    if (!html) return;
+    let targetChunk = headingInsertAfterChunk.get(item.afterHeadingIndex);
+    if (targetChunk === undefined) {
+      targetChunk = Math.min(parts.length - 1, Math.max(0, Math.round(((idx + 1) / (cleanVisuals.length + 1)) * (parts.length - 1))));
+    }
+    // Never pile multiple visuals on top of each other when other prose chunks exist
+    while (usedChunkIndices.has(targetChunk) && targetChunk + 1 < parts.length) {
+      targetChunk += 1;
+    }
+    usedChunkIndices.add(targetChunk);
+    const list = insertionsAfterChunk.get(targetChunk) ?? [];
+    list.push(html);
+    insertionsAfterChunk.set(targetChunk, list);
+  });
+
+  // If 2 visual blocks exist, place the first one mid-chapter (~55% down) and keep any second for trailing callout area
+  let trailingBlocks = blocks;
+  if (blocks.length >= 2 && parts.length >= 4) {
+    let midChunk = Math.floor(parts.length * 0.55);
+    while (usedChunkIndices.has(midChunk) && midChunk + 1 < parts.length) {
+      midChunk += 1;
+    }
+    const midBlockHtml = renderVisualBlocks([blocks[0]], 1);
+    if (midBlockHtml) {
+      const list = insertionsAfterChunk.get(midChunk) ?? [];
+      list.push(midBlockHtml);
+      insertionsAfterChunk.set(midChunk, list);
+      trailingBlocks = blocks.slice(1);
+    }
+  }
+
+  const rebuilt: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    rebuilt.push(parts[i]);
+    const extra = insertionsAfterChunk.get(i);
+    if (extra && extra.length > 0) rebuilt.push(...extra);
+  }
+
+  return {
+    body: rebuilt.join("\n"),
+    trailingBlocksHtml: renderVisualBlocks(trailingBlocks),
+  };
+}
+
 function renderChapter(
   chapter: RenderChapter,
   citationIndexMap: Map<string, number>,
@@ -207,9 +354,18 @@ function renderChapter(
   const sanitizedMarkdown = sanitizeChapterProse(chapter.contentMarkdown ?? "");
   const { markdown, blocks } = extractVisualBlocks(sanitizedMarkdown);
   const hasCallouts = takeaways.length > 0 || checklist.length > 0;
-  const chapterBody = markdown
+  const rawBody = markdown
     ? markdownToHtml(markdown, { citationIndexMap }).replace("<p>", '<p class="chapter-lede">')
     : '<p class="chapter-lede">This chapter has not been written yet.</p>';
+
+  const visuals = chapter.chapterVisuals ?? [];
+  const hasAutonomousVisuals = visuals.some((item) => Boolean(sanitizeImageSrc(item.dataUrl)));
+  const { body: chapterBody, trailingBlocksHtml } = interleaveChapterBody(
+    rawBody,
+    chapter.chapterIndex,
+    visuals,
+    blocks,
+  );
 
   return `<section class="chapter" id="chapter-${chapter.chapterIndex}">
     <header class="chapter-opener">
@@ -221,7 +377,7 @@ function renderChapter(
       <h2 class="chapter-title">${escapeHtml(chapter.title)}</h2>
       ${chapter.summary ? `<p class="chapter-deck">${escapeHtml(chapter.summary)}</p>` : ""}
     </header>
-    ${renderFeatureBanner(chapter)}
+    ${hasAutonomousVisuals ? "" : renderFeatureBanner(chapter)}
     <div class="chapter-body">
       ${chapterBody}
     </div>
@@ -249,7 +405,7 @@ function renderChapter(
           </div>`
         : ""
     }
-    ${renderVisualBlocks(blocks)}
+    ${trailingBlocksHtml}
     ${
       citations.length > 0
         ? `<div class="citations"><h4>Chapter references</h4><ul>${citations
@@ -364,7 +520,7 @@ if(document.fonts&&document.fonts.ready){document.fonts.ready.then(run).catch(ru
 ${input.autoPrint ? 'window.addEventListener("load",function(){setTimeout(dpsPrint,300)});' : ""}
 </script>`;
 
-  return `<!doctype html>
+  const fullDocument = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -385,4 +541,6 @@ ${toolbar}
 ${printScript}
 </body>
 </html>`;
+
+  return stripDisallowedSvgMarkup(fullDocument);
 }
