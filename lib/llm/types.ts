@@ -15,22 +15,21 @@ export interface AiProviderMeta {
   blurb: string;
   docsUrl: string;
   baseUrl: string;
+  modelsPath?: string;
   keyPrefix?: string;
   requiresAccountId?: boolean;
+  /** Seed priority list — live /models discovery augments & validates this at runtime. */
   models: ModelSpec[];
 }
 
-/**
- * Curated allowlist only. A model must be listed here to ever be called, so a
- * retired or paid id can never leak into the free pool.
- */
 export const AI_PROVIDERS: AiProviderMeta[] = [
   {
     id: "google",
     label: "Google AI Studio",
-    blurb: "Gemini 3.x Flash / Flash Lite free tier.",
+    blurb: "Gemini Flash / Flash-Lite free tier.",
     docsUrl: "https://aistudio.google.com/apikey",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    modelsPath: "/models",
     keyPrefix: "AIza",
     models: [
       {
@@ -42,13 +41,13 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
       {
         id: "gemini-3.5-flash-lite",
         displayName: "Gemini 3.5 Flash Lite",
-        seats: ["fast", "balanced"],
+        seats: ["fast", "balanced", "smart"],
         supportsJson: true,
       },
       {
         id: "gemini-3.1-flash-lite",
         displayName: "Gemini 3.1 Flash Lite",
-        seats: ["fast"],
+        seats: ["fast", "balanced"],
         supportsJson: true,
       },
     ],
@@ -59,6 +58,7 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
     blurb: "Sub-second wafer-scale inference, free developer tier.",
     docsUrl: "https://cloud.cerebras.ai/",
     baseUrl: "https://api.cerebras.ai/v1",
+    modelsPath: "/models",
     keyPrefix: "csk-",
     models: [
       {
@@ -68,14 +68,8 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
         supportsJson: true,
       },
       {
-        id: "qwen-3-32b",
-        displayName: "Qwen 3 32B",
-        seats: ["fast", "balanced"],
-        supportsJson: true,
-      },
-      {
-        id: "llama-3.3-70b",
-        displayName: "Llama 3.3 70B",
+        id: "qwen-3.8-27b",
+        displayName: "Qwen 3.8 27B",
         seats: ["fast", "balanced", "smart"],
         supportsJson: true,
       },
@@ -87,6 +81,7 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
     blurb: "Ultra-fast LPU inference on the free developer tier.",
     docsUrl: "https://console.groq.com/keys",
     baseUrl: "https://api.groq.com/openai/v1",
+    modelsPath: "/models",
     keyPrefix: "gsk_",
     models: [
       {
@@ -96,15 +91,15 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
         supportsJson: true,
       },
       {
-        id: "openai/gpt-oss-20b",
-        displayName: "GPT-OSS 20B",
-        seats: ["fast", "balanced"],
+        id: "qwen/qwen3.8-27b",
+        displayName: "Qwen 3.8 27B",
+        seats: ["balanced", "smart"],
         supportsJson: true,
       },
       {
-        id: "qwen/qwen3-32b",
-        displayName: "Qwen 3 32B",
-        seats: ["balanced"],
+        id: "openai/gpt-oss-20b",
+        displayName: "GPT-OSS 20B",
+        seats: ["fast", "balanced"],
         supportsJson: true,
       },
     ],
@@ -115,24 +110,31 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
     blurb: "Free NIM endpoints for fast general instruct models.",
     docsUrl: "https://build.nvidia.com/",
     baseUrl: "https://integrate.api.nvidia.com/v1",
+    modelsPath: "/models",
     keyPrefix: "nvapi-",
     models: [
       {
-        id: "deepseek-ai/deepseek-v3.2",
-        displayName: "DeepSeek V3.2",
+        id: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        displayName: "Nemotron 3.5 Super 120B",
         seats: ["balanced", "smart"],
         supportsJson: true,
       },
       {
-        id: "meta/llama-3.3-70b-instruct",
-        displayName: "Llama 3.3 70B Instruct",
+        id: "minimaxai/minimax-m3.1-flash",
+        displayName: "MiniMax M3.1 Flash",
         seats: ["balanced", "smart"],
         supportsJson: true,
       },
       {
-        id: "qwen/qwen2.5-72b-instruct",
-        displayName: "Qwen 2.5 72B Instruct",
-        seats: ["fast", "balanced"],
+        id: "nvidia/nemotron-3.5-lightning-30b-a3b",
+        displayName: "Nemotron 3.5 Lightning 30B",
+        seats: ["fast", "balanced", "smart"],
+        supportsJson: true,
+      },
+      {
+        id: "deepseek-ai/deepseek-v4-flash",
+        displayName: "DeepSeek V4 Flash",
+        seats: ["balanced", "smart"],
         supportsJson: true,
       },
     ],
@@ -140,26 +142,33 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
   {
     id: "openrouter",
     label: "OpenRouter",
-    blurb: "Free `:free` models only — never a paid route.",
+    blurb: "Free `:free` models and `openrouter/free` auto-router — never paid.",
     docsUrl: "https://openrouter.ai/keys",
     baseUrl: "https://openrouter.ai/api/v1",
+    modelsPath: "/models",
     keyPrefix: "sk-or-",
     models: [
       {
-        id: "meta-llama/llama-3.3-70b-instruct:free",
-        displayName: "Llama 3.3 70B (:free)",
+        id: "openrouter/free",
+        displayName: "OpenRouter Free Auto-Router",
+        seats: ["fast", "balanced", "smart"],
+        supportsJson: true,
+      },
+      {
+        id: "google/gemma-4-31b-it:free",
+        displayName: "Gemma 4 31B (:free)",
         seats: ["balanced", "smart"],
         supportsJson: true,
       },
       {
-        id: "deepseek/deepseek-chat-v3-0324:free",
-        displayName: "DeepSeek V3 (:free)",
-        seats: ["balanced", "smart"],
+        id: "nvidia/nemotron-3.5-lightning:free",
+        displayName: "Nemotron 3.5 Lightning (:free)",
+        seats: ["fast", "balanced", "smart"],
         supportsJson: true,
       },
       {
-        id: "qwen/qwen-2.5-72b-instruct:free",
-        displayName: "Qwen 2.5 72B (:free)",
+        id: "google/gemma-4-26b-a4b-it:free",
+        displayName: "Gemma 4 26B A4B (:free)",
         seats: ["fast", "balanced"],
         supportsJson: true,
       },
@@ -176,7 +185,7 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
       {
         id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         displayName: "Llama 3.3 70B FP8 Fast",
-        seats: ["balanced"],
+        seats: ["balanced", "smart"],
         supportsJson: false,
       },
       {
@@ -191,7 +200,6 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
 
 export const AI_PROVIDER_IDS: AiProviderId[] = AI_PROVIDERS.map((provider) => provider.id);
 
-/** Provider priority: Google and Cerebras first, Cloudflare last. */
 export const PROVIDER_PRIORITY: Record<AiProviderId, number> = {
   google: 0,
   cerebras: 1,
@@ -214,24 +222,37 @@ export function getModelSpec(provider: AiProviderId, modelId: string): ModelSpec
   return meta.models.find((model) => model.id === modelId) ?? null;
 }
 
-/** NVIDIA must never route to giant, specialty, or embedding-style models. */
-const NVIDIA_BANNED = /(?:^|[-/])(?:1t|550b|480b|405b|ising|calibration|embed|rerank|parse|ocr)(?:[-/]|$)/i;
+/** Reject non-chat, audio, vision-gen, guard, embedding, or giant 400B+/1T+ models during live discovery. */
+const UNIVERSAL_BANNED =
+  /(?:^|[-/_])(?:embed|embedding|rerank|whisper|tts|stt|transcribe|live|audio|speech|voice|orpheus|parakeet|image|flux|veo|lyria|robotics|guard|safeguard|moderation|parse|ocr|translate|proteina|pose|calibration|ising|1t|550b|480b|405b|675b)(?:[-/_.:]|$)/i;
 
 export function isNvidiaModelAllowed(modelId: string): boolean {
-  return !NVIDIA_BANNED.test(modelId.trim());
+  return !UNIVERSAL_BANNED.test(modelId.trim());
 }
 
-/** OpenRouter must stay on `:free` ids. */
+/** OpenRouter must strictly stay on `openrouter/free` or `:free` variants. */
 export function isOpenRouterFreeModel(modelId: string): boolean {
-  return /:free$/i.test(modelId.trim());
+  const clean = modelId.trim();
+  return clean === "openrouter/free" || /:free$/i.test(clean);
+}
+
+/** Validates both static seed models and live-discovered models from /models. */
+export function isDiscoveredModelEligible(provider: AiProviderId, modelId: string): boolean {
+  const clean = modelId.trim();
+  if (!clean || UNIVERSAL_BANNED.test(clean)) return false;
+  if (provider === "openrouter") return isOpenRouterFreeModel(clean);
+  if (provider === "google") return /^gemini-(?:3|4)[.\-a-z0-9]*(?:flash|hydrogen)/i.test(clean);
+  if (provider === "nvidia") return isNvidiaModelAllowed(clean);
+  return true;
 }
 
 export function isModelAllowed(provider: AiProviderId, modelId: string): boolean {
-  const spec = getModelSpec(provider, modelId);
-  if (!spec) return false;
-  if (provider === "nvidia" && !isNvidiaModelAllowed(modelId)) return false;
-  if (provider === "openrouter" && !isOpenRouterFreeModel(modelId)) return false;
-  return true;
+  if (getModelSpec(provider, modelId)) {
+    if (provider === "nvidia" && !isNvidiaModelAllowed(modelId)) return false;
+    if (provider === "openrouter" && !isOpenRouterFreeModel(modelId)) return false;
+    return true;
+  }
+  return isDiscoveredModelEligible(provider, modelId);
 }
 
 export type TaskName = "research" | "plan" | "write" | "score" | "cover" | "illustrate";
@@ -242,7 +263,6 @@ export function seatForTask(task: TaskName): ModelSeat {
   return "balanced";
 }
 
-/** Gemini 3 thinking depth: LOW for writing/fast work, MEDIUM for planning. */
 export function thinkingLevelForTask(task: TaskName): "LOW" | "MEDIUM" {
   return task === "plan" || task === "score" || task === "research" ? "MEDIUM" : "LOW";
 }
