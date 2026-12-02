@@ -10,27 +10,21 @@ import { apiJson, PanelHeading, ScoreBar } from "./shared";
 const RESEARCH_STAGES: ProgressStage[] = [
   {
     key: "scan",
-    label: "Scanning live Reddit threads and marketplace listings…",
-    detail: "Fetching public buyer conversations and paid-product pages.",
-    expectedSeconds: 8,
+    label: "Scanning recent buyer pain…",
+    detail: "Checking dated Reddit, Google News, Hacker News, and recency-aware web results.",
+    expectedSeconds: 18,
   },
   {
-    key: "filter",
-    label: "Filtering evidence by recency and buyer intent…",
-    detail: "Keeping only quotes and listings that map to a paying buyer.",
-    expectedSeconds: 7,
+    key: "audit",
+    label: "Auditing each candidate separately…",
+    detail: "Running distinct Etsy, Gumroad, Amazon, and Whop searches for every pain cluster.",
+    expectedSeconds: 24,
   },
   {
-    key: "score",
-    label: "Scoring demand against competition…",
-    detail: "Comparing evidence volume against the alternatives buyers already use.",
-    expectedSeconds: 6,
-  },
-  {
-    key: "angles",
-    label: "Building four angles from live evidence…",
-    detail: "Tying the strongest pain point to a promise you can actually deliver.",
-    expectedSeconds: 8,
+    key: "synthesize",
+    label: "Synthesizing distinct, evidence-bound angles…",
+    detail: "Validating quotes, links, positioning, and provider output before showing results.",
+    expectedSeconds: 14,
   },
 ];
 
@@ -49,6 +43,7 @@ interface Props {
 export function ResearchPanel({ project, onProject, onError, onNotice, onDone }: Props) {
   const [seed, setSeed] = useState(project.nicheQuery ?? "");
   const [busy, setBusy] = useState<"niche" | "discover" | "select" | null>(null);
+  const [researchStage, setResearchStage] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
   const ideas = project.research?.ideas ?? [];
   const meta = project.research?.meta;
@@ -57,32 +52,43 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
     const controller = new AbortController();
     controllerRef.current = controller;
     setBusy(discover ? "discover" : "niche");
+    setResearchStage(0);
     onError(null);
     onNotice(null);
     try {
+      const requestBody = JSON.stringify({
+        seed: discover ? "" : seed.trim(),
+        projectId: project.id,
+      });
+      const scanResult = await apiJson<{ scan: unknown }>("/api/ebooks/research/scan", {
+        method: "POST",
+        body: requestBody,
+        signal: controller.signal,
+      });
+      setResearchStage(1);
+      const auditResult = await apiJson<{ audits: unknown[] }>("/api/ebooks/research/audit", {
+        method: "POST",
+        body: JSON.stringify({ scan: scanResult.scan }),
+        signal: controller.signal,
+      });
+      setResearchStage(2);
       const data = await apiJson<{
-        projectId: string;
+        project: EbookProject;
         ideas: ResearchIdea[];
         meta: ResearchPayload["meta"];
-      }>("/api/ebooks/research", {
+      }>("/api/ebooks/research/synthesize", {
         method: "POST",
         body: JSON.stringify({
-          seed: discover ? "" : seed.trim(),
           projectId: project.id,
+          scan: scanResult.scan,
+          audits: auditResult.audits,
         }),
         signal: controller.signal,
       });
-      onProject({
-        ...project,
-        nicheQuery: data.meta.seed,
-        research: { ideas: data.ideas, meta: data.meta },
-        updatedAt: new Date().toISOString(),
-      });
+      onProject(data.project);
       setSeed(data.meta.seed);
       onNotice(
-        `Found ${data.ideas.length} angles from ${data.meta.evidence_count} live results${
-          data.meta.synthesis === "evidence" ? " (evidence-built)" : ""
-        }.`,
+        `Found ${data.ideas.length} angles from ${data.meta.evidence_count} recent evidence items across ${data.meta.queries_run} live searches.`,
       );
     } catch (error) {
       if (isAbortError(error)) return;
@@ -182,10 +188,11 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
       <LiveActionLoader
         title={
           busy === "discover"
-            ? "Discovering a live niche"
+            ? "Discovering recent buyer pain"
             : "Researching your niche"
         }
         stages={RESEARCH_STAGES}
+        activeStageIndex={researchStage}
         isRunning={busy === "niche" || busy === "discover"}
         onCancel={busy === "niche" || busy === "discover" ? cancelResearch : undefined}
       />
@@ -209,7 +216,14 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <h3 className="min-w-0 font-serif text-lg leading-snug">{idea.topic}</h3>
-                {selected ? <span className="badge-accent">Selected</span> : null}
+                <div className="flex flex-wrap gap-1">
+                  {idea.saturated ? (
+                    <span className="badge border-[#E6C9C4] bg-[#FBF0EE] text-[#8C3A2B]">
+                      Crowded search
+                    </span>
+                  ) : null}
+                  {selected ? <span className="badge-accent">Selected</span> : null}
+                </div>
               </div>
 
               <p className="mt-1 text-xs font-medium text-muted">
@@ -221,11 +235,23 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
                   Promise: {idea.core_promise}
                 </p>
               ) : null}
+              {idea.market_gap ? (
+                <p className="mt-2 text-sm leading-6">
+                  <span className="font-semibold">Why it may be underserved:</span> {idea.market_gap}
+                </p>
+              ) : null}
+              {idea.starter_title ? (
+                <p className="mt-2 text-sm leading-6">
+                  <span className="font-semibold">Starter title:</span> {idea.starter_title}
+                  {idea.starter_subtitle ? ` — ${idea.starter_subtitle}` : ""}
+                </p>
+              ) : null}
               <p className="mt-2 text-xs leading-5 text-accent">{idea.opportunity_verdict}</p>
 
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
                 <ScoreBar label="Demand" value={idea.demand_score} />
                 <ScoreBar label="Competition" value={idea.competition_score} tone="warm" />
+                <ScoreBar label="Blue ocean" value={idea.blue_ocean_score ?? 0} />
               </div>
 
               {idea.real_buyer_quotes.length > 0 ? (

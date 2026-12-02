@@ -2,13 +2,14 @@ import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
 import { generateCover } from "@/lib/cover/cover";
 import { getCloudflareCredential } from "@/lib/settings";
 import { getStore } from "@/lib/store";
+import { isCoverLayoutId } from "@/lib/cover/layouts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const auth = await apiViewer();
@@ -21,6 +22,12 @@ export async function POST(
   if (!project.outline) return errorResponse("Generate the outline before designing a cover.", 400);
 
   try {
+    let requestedLayout: unknown;
+    try {
+      requestedLayout = (await request.json() as { coverLayout?: unknown }).coverLayout;
+    } catch {
+      requestedLayout = undefined;
+    }
     const cloudflare = await getCloudflareCredential(auth.viewer.userId);
     const cover = await generateCover({
       title: project.outline.title,
@@ -28,6 +35,7 @@ export async function POST(
       theme: project.designTheme,
       targetBuyer: project.targetBuyer ?? undefined,
       niche: project.selectedTopic || project.nicheQuery || project.outline.title,
+      layout: isCoverLayoutId(requestedLayout) ? requestedLayout : undefined,
       cloudflare,
     });
 

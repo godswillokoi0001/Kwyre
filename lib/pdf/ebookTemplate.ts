@@ -2,6 +2,7 @@ import type { Citation, ThemeId } from "@/lib/types";
 import { countWords, truncate } from "@/lib/text";
 import { editorialArtworkDataUrl } from "@/lib/cover/editorialArtwork";
 import { sanitizeSvg } from "@/lib/svg/sanitizeSvg";
+import { renderCoverMarkup, type CoverLayoutId } from "@/lib/cover/layouts";
 import {
   escapeAttribute,
   escapeHtml,
@@ -34,6 +35,7 @@ export interface RenderEbookInput {
   theme: ThemeId;
   badge?: string;
   coverImageUrl?: string | null;
+  coverLayout?: CoverLayoutId;
   chapters: RenderChapter[];
   sources?: { label: string; url: string }[];
   generatedAt?: string;
@@ -74,32 +76,18 @@ function renderCover(
       theme: input.theme,
       aspect: "cover",
     });
-  const badge = input.badge?.trim() || `Field Guide · ${new Date().getFullYear()}`;
-
-  return `<section class="cover theme-${input.theme}">
-    <img class="cover-art" src="${escapeAttribute(image)}" alt="Cover artwork for ${escapeAttribute(
-      input.title,
-    )}" />
-    <div class="cover-veil"></div>
-    <div class="cover-masthead">
-      <span>Digital Product Suite</span>
-      <span>Volume 01 · ${new Date().getFullYear()}</span>
-    </div>
-    <div class="cover-copy">
-      <p class="cover-badge">${escapeHtml(badge)}</p>
-      <h1 class="book-title">${escapeHtml(input.title)}</h1>
-      <p class="cover-deck">${escapeHtml(input.subtitle)}</p>
-      <div class="cover-rule"></div>
-      ${
-        input.corePromise
-          ? `<p class="cover-promise">${escapeHtml(input.corePromise)}</p>`
-          : ""
-      }
-      <p class="cover-foot">${escapeHtml(
-        input.targetBuyer ? `For ${input.targetBuyer}` : "A practical field guide",
-      )} · ${chapterCount} chapters · ${totalWords.toLocaleString("en-US")} words</p>
-    </div>
-  </section>`;
+  return renderCoverMarkup({
+    title: input.title,
+    subtitle: input.subtitle,
+    theme: input.theme,
+    imageUrl: image,
+    targetBuyer: input.targetBuyer,
+    corePromise: input.corePromise,
+    chapterCount,
+    totalWords,
+    badge: input.badge,
+    layout: input.coverLayout,
+  });
 }
 
 function renderFrontmatter(

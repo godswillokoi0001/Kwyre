@@ -198,41 +198,6 @@ function marketplaceProducts(evidence: ResearchEvidence): PaidProduct[] {
     }));
 }
 
-function sourcesFrom(evidence: ResearchEvidence, seed: string, take = 5): VerifiedSource[] {
-  const lower = seed.toLowerCase();
-  const ranked = [...evidence.items].sort((a, b) => {
-    const score = (item: EvidenceItem) =>
-      (item.platform.includes("reddit") ? 1 : 0) +
-      (item.title.toLowerCase().includes(lower) ? 2 : 0) +
-      (item.snippet.length > 120 ? 1 : 0);
-    return score(b) - score(a);
-  });
-  return ranked.slice(0, take).map((item) => ({
-    title: truncate(item.title, 140),
-    url: item.url,
-    summary: truncate(item.snippet || `Live result from ${item.platform}.`, 240),
-  }));
-}
-
-function quotesFrom(posts: RedditPost[], items: EvidenceItem[], take = 3): BuyerQuote[] {
-  const fromReddit: BuyerQuote[] = posts.slice(0, take).map((post) => ({
-    quote: truncate(post.selftext || post.title, 260),
-    source_url: post.url,
-    platform: post.subreddit ? `Reddit · r/${post.subreddit}` : "Reddit",
-  }));
-  if (fromReddit.length >= take) return fromReddit;
-
-  const fromWeb: BuyerQuote[] = items
-    .filter((item) => item.snippet.length > 60 && !item.platform.includes("reddit"))
-    .slice(0, take - fromReddit.length)
-    .map((item) => ({
-      quote: truncate(item.snippet, 240),
-      source_url: item.url,
-      platform: item.platform,
-    }));
-  return [...fromReddit, ...fromWeb];
-}
-
 function verdictFor(demand: number, competition: number): string {
   const gap = demand - competition;
   if (gap >= 20) return "High opportunity: strong demand with thin, beatable competition.";
@@ -254,23 +219,30 @@ export function buildEvidenceIdeas(seed: string, evidence: ResearchEvidence): Re
   const usedUrls = new Set<string>();
   const ideas: ResearchIdea[] = [];
   const products = marketplaceProducts(evidence);
-  const sources = sourcesFrom(evidence, seed, 6);
+  const usedProductUrls = new Set<string>();
 
-  const anchorFor = (): { title: string; url: string; quote: string } | null => {
+  const anchorFor = (): { url: string; quote: string } | null => {
     for (const post of anchors) {
-      if (usedUrls.has(post.url)) continue;
+      if (usedUrls.has(post.url) || !post.selftext.trim()) continue;
       usedUrls.add(post.url);
-      return { title: post.title, url: post.url, quote: post.selftext || post.title };
+      return { url: post.url, quote: post.selftext };
     }
-    const fallback = evidence.items.find((item) => !usedUrls.has(item.url));
-    if (!fallback) return null;
-    usedUrls.add(fallback.url);
-    return { title: fallback.title, url: fallback.url, quote: fallback.snippet || fallback.title };
+    return null;
   };
 
   for (let index = 0; index < 4; index += 1) {
     const anchor = anchorFor();
     if (!anchor) break;
+    const lowerQuote = anchor.quote.toLowerCase();
+    const topic = /\b(invoice|late payment|cash flow|cashflow)\b/.test(lowerQuote)
+      ? `Cash-flow planning around delayed payments`
+      : /\b(receipt|expense|bookkeep|reconcil)\b/.test(lowerQuote)
+        ? `Receipt capture and bookkeeping workflow repair`
+        : /\b(tax|deduction|quarterly payment)\b/.test(lowerQuote)
+          ? `Tax preparation for irregular business income`
+          : /\b(pric|margin|undercharg)\b/.test(lowerQuote)
+            ? `Pricing decisions that protect small-business margins`
+            : `Specific workflow bottleneck for ${truncate(seed, 48) || "independent operators"}`;
 
     const demand = clampInt(
       52 + Math.round(Math.log2(1 + Math.max(0, anchors[index]?.score ?? 0)) * 5) + index,
@@ -278,37 +250,50 @@ export function buildEvidenceIdeas(seed: string, evidence: ResearchEvidence): Re
       96,
       60,
     );
-    const competition = clampInt(20 + products.length * 9 + sources.length * 2, 10, 92, 45);
-    const topic = truncate(
-      anchor.title
-        .replace(/^(?:i|we)\s+(?:need|want|am|feel|keep)\s+/i, "")
-        .replace(/^(?:help|advice)\s*[:!-]\s*/i, ""),
-      110,
-    );
+    const product = products.find((item) => !usedProductUrls.has(canonicalizeUrl(item.url)));
+    if (product) usedProductUrls.add(canonicalizeUrl(product.url));
+    const assignedProducts = product ? [product] : [];
+    const competition = clampInt(10 + assignedProducts.length * 15, 1, 100, 10);
+    const promise = /\b(invoice|late payment|cash flow|cashflow)\b/.test(lowerQuote)
+      ? `Build a weekly cash forecast that exposes late-payment gaps before payroll is at risk. Focus on: ${truncate(anchor.quote, 72)}`
+      : /\b(receipt|expense|bookkeep|reconcil)\b/.test(lowerQuote)
+        ? `Close the books each week with a repeatable receipt-to-ledger reconciliation. Focus on: ${truncate(anchor.quote, 72)}`
+        : /\b(tax|deduction|quarterly payment)\b/.test(lowerQuote)
+          ? `Set aside tax cash and prepare quarterly filings from current transaction records. Focus on: ${truncate(anchor.quote, 72)}`
+          : `Resolve this documented workflow bottleneck with a measurable ${index + 1}-step action plan. Focus on: ${truncate(anchor.quote, 72)}`;
+    const source = evidenceUrlIndex(evidence).get(canonicalizeUrl(anchor.url));
 
     ideas.push({
       id: `${slugify(topic) || `idea-${index + 1}`}-${index + 1}`,
       topic,
       demand_score: demand,
       competition_score: competition,
+      blue_ocean_score: clampInt(Math.round((demand * (100 - competition)) / 100), 0, 100, 0),
+      saturated: competition > 65,
+      market_gap: assignedProducts.length
+        ? `The live listing sample shows an adjacent paid solution, but it does not yet verify a direct fix for: ${truncate(anchor.quote, 100)}`
+        : "No direct listing surfaced in this limited search sample; this is not proof that competition is absent.",
       opportunity_verdict: verdictFor(demand, competition),
       target_buyer: `People already searching for "${seed}" who are stuck and want a step-by-step path.`,
       core_pain: truncate(anchor.quote, 220),
-      core_promise: `A practical, step-by-step system for ${seed} that removes the guesswork.`,
+      core_promise: promise,
       before_state: `Overwhelmed by scattered advice about ${seed}, unsure what to do first.`,
       after_state: `Following a clear sequence with templates, checklists, and a 14-day plan.`,
-      real_buyer_quotes: [
-        {
-          quote: truncate(anchor.quote, 260),
-          source_url: anchor.url,
-          platform: evidence.redditPosts.some((post) => post.url === anchor.url)
-            ? "Reddit"
-            : extractDomain(anchor.url),
-        },
-        ...quotesFrom(evidence.redditPosts.filter((post) => post.url !== anchor.url), evidence.items, 2),
-      ].slice(0, 3),
-      existing_paid_products: products.slice(0, 4),
-      verified_sources: sources.slice(0, 5),
+      real_buyer_quotes: [{
+        quote: truncate(anchor.quote, 260),
+        source_url: anchor.url,
+        platform: evidence.redditPosts.some((post) => post.url === anchor.url)
+          ? "Reddit"
+          : extractDomain(anchor.url),
+      }],
+      existing_paid_products: assignedProducts,
+      verified_sources: source
+        ? [{
+            title: truncate(source.title, 140),
+            url: source.url,
+            summary: truncate(source.snippet || `Live result from ${source.platform}.`, 240),
+          }]
+        : [],
     });
   }
 
@@ -317,6 +302,15 @@ export function buildEvidenceIdeas(seed: string, evidence: ResearchEvidence): Re
 
 function cleanString(value: unknown, max = 500): string {
   return typeof value === "string" ? truncate(value.replace(/\s+/g, " ").trim(), max) : "";
+}
+
+function isRawForumHeadline(value: string, evidence: ResearchEvidence): boolean {
+  if (/(?:^|\s):\s*r\/|(?:^|\s)-\s*reddit\b|\br\/[a-z0-9_]+\b/i.test(value)) return true;
+  const clean = value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return evidence.items.some((item) => {
+    const title = item.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    return title.length > 20 && clean === title;
+  });
 }
 
 function normalizeUrlList(raw: unknown): unknown[] {
@@ -337,12 +331,23 @@ export function validateResearchIdeas(
 
   const ideas: ResearchIdea[] = [];
   const seenIds = new Set<string>();
+  const seenQuoteUrls = new Set<string>();
+  const seenQuoteTexts = new Set<string>();
+  const seenProductUrls = new Set<string>();
+  const seenPromises = new Set<string>();
 
   rawIdeas.forEach((raw, position) => {
     if (!raw || typeof raw !== "object") return;
     const record = raw as Record<string, unknown>;
     const topic = cleanString(record.topic, 140);
-    if (!topic) return;
+    const promise = cleanString(record.core_promise, 320);
+    if (
+      !topic ||
+      isRawForumHeadline(topic, evidence) ||
+      !promise ||
+      /(?:ultimate guide|mastering|practical step[- ]by[- ]step system|comprehensive handbook|unlock your potential)/i.test(promise) ||
+      seenPromises.has(promise.toLowerCase())
+    ) return;
 
     const quotes: BuyerQuote[] = [];
     for (const entry of normalizeUrlList(record.real_buyer_quotes)) {
@@ -350,7 +355,17 @@ export function validateResearchIdeas(
       const quote = cleanString((entry as Record<string, unknown>).quote, 320);
       const url = cleanString((entry as Record<string, unknown>).source_url, 900);
       const known = index.get(canonicalizeUrl(url));
-      if (!quote || !known) continue;
+      const quoteKey = quote.toLowerCase().replace(/\s+/g, " ").trim();
+      const sourceKey = known ? canonicalizeUrl(known.url) : "";
+      if (
+        !quote ||
+        !known ||
+        !known.snippet.toLowerCase().includes(quote.toLowerCase()) ||
+        seenQuoteUrls.has(sourceKey) ||
+        seenQuoteTexts.has(quoteKey)
+      ) continue;
+      seenQuoteUrls.add(sourceKey);
+      seenQuoteTexts.add(quoteKey);
       quotes.push({
         quote,
         source_url: known.url,
@@ -366,7 +381,9 @@ export function validateResearchIdeas(
       const isMarketplace =
         known &&
         MARKETPLACE_HOSTS.some((host) => known.platform.toLowerCase().includes(host));
-      if (!known || !isMarketplace) continue;
+      const productKey = known ? canonicalizeUrl(known.url) : "";
+      if (!known || !isMarketplace || seenProductUrls.has(productKey)) continue;
+      seenProductUrls.add(productKey);
       products.push({
         title: cleanString((entry as Record<string, unknown>).title, 140) || known.title,
         price_hint:
@@ -412,7 +429,7 @@ export function validateResearchIdeas(
         cleanString(record.opportunity_verdict, 220) || verdictFor(demand, competition),
       target_buyer: cleanString(record.target_buyer, 320),
       core_pain: cleanString(record.core_pain, 320),
-      core_promise: cleanString(record.core_promise, 320),
+      core_promise: promise,
       before_state: cleanString(record.before_state, 260),
       after_state: cleanString(record.after_state, 260),
       real_buyer_quotes: quotes.slice(0, 4),

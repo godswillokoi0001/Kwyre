@@ -9,6 +9,13 @@ export interface SearchResult {
   snippet: string;
   domain: string;
   provider: SearchProviderId | "duckduckgo" | "apify";
+  publishedAt?: string;
+}
+
+export interface SearchOptions {
+  publishedAfter?: Date;
+  topic?: "general" | "news";
+  days?: number;
 }
 
 export interface SearchKeys {
@@ -243,6 +250,7 @@ async function searchTavily(
   apiKey: string,
   limit: number,
   fetchImpl: typeof fetch,
+  options: SearchOptions = {},
 ): Promise<SearchResult[]> {
   const raw = await fetchText(
     "https://api.tavily.com/search",
@@ -254,18 +262,29 @@ async function searchTavily(
         query,
         max_results: limit,
         search_depth: "basic",
+        ...(options.topic ? { topic: options.topic } : {}),
+        ...(options.topic === "news" && options.days ? { days: options.days } : {}),
       }),
     },
     10_000,
     fetchImpl,
   );
-  const data = JSON.parse(raw) as { results?: { title?: string; url?: string; content?: string }[] };
+  const data = JSON.parse(raw) as {
+    results?: {
+      title?: string;
+      url?: string;
+      content?: string;
+      published_date?: string;
+      publishedDate?: string;
+    }[];
+  };
   return (data.results ?? []).map((item) => ({
     title: (item.title ?? "").trim(),
     url: cleanResultUrl(item.url ?? ""),
     snippet: (item.content ?? "").replace(/\s+/g, " ").trim(),
     domain: extractDomain(item.url ?? ""),
     provider: "tavily" as const,
+    publishedAt: item.published_date ?? item.publishedDate,
   }));
 }
 
@@ -274,6 +293,7 @@ async function searchExa(
   apiKey: string,
   limit: number,
   fetchImpl: typeof fetch,
+  options: SearchOptions = {},
 ): Promise<SearchResult[]> {
   const raw = await fetchText(
     "https://api.exa.ai/search",
@@ -284,18 +304,24 @@ async function searchExa(
         query,
         numResults: limit,
         contents: { text: { maxCharacters: 600 } },
+        ...(options.publishedAfter
+          ? { startPublishedDate: options.publishedAfter.toISOString() }
+          : {}),
       }),
     },
     10_000,
     fetchImpl,
   );
-  const data = JSON.parse(raw) as { results?: { title?: string; url?: string; text?: string }[] };
+  const data = JSON.parse(raw) as {
+    results?: { title?: string; url?: string; text?: string; publishedDate?: string }[];
+  };
   return (data.results ?? []).map((item) => ({
     title: (item.title ?? "").trim(),
     url: cleanResultUrl(item.url ?? ""),
     snippet: (item.text ?? "").replace(/\s+/g, " ").trim(),
     domain: extractDomain(item.url ?? ""),
     provider: "exa" as const,
+    publishedAt: item.publishedDate,
   }));
 }
 
@@ -370,6 +396,7 @@ function sanitizeResults(results: SearchResult[], limit: number): SearchResult[]
       snippet: (result.snippet ?? "").replace(/\s+/g, " ").trim().slice(0, 900),
       domain: extractDomain(url),
       provider: result.provider,
+      publishedAt: result.publishedAt,
     });
     if (out.length >= limit) break;
   }
@@ -385,6 +412,7 @@ export async function cascadeSearch(
   keys: SearchKeys,
   limit = 8,
   fetchImpl: typeof fetch = fetch,
+  options: SearchOptions = {},
 ): Promise<CascadeOutcome> {
   const providersTried: string[] = [];
   const errors: string[] = [];
@@ -394,12 +422,12 @@ export async function cascadeSearch(
     {
       id: "tavily",
       key: keys.tavily,
-      run: () => searchTavily(query, keys.tavily ?? "", limit, fetchImpl),
+      run: () => searchTavily(query, keys.tavily ?? "", limit, fetchImpl, options),
     },
     {
       id: "exa",
       key: keys.exa,
-      run: () => searchExa(query, keys.exa ?? "", limit, fetchImpl),
+      run: () => searchExa(query, keys.exa ?? "", limit, fetchImpl, options),
     },
     {
       id: "serper",

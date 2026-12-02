@@ -3,13 +3,14 @@ import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
 import { exportProjectPdf } from "@/lib/pdf/export";
 import { getStore } from "@/lib/store";
 import { slugify } from "@/lib/text";
+import { isCoverLayoutId } from "@/lib/cover/layouts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 90;
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
@@ -28,10 +29,19 @@ export async function POST(
       return errorResponse("Write at least one chapter before exporting a PDF.", 400);
     }
 
+    let requestedLayout: unknown;
+    try {
+      requestedLayout = (await request.json() as { coverLayout?: unknown }).coverLayout;
+    } catch {
+      requestedLayout = undefined;
+    }
+
+    const coverLayout = isCoverLayoutId(requestedLayout) ? requestedLayout : undefined;
     const result = await exportProjectPdf({
       userId: auth.viewer.userId,
       project,
       chapters: written,
+      coverLayout,
     });
 
     if (result.pdf) {
@@ -52,7 +62,7 @@ export async function POST(
       mode: result.mode,
       badge: result.badge,
       note: result.note ?? null,
-      previewUrl: `/api/ebooks/${project.id}/preview-html?print=1`,
+      previewUrl: `/api/ebooks/${project.id}/preview-html?print=1${coverLayout ? `&layout=${coverLayout}` : ""}`,
     });
   } catch (error) {
     return errorResponse(

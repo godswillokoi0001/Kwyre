@@ -1,17 +1,12 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
-import { LLMGateway } from "@/lib/llm/gateway";
-import {
-  buildEvidenceDigest,
-  buildResearchMeta,
-  collectEvidence,
-  DEFAULT_DISCOVERY_SEEDS,
-  ensureFourIdeas,
-  validateResearchIdeas,
-} from "@/lib/search/marketResearch";
+import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
 import { getGatewayKeys, getSearchKeys } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import type { ResearchIdea } from "@/lib/types";
-import { RESEARCH_SYSTEM, buildResearchPrompt } from "@/lib/prompts";
+import {
+  auditCandidates,
+  scanRecentPain,
+  synthesizeAuditedCandidates,
+} from "@/lib/search/trendPipeline";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,17 +18,9 @@ interface ResearchBody {
   projectId?: unknown;
 }
 
-function pickDiscoverySeed(): string {
-  const day = Math.floor(Date.now() / 86_400_000);
-  return DEFAULT_DISCOVERY_SEEDS[day % DEFAULT_DISCOVERY_SEEDS.length];
-}
-
 export async function POST(request: Request) {
   const auth = await apiViewer();
   if ("response" in auth) return auth.response;
-  const { viewer } = auth;
-  const store = getStore();
-
   const body = (await readJsonBody<ResearchBody>(request)) ?? {};
   const rawSeed =
     typeof body.seed === "string"
@@ -41,79 +28,66 @@ export async function POST(request: Request) {
       : typeof body.nicheOrSeed === "string"
         ? body.nicheOrSeed
         : "";
-  const requestedSeed = rawSeed.trim().slice(0, 160);
-  const autoDiscovered = !requestedSeed;
-  const seed = requestedSeed || pickDiscoverySeed();
-
-  let project =
+  const seed = rawSeed.trim().slice(0, 160);
+  const store = getStore();
+  const project =
     typeof body.projectId === "string"
-      ? await store.getProject(viewer.userId, body.projectId)
+      ? await store.getProject(auth.viewer.userId, body.projectId)
       : null;
-  if (!project) project = await store.createProject(viewer.userId, { nicheQuery: seed });
+  if (typeof body.projectId === "string" && !project) {
+    return errorResponse("Project not found.", 404);
+  }
 
-  const searchKeys = await getSearchKeys(viewer.userId);
-  const evidence = await collectEvidence(seed, searchKeys);
-
-  if (evidence.items.length === 0) {
+  const scan = await scanRecentPain(seed, await getSearchKeys(auth.viewer.userId));
+  if (scan.clusters.length < 4) {
     return errorResponse(
-      "Live search returned nothing to verify. Try a more specific niche, or add a free search key in Settings for a richer index.",
+      "Recent live search found fewer than four distinct pain clusters. Narrow the niche or retry after checking search-provider receipts in Settings.",
       422,
-      { queries: evidence.queries, errors: evidence.errors },
+      { scan },
     );
   }
-
-  const gateway = new LLMGateway({
-    keys: await getGatewayKeys(viewer.userId),
-    log: (entry) => store.logExecution(viewer.userId, entry),
-    maxAttempts: 4,
-  });
-
-  let ideas: ResearchIdea[] = [];
-  let synthesis: "ai" | "evidence" = "evidence";
-  const notes: string[] = [];
-  if (autoDiscovered) notes.push(`Auto-discovered evergreen niche: ${seed}.`);
-
-  if (gateway.configured) {
-    try {
-      const { data } = await gateway.completeJSON<{ ideas?: unknown }>({
-        taskName: "research",
-        system: RESEARCH_SYSTEM,
-        prompt: buildResearchPrompt(seed, buildEvidenceDigest(evidence)),
-        maxTokens: 4_500,
-        projectId: project.id,
-      });
-      ideas = validateResearchIdeas(data?.ideas, evidence);
-      if (ideas.length > 0) synthesis = "ai";
-      else notes.push("AI returned no verifiable angle; ideas were built from live evidence instead.");
-    } catch (error) {
-      notes.push(`AI synthesis unavailable: ${messageOf(error).slice(0, 240)}`);
-    }
-  } else {
-    notes.push("No AI key saved yet, so angles were built directly from live evidence.");
+  const audits = await auditCandidates(scan, await getSearchKeys(auth.viewer.userId));
+  if (audits.length < 4) {
+    return errorResponse("Marketplace audit could not verify four separate candidates.", 422);
   }
 
-  ideas = ensureFourIdeas(ideas, seed, evidence);
-
-  if (ideas.length === 0) {
-    return errorResponse(
-      "Evidence arrived but no usable angle could be built. Try a narrower niche.",
-      422,
+  const savedProject =
+    project ?? (await store.createProject(auth.viewer.userId, { nicheQuery: seed || null }));
+  let ideas: ResearchIdea[];
+  try {
+    ideas = await synthesizeAuditedCandidates(
+      audits,
+      await getGatewayKeys(auth.viewer.userId),
+      savedProject.id,
+      (entry) => store.logExecution(auth.viewer.userId, entry),
     );
+  } catch {
+    return errorResponse("AI synthesis failed — check provider receipts in Settings", 503);
   }
 
-  const meta = buildResearchMeta(seed, evidence, synthesis, notes);
-  const updated = await store.updateProject(viewer.userId, project.id, {
+  const meta = {
+    seed: seed || "Live trending pain discovery",
+    generated_at: new Date().toISOString(),
+    evidence_count: audits.reduce((sum, item) => sum + item.evidence.length, 0),
+    queries_run:
+      scan.queries.length + audits.reduce((sum, item) => sum + item.competitor_queries.length, 0),
+    providers_used: Array.from(new Set([
+      ...scan.providers_used,
+      ...audits.flatMap((item) => item.marketplace_providers_used),
+    ])),
+    synthesis: "ai" as const,
+    notes: [
+      "Scores are comparative signals from dated public conversations and marketplace search samples, not sales guarantees.",
+      ...(scan.auto_discovered ? ["Candidates came from recent live evidence; no evergreen seed topic was substituted."] : []),
+      ...(audits.some((item) => item.audit_errors.length > 0 || item.marketplace_coverage < 4)
+        ? ["Some marketplace probes failed; inspect provider receipts in Settings before treating competition scores as complete."]
+        : []),
+    ],
+  };
+  const updated = await store.updateProject(auth.viewer.userId, savedProject.id, {
     research: { ideas, meta },
-    nicheQuery: seed,
+    nicheQuery: seed || savedProject.nicheQuery || "Live trending pain discovery",
     status: "researching",
   });
-
-  return okResponse({
-    projectId: updated.id,
-    ideas,
-    meta,
-    storeMode: store.mode,
-    synthesis,
-    keylessSearch: evidence.providersUsed,
-  });
+  return okResponse({ project: updated, projectId: updated.id, ideas, meta, synthesis: "ai" });
 }

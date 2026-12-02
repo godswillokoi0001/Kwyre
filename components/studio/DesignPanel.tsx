@@ -1,8 +1,14 @@
 "use client";
 
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type { EbookChapter, EbookProject } from "@/lib/types";
 import { THEMES } from "@/lib/types";
+import {
+  COVER_LAYOUTS,
+  coverLayoutStorageKey,
+  isCoverLayoutId,
+  type CoverLayoutId,
+} from "@/lib/cover/layouts";
 import { cn } from "@/lib/cn";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
@@ -102,6 +108,12 @@ export function DesignPanel({
   const [busy, setBusy] = useState<"theme" | "cover" | "visuals" | null>(null);
   const [previewKey, setPreviewKey] = useState(0);
   const [coverNote, setCoverNote] = useState<string | null>(null);
+  const [coverLayout, setCoverLayout] = useState<CoverLayoutId>("stripe_press");
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem(coverLayoutStorageKey(project.id));
+    if (isCoverLayoutId(saved)) setCoverLayout(saved);
+  }, [project.id]);
 
   const featured = chapters.filter((chapter) => chapter.featureImageUrl);
   const frameworks = chapters.filter((chapter) => chapter.visualSvg).length;
@@ -131,6 +143,7 @@ export function DesignPanel({
     try {
       const data = await apiJson<VisualResponse>(`/api/ebooks/${project.id}/generate-visuals`, {
         method: "POST",
+        body: JSON.stringify({ coverLayout }),
       });
       onProject((previous) => ({
         ...previous,
@@ -180,7 +193,10 @@ export function DesignPanel({
         model: string;
         note: string | null;
         project: EbookProject;
-      }>(`/api/ebooks/${project.id}/cover`, { method: "POST" });
+      }>(`/api/ebooks/${project.id}/cover`, {
+        method: "POST",
+        body: JSON.stringify({ coverLayout }),
+      });
       onProject((previous) => ({
         ...previous,
         coverImageUrl: data.imageUrl,
@@ -204,11 +220,20 @@ export function DesignPanel({
     }
   }
 
+  function chooseCoverLayout(layout: CoverLayoutId) {
+    setCoverLayout(layout);
+    window.localStorage.setItem(coverLayoutStorageKey(project.id), layout);
+    setPreviewKey((key) => key + 1);
+  }
+
+  const coverPreviewUrl = `/api/ebooks/${project.id}/cover-preview?layout=${coverLayout}&v=${previewKey}`;
+  const bookPreviewUrl = `/api/ebooks/${project.id}/preview-html?layout=${coverLayout}&v=${previewKey}`;
+
   if (!project.outline) {
     return (
       <section>
         <PanelHeading
-          eyebrow="Step 3 · Design"
+          eyebrow="Step 4 · Design"
           title="Design comes after the blueprint."
           description="The cover needs a title and subtitle, so generate the chapter plan first."
         />
@@ -222,7 +247,7 @@ export function DesignPanel({
   return (
     <section>
       <PanelHeading
-        eyebrow="Step 3 · Design"
+        eyebrow="Step 4 · Design"
         title="Art-directed like a magazine, printed like a field guide."
         description="One full-bleed cover plus in-chapter editorial banners and SVG frameworks. FLUX runs on Cloudflare Workers AI; without a key, every visual falls back to bespoke theme-matched geometric artwork at $0."
       />
@@ -313,6 +338,86 @@ export function DesignPanel({
         </div>
       </div>
 
+      <div className="card mt-4 p-4">
+        <div>
+          <p className="text-sm font-semibold">Cover Studio</p>
+          <p className="mt-1 text-xs leading-5 text-muted">
+            Choose a publication-ready composition. Artwork stays text-free; titles and supporting
+            copy remain sharp, selectable HTML.
+          </p>
+        </div>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          {COVER_LAYOUTS.map((layout) => (
+            <button
+              key={layout.id}
+              type="button"
+              onClick={() => chooseCoverLayout(layout.id)}
+              aria-pressed={coverLayout === layout.id}
+              className={cn(
+                "rounded-lg border p-3 text-left transition-colors",
+                coverLayout === layout.id
+                  ? "border-accent/60 bg-accentSoft ring-1 ring-accent/20"
+                  : "border-line hover:border-[#C9C4BA]",
+              )}
+            >
+              <span className="block text-xs font-semibold">{layout.label}</span>
+              <span className="mt-1 block text-[11px] leading-4 text-muted">
+                {layout.description}
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="mt-5 flex flex-wrap items-center gap-8">
+          <figure className="flex items-end gap-3">
+            <div className="relative w-[176px] shrink-0 [perspective:900px]">
+              <div className="h-[236px] overflow-hidden border-l-[5px] border-[#493D30] bg-[#F7F5F1] shadow-xl [transform:rotateY(-12deg)]">
+                <iframe
+                  key={`mockup-${previewKey}`}
+                  title={`${COVER_LAYOUTS.find((item) => item.id === coverLayout)?.label} 3D cover mockup`}
+                  src={coverPreviewUrl}
+                  className="h-full w-full border-0"
+                  tabIndex={-1}
+                />
+              </div>
+              <span className="absolute right-[-4px] top-1 h-[232px] w-1 bg-[#D7D1C8]" />
+            </div>
+            <figcaption className="max-w-[150px] text-xs leading-5 text-muted">
+              CSS 3D book mockup
+            </figcaption>
+          </figure>
+          <figure className="flex items-end gap-3">
+            <div className="h-28 w-[84px] overflow-hidden rounded-sm border border-line bg-white shadow-card">
+              <iframe
+                key={`thumbnail-${previewKey}`}
+                title="Cover thumbnail preview"
+                src={coverPreviewUrl}
+                className="h-full w-full border-0"
+                tabIndex={-1}
+              />
+            </div>
+            <figcaption className="max-w-[140px] text-xs leading-5 text-muted">
+              Whop store thumbnail preview · {COVER_LAYOUTS.find((item) => item.id === coverLayout)?.label}
+            </figcaption>
+          </figure>
+          <a
+            href={coverPreviewUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs font-semibold text-accent underline decoration-accent/40"
+          >
+            Open full-page cover ↗
+          </a>
+        </div>
+        <div className="mt-4 overflow-hidden rounded-lg border border-line bg-[#E8E5DF]">
+          <iframe
+            key={`full-cover-${previewKey}`}
+            title="Full-page cover preview"
+            src={coverPreviewUrl}
+            className="h-[560px] w-full border-0"
+          />
+        </div>
+      </div>
+
       {project.coverImageUrl ? (
         <div className="mt-4 flex items-start gap-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -369,7 +474,7 @@ export function DesignPanel({
         <iframe
           key={previewKey}
           title="Ebook print preview"
-          src={`/api/ebooks/${project.id}/preview-html?v=${previewKey}`}
+          src={bookPreviewUrl}
           className="h-[620px] w-full bg-white"
         />
       </div>

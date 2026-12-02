@@ -7,7 +7,7 @@ import { getStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
-const STUDIO_TABS: StudioTab[] = ["research", "plan", "design", "export", "voice", "store"];
+const STUDIO_TABS: StudioTab[] = ["research", "titles", "plan", "design", "export", "voice", "store"];
 
 function readTab(value: string | string[] | undefined): StudioTab | undefined {
   const requested = Array.isArray(value) ? value[0] : value;

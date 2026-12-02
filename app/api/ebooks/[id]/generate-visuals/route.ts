@@ -2,13 +2,14 @@ import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
 import { getCloudflareCredential } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import { generateMagazineVisuals } from "@/lib/visuals/generateVisuals";
+import { isCoverLayoutId } from "@/lib/cover/layouts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
@@ -26,11 +27,20 @@ export async function POST(
       return errorResponse("Generate the chapter plan before visuals.", 400);
     }
 
+    let requestedLayout: unknown;
+    try {
+      requestedLayout = (await request.json() as { coverLayout?: unknown }).coverLayout;
+    } catch {
+      requestedLayout = undefined;
+    }
+
     const input = {
       title: project.outline.title,
       subtitle: project.outline.subtitle,
       niche: project.selectedTopic || project.nicheQuery || project.outline.title,
       theme: project.designTheme,
+      targetBuyer: project.targetBuyer ?? project.outline.target_buyer,
+      coverLayout: isCoverLayoutId(requestedLayout) ? requestedLayout : undefined,
       chapters: chapters.map((chapter) => ({
         chapterIndex: chapter.chapterIndex,
         title: chapter.title,

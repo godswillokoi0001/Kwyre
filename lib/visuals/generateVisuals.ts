@@ -8,6 +8,7 @@ import {
   type FluxImageResult,
 } from "@/lib/cover/cover";
 import { editorialArtworkDataUrl } from "@/lib/cover/editorialArtwork";
+import type { CoverLayoutId } from "@/lib/cover/layouts";
 
 export interface VisualChapterInput {
   chapterIndex: number;
@@ -121,8 +122,10 @@ export async function generateMagazineVisuals(input: {
   subtitle: string;
   niche: string;
   theme: ThemeId;
+  targetBuyer?: string;
   chapters: VisualChapterInput[];
   cloudflare: { accountId: string; apiToken: string } | null;
+  coverLayout?: CoverLayoutId;
   fetchImpl?: typeof fetch;
 }): Promise<VisualPipelineResult> {
   const selected = selectFeatureChapters(
@@ -142,7 +145,13 @@ export async function generateMagazineVisuals(input: {
 
   const coverPromise: Promise<CoverResult> = input.cloudflare
     ? requestFluxImage({
-        prompt: buildCoverArtPrompt(input.title, input.theme, input.niche),
+        prompt: buildCoverArtPrompt(
+          input.title,
+          input.theme,
+          input.niche,
+          input.coverLayout,
+          input.targetBuyer,
+        ),
         cloudflare: input.cloudflare,
         fetchImpl: input.fetchImpl,
       })
