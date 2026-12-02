@@ -4,6 +4,8 @@ import { getStore } from "@/lib/store";
 import type { ResearchIdea } from "@/lib/types";
 import {
   auditCandidates,
+  MIN_ACCEPTED_CLUSTERS,
+  scanAcceptance,
   scanRecentPain,
   synthesizeAuditedCandidates,
 } from "@/lib/search/trendPipeline";
@@ -39,16 +41,17 @@ export async function POST(request: Request) {
   }
 
   const scan = await scanRecentPain(seed, await getSearchKeys(auth.viewer.userId));
-  if (scan.clusters.length < 4) {
+  const acceptance = scanAcceptance(scan.clusters.length);
+  if (!acceptance.ok) {
     return errorResponse(
-      "Recent live search found fewer than four distinct pain clusters. Narrow the niche or retry after checking search-provider receipts in Settings.",
+      "Live search found fewer than two distinct pain clusters. Add a Tavily or Exa key in Settings, broaden the niche, or retry in a few minutes.",
       422,
       { scan },
     );
   }
   const audits = await auditCandidates(scan, await getSearchKeys(auth.viewer.userId));
-  if (audits.length < 4) {
-    return errorResponse("Marketplace audit could not verify four separate candidates.", 422);
+  if (audits.length < MIN_ACCEPTED_CLUSTERS) {
+    return errorResponse("Marketplace audit could not verify two separate candidates.", 422);
   }
 
   const savedProject =

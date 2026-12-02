@@ -14,6 +14,25 @@ import {
 } from "./webSearch";
 
 const RECENCY_DAYS = 90;
+const WIDENED_RECENCY_DAYS = 365;
+
+/** Clusters needed before a scan is treated as fully populated. */
+export const FULL_SCAN_CLUSTERS = 4;
+/** Below this a scan cannot produce a usable research batch. */
+export const MIN_ACCEPTED_CLUSTERS = 2;
+
+/**
+ * Category-level trend queries used by blank auto-discovery. One query per
+ * vertical keeps the scan broad instead of betting on a single generic phrase.
+ */
+const AUTO_DISCOVERY_CATEGORIES = [
+  "freelancers late payments and cash flow",
+  "meal prep and nutrition tracking energy",
+  "small business invoicing inventory admin",
+  "creators AI content workflow burnout",
+  "working parents home routines planning",
+] as const;
+
 const MARKETPLACES = [
   { host: "etsy.com", label: "Etsy" },
   { host: "gumroad.com", label: "Gumroad" },
@@ -50,6 +69,8 @@ export interface TrendScan {
   seed: string;
   auto_discovered: boolean;
   scanned_at: string;
+  /** Days of history the returned clusters were verified against. */
+  window_days?: number;
   clusters: PainCluster[];
   queries: string[];
   providers_used: string[];
@@ -89,9 +110,17 @@ export interface RecentSourceRecord {
   engagement: number;
 }
 
-function recentQueries(seed: string): string[] {
+export function discoveryCategories(): string[] {
+  return [...AUTO_DISCOVERY_CATEGORIES];
+}
+
+export function recentQueries(seed: string): string[] {
   const clean = seed.trim();
-  if (!clean) return URGENCY_SIGNALS.map((signal) => `${signal} template OR guide`);
+  if (!clean) {
+    return AUTO_DISCOVERY_CATEGORIES.map(
+      (category, index) => `${category} ${URGENCY_SIGNALS[index % URGENCY_SIGNALS.length]}`,
+    );
+  }
   return URGENCY_SIGNALS.map((signal) => `${clean} ${signal}`);
 }
 
@@ -137,7 +166,10 @@ function withinRecency(value: string, cutoff: number): boolean {
   return Number.isFinite(timestamp) && timestamp >= cutoff && timestamp <= Date.now() + 60_000;
 }
 
-export function parseGoogleNewsRss(xml: string): RecentSourceRecord[] {
+export function parseGoogleNewsRss(
+  xml: string,
+  windowDays: number = RECENCY_DAYS,
+): RecentSourceRecord[] {
   const records: RecentSourceRecord[] = [];
   for (const match of xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)) {
     const item = match[1] ?? "";
@@ -149,7 +181,7 @@ export function parseGoogleNewsRss(xml: string): RecentSourceRecord[] {
     const url = field("link");
     const text = field("description");
     const publishedAt = field("pubDate");
-    if (title && text && isRealSourceUrl(url) && withinRecency(publishedAt, Date.now() - RECENCY_DAYS * 86_400_000)) {
+    if (title && text && isRealSourceUrl(url) && withinRecency(publishedAt, Date.now() - windowDays * 86_400_000)) {
       records.push({
         title,
         url,
@@ -179,7 +211,9 @@ function parseHackerNewsSearch(json: unknown, cutoffSeconds: number): RecentSour
   return (root?.hits ?? []).flatMap((hit) => {
     const timestamp = Number(hit.created_at_i ?? 0);
     const title = (hit.title ?? "").trim();
-    const text = stripHtml(hit.story_text ?? "").trim();
+    // Ask HN and link submissions often carry no self-text; the title itself is
+    // the pain signal, so fall back to it instead of discarding the thread.
+    const text = stripHtml(hit.story_text ?? "").trim() || title;
     const url = hit.url || (hit.objectID ? `https://news.ycombinator.com/item?id=${hit.objectID}` : "");
     if (!title || !text || timestamp < cutoffSeconds || !isRealSourceUrl(url)) return [];
     return [{
@@ -256,11 +290,11 @@ function problemCategory(text: string): { key: string; label: string } {
   };
 }
 
-function demandScore(evidence: PainEvidence[]): number {
+function demandScore(evidence: PainEvidence[], windowDays: number = RECENCY_DAYS): number {
   const now = Date.now();
   const recency = evidence.reduce((sum, item) => {
     const ageDays = Math.max(0, (now - Date.parse(item.publishedAt)) / 86_400_000);
-    return sum + Math.max(0, 100 - (ageDays / RECENCY_DAYS) * 100);
+    return sum + Math.max(0, 100 - (ageDays / windowDays) * 100);
   }, 0) / evidence.length;
   const text = evidence.map((item) => item.quote).join(" ");
   const frustrationHits = (text.match(/\b(fed up|frustrat|struggl|urgent|can't|cannot|waste|pain|broken|overwhelm|desperate|pay for|willing to pay)\b/gi) ?? []).length;
@@ -274,9 +308,10 @@ export function clusterRecentPain(
   records: RecentSourceRecord[],
   seed: string,
   autoDiscovered: boolean,
+  windowDays: number = RECENCY_DAYS,
 ): PainCluster[] {
   const groups = new Map<string, PainEvidence[]>();
-  const cutoff = Date.now() - RECENCY_DAYS * 86_400_000;
+  const cutoff = Date.now() - windowDays * 86_400_000;
   for (const record of records) {
     if (!record.text.trim() || !withinRecency(record.publishedAt, cutoff)) continue;
     const host = extractDomain(record.url).toLowerCase();
@@ -312,7 +347,7 @@ export function clusterRecentPain(
         id: slugify(`${key}-${seed}`) || key,
         micro_problem: `${label}${niche}`,
         evidence: evidence.slice(0, 8),
-        demand_score: demandScore(evidence),
+        demand_score: demandScore(evidence, windowDays),
       };
     })
     .filter((cluster) => cluster.evidence.length > 0)
@@ -320,15 +355,18 @@ export function clusterRecentPain(
     .slice(0, autoDiscovered ? 6 : 8);
 }
 
-export async function scanRecentPain(
-  seed: string,
+interface ScanWindow {
+  windowDays: number;
+  timeRange: "month" | "year";
+}
+
+async function collectRecentSources(
+  queries: string[],
   keys: SearchKeys,
-  fetchImpl: typeof fetch = fetch,
-): Promise<TrendScan> {
-  const cleanSeed = seed.trim().slice(0, 160);
-  const autoDiscovered = !cleanSeed;
-  const queries = recentQueries(cleanSeed);
-  const cutoff = Date.now() - RECENCY_DAYS * 86_400_000;
+  fetchImpl: typeof fetch,
+  window: ScanWindow,
+): Promise<{ records: RecentSourceRecord[]; providers: string[]; errors: string[] }> {
+  const cutoff = Date.now() - window.windowDays * 86_400_000;
   const cutoffSeconds = Math.floor(cutoff / 1000);
   const errors: string[] = [];
   const providers = new Set<string>();
@@ -342,12 +380,12 @@ export async function scanRecentPain(
         return [];
       }
     }),
-    mapLimit(queries.slice(0, 4), 2, async (query) => {
+    mapLimit(queries, 2, async (query) => {
       try {
         const url = `https://news.google.com/rss/search?q=${encodeURIComponent(`${query} after:${new Date(cutoff).toISOString().slice(0, 10)}`)}&hl=en-US&gl=US&ceid=US:en`;
         const response = await fetchWithTimeout(url, { headers: { Accept: "application/rss+xml, application/xml" } }, 5_000, fetchImpl);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return parseGoogleNewsRss(await response.text());
+        return parseGoogleNewsRss(await response.text(), window.windowDays);
       } catch (error) {
         errors.push(`google-news: ${error instanceof Error ? error.message : String(error)}`);
         return [];
@@ -366,10 +404,12 @@ export async function scanRecentPain(
     }),
     mapLimit(queries, 3, async (query) => {
       try {
+        // General topic plus an explicit time_range keeps forum threads that
+        // carry no published-date metadata in the pool.
         const outcome = await cascadeSearch(query, keys, 5, fetchImpl, {
           publishedAfter: new Date(cutoff),
-          topic: "news",
-          days: 60,
+          topic: "general",
+          timeRange: window.timeRange,
         });
         outcome.providersTried.forEach((provider) => providers.add(provider));
         errors.push(...outcome.errors);
@@ -401,12 +441,61 @@ export async function scanRecentPain(
       .filter((item) => item.text.trim() && isRealSourceUrl(item.url)),
     (item) => canonicalizeUrl(item.url),
   );
-  const clusters = clusterRecentPain(records, cleanSeed, autoDiscovered);
+  return { records, providers: [...providers], errors };
+}
+
+/**
+ * One scan is accepted when it verifies at least two distinct pain clusters;
+ * anything below four is returned with an honest warning instead of failing.
+ */
+export function scanAcceptance(clusterCount: number): { ok: boolean; warning: string | null } {
+  if (clusterCount < MIN_ACCEPTED_CLUSTERS) return { ok: false, warning: null };
+  if (clusterCount < FULL_SCAN_CLUSTERS) {
+    return {
+      ok: true,
+      warning: `Live search verified ${clusterCount} distinct pain clusters instead of four. Showing the strongest verified angles — broaden the niche or retry for a wider scan.`,
+    };
+  }
+  return { ok: true, warning: null };
+}
+
+export async function scanRecentPain(
+  seed: string,
+  keys: SearchKeys,
+  fetchImpl: typeof fetch = fetch,
+): Promise<TrendScan> {
+  const cleanSeed = seed.trim().slice(0, 160);
+  const autoDiscovered = !cleanSeed;
+  const queries = recentQueries(cleanSeed);
+  const errors: string[] = [];
+  const providers = new Set<string>();
+
+  const collect = async (window: ScanWindow) => {
+    const pass = await collectRecentSources(queries, keys, fetchImpl, window);
+    pass.providers.forEach((provider) => providers.add(provider));
+    errors.push(...pass.errors);
+    return pass.records;
+  };
+
+  let windowDays = RECENCY_DAYS;
+  let records = await collect({ windowDays, timeRange: "month" });
+  let clusters = clusterRecentPain(records, cleanSeed, autoDiscovered, windowDays);
+
+  // Progressive widening: when the recent window is too thin, retry exactly
+  // once over a full year (Tavily time_range "year" plus wider keyless Hacker
+  // News and Google News cutoffs) before returning fewer than four clusters.
+  if (clusters.length < FULL_SCAN_CLUSTERS) {
+    windowDays = WIDENED_RECENCY_DAYS;
+    const widened = await collect({ windowDays, timeRange: "year" });
+    records = uniqueBy([...records, ...widened], (item) => canonicalizeUrl(item.url));
+    clusters = clusterRecentPain(records, cleanSeed, autoDiscovered, windowDays);
+  }
 
   return {
     seed: cleanSeed,
     auto_discovered: autoDiscovered,
     scanned_at: new Date().toISOString(),
+    window_days: windowDays,
     clusters,
     queries,
     providers_used: [...providers],
@@ -566,7 +655,7 @@ export function validateAudits(
     });
     seenCandidates.add(audit.id);
   }
-  if (result.length < 4) return null;
+  if (result.length < MIN_ACCEPTED_CLUSTERS) return null;
   return result.sort((a, b) => b.blue_ocean_score - a.blue_ocean_score || b.demand_score - a.demand_score);
 }
 
@@ -720,11 +809,12 @@ export function validateSynthesis(
       verified_sources: sources,
     });
   }
-  return ideas.length >= 4 ? ideas.slice(0, 6) : [];
+  return ideas.length >= Math.min(FULL_SCAN_CLUSTERS, candidates.length) ? ideas.slice(0, 6) : [];
 }
 
 function synthesisPrompt(candidates: AuditedCandidate[]): string {
-  return `Create exactly four distinct digital-product angles from these verified recent pain clusters and their own marketplace audits.
+  const count = Math.min(FULL_SCAN_CLUSTERS, candidates.length);
+  return `Create exactly ${count} distinct digital-product angles from these verified recent pain clusters and their own marketplace audits.
 Use only a candidate's supplied evidence and competitors. Never copy a source headline into a product angle or book title. Never invent or reuse quotes or product URLs.
 
 ${JSON.stringify(candidates.slice(0, 6).map((candidate) => ({
@@ -746,7 +836,7 @@ Rules:
 - No raw Reddit/forum headlines, no "r/...", " - Reddit", no search-result headlines as topics or book titles.
 - Every promise must differ substantially from the others; no repeated template language.
 - Do not create quotes, competitor titles, URLs, scores, reviews, or publication dates. Those are supplied and validated by the server.
-- Select four different candidate_id values and address four different micro-problems.
+- Select ${count} different candidate_id values and address ${count} different micro-problems.
 - Provide one distinctive starter title and subtitle for each angle; avoid all listed clichés and do not invent facts or timeframes.
 - Avoid clichés: "The Ultimate Guide", "Mastering X", "A Practical Step-by-Step System", "Unlock Your Potential", "Comprehensive Handbook".`;
 }
@@ -757,7 +847,7 @@ export async function synthesizeAuditedCandidates(
   projectId: string,
   log: ConstructorParameters<typeof LLMGateway>[0]["log"],
 ): Promise<ResearchIdea[]> {
-  if (candidates.length < 4 || gatewayKeys.length === 0) {
+  if (candidates.length < MIN_ACCEPTED_CLUSTERS || gatewayKeys.length === 0) {
     throw new Error("AI synthesis failed — check provider receipts in Settings");
   }
 
@@ -778,7 +868,7 @@ export async function synthesizeAuditedCandidates(
       excludedProvider = result.provider;
       const data = parseJsonLoose<unknown>(result.text);
       const ideas = validateSynthesis(data, candidates);
-      if (ideas.length >= 4) return ideas;
+      if (ideas.length >= Math.min(FULL_SCAN_CLUSTERS, candidates.length)) return ideas;
     } catch (error) {
       const failedProvider = (error as { attempts?: { provider?: string }[] })?.attempts?.[0]?.provider;
       if (failedProvider) excludedProvider = failedProvider;
@@ -790,7 +880,12 @@ export async function synthesizeAuditedCandidates(
 export function validateTrendScan(value: unknown): TrendScan | null {
   if (!value || typeof value !== "object") return null;
   const scan = value as Partial<TrendScan>;
-  if (typeof scan.seed !== "string" || !Array.isArray(scan.clusters) || scan.clusters.length < 4) return null;
+  if (
+    typeof scan.seed !== "string" ||
+    !Array.isArray(scan.clusters) ||
+    scan.clusters.length < MIN_ACCEPTED_CLUSTERS
+  ) return null;
+  const windowDays = clampInt(scan.window_days ?? RECENCY_DAYS, RECENCY_DAYS, WIDENED_RECENCY_DAYS, RECENCY_DAYS);
   const clusters = scan.clusters.flatMap((raw) => {
     if (!raw || typeof raw !== "object") return [];
     const candidate = raw as Partial<PainCluster>;
@@ -807,7 +902,7 @@ export function validateTrendScan(value: unknown): TrendScan | null {
         typeof source.url !== "string" ||
         !isRealSourceUrl(source.url) ||
         typeof source.publishedAt !== "string" ||
-        !withinRecency(source.publishedAt, Date.now() - RECENCY_DAYS * 86_400_000)
+        !withinRecency(source.publishedAt, Date.now() - windowDays * 86_400_000)
       ) return [];
       return [{
         title: cleanString(source.title, 180),
@@ -826,11 +921,12 @@ export function validateTrendScan(value: unknown): TrendScan | null {
       demand_score: clampInt(candidate.demand_score, 1, 100, 1),
     }];
   }).slice(0, 8);
-  if (clusters.length < 4) return null;
+  if (clusters.length < MIN_ACCEPTED_CLUSTERS) return null;
   return {
     seed: scan.seed.slice(0, 160),
     auto_discovered: Boolean(scan.auto_discovered),
     scanned_at: typeof scan.scanned_at === "string" ? scan.scanned_at : new Date().toISOString(),
+    window_days: windowDays,
     clusters,
     queries: Array.isArray(scan.queries) ? scan.queries.filter((item): item is string => typeof item === "string").slice(0, 12) : [],
     providers_used: Array.isArray(scan.providers_used) ? scan.providers_used.filter((item): item is string => typeof item === "string").slice(0, 10) : [],

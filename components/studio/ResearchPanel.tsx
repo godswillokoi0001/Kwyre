@@ -60,11 +60,14 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
         seed: discover ? "" : seed.trim(),
         projectId: project.id,
       });
-      const scanResult = await apiJson<{ scan: unknown }>("/api/ebooks/research/scan", {
-        method: "POST",
-        body: requestBody,
-        signal: controller.signal,
-      });
+      const scanResult = await apiJson<{ scan: unknown; warning?: string | null }>(
+        "/api/ebooks/research/scan",
+        {
+          method: "POST",
+          body: requestBody,
+          signal: controller.signal,
+        },
+      );
       setResearchStage(1);
       const auditResult = await apiJson<{ audits: unknown[] }>("/api/ebooks/research/audit", {
         method: "POST",
@@ -88,7 +91,9 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
       onProject(data.project);
       setSeed(data.meta.seed);
       onNotice(
-        `Found ${data.ideas.length} angles from ${data.meta.evidence_count} recent evidence items across ${data.meta.queries_run} live searches.`,
+        `Found ${data.ideas.length} angles from ${data.meta.evidence_count} recent evidence items across ${data.meta.queries_run} live searches.${
+          scanResult.warning ? ` ${scanResult.warning}` : ""
+        }`,
       );
     } catch (error) {
       if (isAbortError(error)) return;

@@ -1,6 +1,6 @@
 import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
 import { getSearchKeys } from "@/lib/settings";
-import { auditCandidates, validateTrendScan } from "@/lib/search/trendPipeline";
+import { auditCandidates, MIN_ACCEPTED_CLUSTERS, validateTrendScan } from "@/lib/search/trendPipeline";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,8 +20,8 @@ export async function POST(request: Request) {
   }
 
   const audits = await auditCandidates(scan, await getSearchKeys(auth.viewer.userId));
-  if (audits.length < 4) {
-    return errorResponse("Marketplace audit could not verify four separate candidates.", 422);
+  if (audits.length < MIN_ACCEPTED_CLUSTERS) {
+    return errorResponse("Marketplace audit could not verify two separate candidates.", 422);
   }
   if (audits.some((candidate) => candidate.marketplace_coverage === 0)) {
     return errorResponse(

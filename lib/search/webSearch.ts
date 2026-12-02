@@ -22,6 +22,9 @@ export interface SearchOptions {
   publishedAfter?: Date;
   topic?: "general" | "news";
   days?: number;
+  /** Tavily recency window; only used for `topic: "general"`. */
+  timeRange?: "day" | "week" | "month" | "year";
+  includeDomains?: string[];
 }
 
 export interface SearchKeys {
@@ -378,6 +381,76 @@ async function searchWikipedia(
   return results;
 }
 
+/**
+ * Tavily rejects `days` outside the news topic and over-filters discussion
+ * threads when `filter_by_published_date` is on, so general searches send a
+ * `time_range` window instead and never ask Tavily to drop undated pages.
+ */
+export function tavilyRequest(
+  query: string,
+  apiKey: string,
+  limit: number,
+  options: SearchOptions = {},
+): Record<string, unknown> {
+  const topic = options.topic ?? "general";
+  return {
+    api_key: apiKey,
+    query,
+    max_results: limit,
+    search_depth: "basic",
+    topic,
+    filter_by_published_date: false,
+    ...(topic === "news"
+      ? { days: options.days ?? 30 }
+      : { time_range: options.timeRange ?? "month" }),
+    ...(options.includeDomains?.length ? { include_domains: options.includeDomains } : {}),
+  };
+}
+
+/** Moves `site:` operators out of the query text so Exa can apply includeDomains. */
+export function splitSiteOperators(query: string): { query: string; domains: string[] } {
+  const domains: string[] = [];
+  const cleaned = (query ?? "")
+    .replace(/\bsite:([^\s]+)/gi, (_match, host: string) => {
+      const domain = host
+        .replace(/^https?:\/\//i, "")
+        .replace(/[/?#].*$/, "")
+        .replace(/^www\./i, "")
+        .toLowerCase();
+      if (domain) domains.push(domain);
+      return " ";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+  return { query: cleaned, domains: Array.from(new Set(domains)) };
+}
+
+export function countQuotedPhrases(query: string): number {
+  return ((query ?? "").match(/"[^"]+"/g) ?? []).length;
+}
+
+export function exaRequest(
+  query: string,
+  limit: number,
+  options: SearchOptions = {},
+): Record<string, unknown> {
+  const split = splitSiteOperators(query);
+  const includeDomains = Array.from(
+    new Set([...(options.includeDomains ?? []), ...split.domains]),
+  );
+  return {
+    query: split.query || query,
+    numResults: limit,
+    contents: { text: { maxCharacters: 600 } },
+    ...(includeDomains.length ? { includeDomains } : {}),
+    ...(options.publishedAfter
+      ? { startPublishedDate: options.publishedAfter.toISOString() }
+      : {}),
+  };
+}
+
+const EXA_DATE_RETRY_THRESHOLD = 6;
+
 async function searchTavily(
   query: string,
   apiKey: string,
@@ -390,14 +463,7 @@ async function searchTavily(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        api_key: apiKey,
-        query,
-        max_results: limit,
-        search_depth: "basic",
-        ...(options.topic ? { topic: options.topic } : {}),
-        ...(options.topic === "news" && options.days ? { days: options.days } : {}),
-      }),
+      body: JSON.stringify(tavilyRequest(query, apiKey, limit, options)),
     },
     10_000,
     fetchImpl,
@@ -421,26 +487,17 @@ async function searchTavily(
   }));
 }
 
-async function searchExa(
-  query: string,
+async function runExaRequest(
+  body: Record<string, unknown>,
   apiKey: string,
-  limit: number,
   fetchImpl: typeof fetch,
-  options: SearchOptions = {},
 ): Promise<SearchResult[]> {
   const raw = await fetchText(
     "https://api.exa.ai/search",
     {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": apiKey },
-      body: JSON.stringify({
-        query,
-        numResults: limit,
-        contents: { text: { maxCharacters: 600 } },
-        ...(options.publishedAfter
-          ? { startPublishedDate: options.publishedAfter.toISOString() }
-          : {}),
-      }),
+      body: JSON.stringify(body),
     },
     10_000,
     fetchImpl,
@@ -456,6 +513,41 @@ async function searchExa(
     provider: "exa" as const,
     publishedAt: item.publishedDate,
   }));
+}
+
+async function searchExa(
+  query: string,
+  apiKey: string,
+  limit: number,
+  fetchImpl: typeof fetch,
+  options: SearchOptions = {},
+): Promise<SearchResult[]> {
+  const base = exaRequest(query, limit, options);
+  const first: Record<string, unknown> = { ...base };
+  // A strict start date stacked on several exact phrases starves the result
+  // set, so the first pass of a quoted query runs without the date filter.
+  if (countQuotedPhrases(query) > 1) delete first.startPublishedDate;
+
+  let combined = await runExaRequest(first, apiKey, fetchImpl);
+  if (
+    combined.length < EXA_DATE_RETRY_THRESHOLD &&
+    typeof first.startPublishedDate === "string"
+  ) {
+    const relaxed: Record<string, unknown> = { ...first };
+    delete relaxed.startPublishedDate;
+    combined = [...combined, ...(await runExaRequest(relaxed, apiKey, fetchImpl))];
+  }
+
+  const seen = new Set<string>();
+  const deduped: SearchResult[] = [];
+  for (const item of combined) {
+    const key = canonicalizeUrl(item.url);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(item);
+    if (deduped.length >= limit) break;
+  }
+  return deduped;
 }
 
 async function searchSerper(
