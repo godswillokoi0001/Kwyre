@@ -172,11 +172,13 @@ export function classifyFailure(input: FailureInput): FailureClassification {
 
 export class GatewayProviderError extends Error {
   readonly classification: FailureClassification;
+  readonly outputTail: string;
 
-  constructor(classification: FailureClassification) {
+  constructor(classification: FailureClassification, outputTail = "") {
     super(classification.message);
     this.name = "GatewayProviderError";
     this.classification = classification;
+    this.outputTail = outputTail.slice(-150);
   }
 }
 

@@ -60,13 +60,17 @@ export interface GatewayCandidate {
   model: string;
 }
 
-export interface GatewayRequest {
+export interface GatewayRequest<T = unknown> {
   taskName: TaskName;
   seat?: ModelSeat;
   system?: string;
   prompt: string;
   json?: boolean;
   maxTokens?: number;
+  responseSchema?: Record<string, unknown>;
+  thinkingLevel?: "LOW" | "MEDIUM";
+  maxJsonProviderAttempts?: number;
+  validateJSON?: (value: unknown) => T;
   projectId?: string | null;
   timeoutMs?: number;
 }
@@ -82,6 +86,7 @@ export interface GatewayAttempt {
 
 export interface GatewayResult {
   text: string;
+  finishReason?: string;
   provider: AiProviderId;
   model: string;
   seat: ModelSeat;
@@ -97,6 +102,11 @@ export interface GatewayDeps {
   now?: () => number;
   maxAttempts?: number;
   attemptTimeoutMs?: number;
+}
+
+interface CompleteOptions {
+  excludedProviders?: AiProviderId[];
+  maxDistinctProviders?: number;
 }
 
 const candidateSignature = (keyId: string, model: string) => `${keyId}:${model}`;
@@ -209,12 +219,22 @@ export class LLMGateway {
     return this.deps.keys.some((key) => key.apiKey.trim().length > 0);
   }
 
-  async complete(request: GatewayRequest): Promise<GatewayResult> {
+  async complete(
+    request: GatewayRequest,
+    options: CompleteOptions = {},
+  ): Promise<GatewayResult> {
     const now = this.deps.now ?? (() => Date.now());
     const seat = request.seat ?? seatForTask(request.taskName);
     const estimated = estimateTokens(`${request.system ?? ""}\n${request.prompt}`);
-    const candidates = buildCandidateOrder(this.deps.keys, seat, estimated, now());
+    const excludedProviders = new Set(options.excludedProviders ?? []);
+    const candidates = buildCandidateOrder(
+      this.deps.keys.filter((key) => !excludedProviders.has(key.provider)),
+      seat,
+      estimated,
+      now(),
+    );
     const maxAttempts = this.deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+    const maxDistinctProviders = options.maxDistinctProviders ?? Number.POSITIVE_INFINITY;
     const timeoutMs = request.timeoutMs ?? this.deps.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS;
 
     if (candidates.length === 0) {
@@ -225,15 +245,22 @@ export class LLMGateway {
     }
 
     const attempts: GatewayAttempt[] = [];
+    const attemptedProviders = new Set<AiProviderId>();
     const startedAt = now();
 
-    for (const candidate of candidates.slice(0, maxAttempts)) {
+    for (const candidate of candidates) {
+      if (attempts.length >= maxAttempts) break;
+      if (
+        !attemptedProviders.has(candidate.provider) &&
+        attemptedProviders.size >= maxDistinctProviders
+      ) break;
+      attemptedProviders.add(candidate.provider);
       const key = this.deps.keys.find((item) => item.id === candidate.keyId);
       if (!key) continue;
       const attemptStart = now();
 
       try {
-        const { text } = await callProvider({
+        const { text, finishReason } = await callProvider({
           provider: candidate.provider,
           model: candidate.model,
           apiKey: key.apiKey,
@@ -242,10 +269,20 @@ export class LLMGateway {
           prompt: request.prompt,
           json: request.json,
           maxTokens: request.maxTokens,
-          thinkingLevel: thinkingLevelForTask(request.taskName),
+          thinkingLevel: request.thinkingLevel ?? thinkingLevelForTask(request.taskName),
+          responseSchema: request.responseSchema,
           timeoutMs,
           fetchImpl: this.deps.fetchImpl,
         });
+        if (/^(?:length|max_tokens|max_output_tokens)$/i.test(finishReason ?? "")) {
+          throw new GatewayProviderError(
+            classifyFailure({
+              status: 422,
+              message: `${candidate.provider} returned truncated output (finish_reason=${finishReason}).`,
+            }),
+            text.slice(-150),
+          );
+        }
 
         const latencyMs = Math.max(0, now() - attemptStart);
         modelCooldowns.delete(candidateSignature(candidate.keyId, candidate.model));
@@ -267,6 +304,7 @@ export class LLMGateway {
 
         return {
           text,
+          finishReason,
           provider: candidate.provider,
           model: candidate.model,
           seat,
@@ -300,7 +338,11 @@ export class LLMGateway {
           taskName: request.taskName,
           latencyMs,
           status: "failed",
-          errorMessage: `${classification.status}: ${classification.message}`.slice(0, 300),
+          errorMessage: `${classification.status}: ${classification.message}${
+            error instanceof GatewayProviderError && error.outputTail
+              ? ` | output tail: ${error.outputTail}`
+              : ""
+          }`.slice(0, 300),
           projectId: request.projectId ?? null,
         });
       }
@@ -319,15 +361,56 @@ export class LLMGateway {
     );
   }
 
-  async completeJSON<T>(request: GatewayRequest): Promise<{ data: T; result: GatewayResult }> {
-    const result = await this.complete({ ...request, json: true });
-    try {
-      return { data: parseJsonLoose<T>(result.text), result };
-    } catch (error) {
-      throw new GatewayFormatError(
-        error instanceof Error ? error.message : "The AI response was not valid JSON.",
+  async completeJSON<T>(
+    request: GatewayRequest<T>,
+  ): Promise<{ data: T; result: GatewayResult }> {
+    const maxProviders = Math.min(
+      3,
+      Math.max(1, Math.floor(request.maxJsonProviderAttempts ?? 1)),
+    );
+    const excludedProviders = new Set<AiProviderId>();
+    let lastFormatError = "Model output was not valid JSON.";
+
+    while (excludedProviders.size < maxProviders) {
+      const result = await this.complete(
+        { ...request, json: true },
+        {
+          excludedProviders: [...excludedProviders],
+          maxDistinctProviders: maxProviders - excludedProviders.size,
+        },
       );
+      for (const attempt of result.attempts) {
+        if (attempt.status === "failed") excludedProviders.add(attempt.provider);
+      }
+
+      try {
+        const parsed = parseJsonLoose<unknown>(result.text);
+        const data = request.validateJSON
+          ? request.validateJSON(parsed)
+          : parsed as T;
+        return { data, result };
+      } catch (error) {
+        lastFormatError = error instanceof Error ? error.message : lastFormatError;
+        const tail = result.text.slice(-150).replace(/\s+/g, " ");
+        await this.log({
+          provider: result.provider,
+          model: result.model,
+          seat: result.seat,
+          taskName: request.taskName,
+          latencyMs: result.latencyMs,
+          status: "failed",
+          errorMessage: `422: Malformed JSON response: ${tail}`.slice(0, 300),
+          projectId: request.projectId ?? null,
+        });
+        excludedProviders.add(result.provider);
+      }
     }
+
+    throw new GatewayFormatError(
+      `The AI response was not valid JSON after trying ${excludedProviders.size} provider${
+        excludedProviders.size === 1 ? "" : "s"
+      }. ${lastFormatError}`,
+    );
   }
 
   private async log(entry: ExecutionLogInput): Promise<void> {

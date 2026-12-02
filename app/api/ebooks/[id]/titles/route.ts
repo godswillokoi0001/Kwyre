@@ -16,6 +16,35 @@ interface TitleRequest {
   previousTitles?: unknown;
 }
 
+const TITLE_CANDIDATES_SCHEMA: Record<string, unknown> = {
+  type: "OBJECT",
+  properties: {
+    candidates: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          title: { type: "STRING" },
+          subtitle: { type: "STRING" },
+          formula: { type: "STRING" },
+          scores: {
+            type: "OBJECT",
+            properties: {
+              curiosity: { type: "INTEGER" },
+              buyDesire: { type: "INTEGER" },
+              specificity: { type: "INTEGER" },
+            },
+            required: ["curiosity", "buyDesire", "specificity"],
+          },
+          rationale: { type: "STRING" },
+        },
+        required: ["title", "subtitle", "formula", "scores", "rationale"],
+      },
+    },
+  },
+  required: ["candidates"],
+};
+
 function isRecord(value: unknown): value is TitleRequest {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -79,7 +108,7 @@ export async function POST(
   }
 
   try {
-    const { data } = await gateway.completeJSON<unknown>({
+    const { data } = await gateway.completeJSON({
       taskName: "plan",
       system:
         "You are a sharp nonfiction title editor. Create accurate buyer-specific ebook title and subtitle pairs from the supplied angle only. Return valid JSON only.",
@@ -88,11 +117,14 @@ export async function POST(
         sharper: mode === "sharper",
         previousTitles,
       }),
-      maxTokens: 1_500,
+      maxTokens: 3_200,
+      responseSchema: TITLE_CANDIDATES_SCHEMA,
+      thinkingLevel: "LOW",
+      maxJsonProviderAttempts: 3,
+      validateJSON: (value) => normalizeTitleCandidates(value, previousTitles),
       projectId: project.id,
     });
-    const candidates = normalizeTitleCandidates(data, previousTitles);
-    return okResponse({ candidates });
+    return okResponse({ candidates: data });
   } catch (error) {
     if (error instanceof GatewayUnavailableError) {
       return errorResponse(error.message, 503, { attempts: error.attempts });

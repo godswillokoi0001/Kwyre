@@ -14,12 +14,14 @@ export interface ProviderCallInput {
   json?: boolean;
   maxTokens?: number;
   thinkingLevel?: "LOW" | "MEDIUM";
+  responseSchema?: Record<string, unknown>;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
 }
 
 export interface ProviderCallResult {
   text: string;
+  finishReason?: string;
 }
 
 function parseRetryAfter(res: Response): number | undefined {
@@ -106,7 +108,7 @@ function emptyResponseError(provider: string, detail: string): GatewayProviderEr
   );
 }
 
-async function callGoogle(input: ProviderCallInput, fetchImpl: typeof fetch): Promise<string> {
+async function callGoogle(input: ProviderCallInput, fetchImpl: typeof fetch): Promise<ProviderCallResult> {
   const meta = getAiProviderMeta("google");
   const url = `${meta.baseUrl}/models/${encodeURIComponent(
     input.model,
@@ -119,6 +121,7 @@ async function callGoogle(input: ProviderCallInput, fetchImpl: typeof fetch): Pr
       maxOutputTokens: input.maxTokens,
       json: input.json,
       thinkingLevel: input.thinkingLevel,
+      responseSchema: input.responseSchema,
     }),
   });
 
@@ -137,6 +140,7 @@ async function callGoogle(input: ProviderCallInput, fetchImpl: typeof fetch): Pr
     | { content?: { parts?: { text?: unknown; thought?: unknown }[] }; finishReason?: string }[]
     | undefined;
   const parts = candidates?.[0]?.content?.parts ?? [];
+  const finishReason = candidates?.[0]?.finishReason;
   const text = parts
     .filter((part) => part && part.thought !== true && typeof part.text === "string")
     .map((part) => String(part.text))
@@ -147,16 +151,16 @@ async function callGoogle(input: ProviderCallInput, fetchImpl: typeof fetch): Pr
     const feedback = parsed?.promptFeedback as Record<string, unknown> | undefined;
     throw emptyResponseError(
       "Gemini",
-      String(candidates?.[0]?.finishReason ?? feedback?.blockReason ?? "empty candidate"),
+      String(finishReason ?? feedback?.blockReason ?? "empty candidate"),
     );
   }
-  return text;
+  return { text, finishReason };
 }
 
 async function callOpenAiCompatible(
   input: ProviderCallInput,
   fetchImpl: typeof fetch,
-): Promise<string> {
+): Promise<ProviderCallResult> {
   const meta = getAiProviderMeta(input.provider);
   const messages: { role: string; content: string }[] = [];
   if (input.system) messages.push({ role: "system", content: input.system });
@@ -182,14 +186,33 @@ async function callOpenAiCompatible(
     headers["X-Title"] = "Digital Product Suite";
   }
 
-  const { parsed } = await requestJson(
-    `${meta.baseUrl}/chat/completions`,
-    { method: "POST", headers, body: JSON.stringify(body) },
-    input.timeoutMs ?? 12_000,
-    fetchImpl,
-  );
+  const url = `${meta.baseUrl}/chat/completions`;
+  let response: { parsed: Record<string, unknown> | null; raw: string };
+  try {
+    response = await requestJson(
+      url,
+      { method: "POST", headers, body: JSON.stringify(body) },
+      input.timeoutMs ?? 12_000,
+      fetchImpl,
+    );
+  } catch (error) {
+    const format = body.response_format;
+    if (
+      !format ||
+      !(error instanceof GatewayProviderError) ||
+      error.classification.status !== 400
+    ) throw error;
+    const compatibleBody = { ...body };
+    delete compatibleBody.response_format;
+    response = await requestJson(
+      url,
+      { method: "POST", headers, body: JSON.stringify(compatibleBody) },
+      input.timeoutMs ?? 12_000,
+      fetchImpl,
+    );
+  }
 
-  const choices = parsed?.choices as
+  const choices = response.parsed?.choices as
     | { message?: { content?: unknown }; finish_reason?: string }[]
     | undefined;
   const content = choices?.[0]?.message?.content;
@@ -205,10 +228,10 @@ async function callOpenAiCompatible(
   if (!text) {
     throw emptyResponseError(meta.label, String(choices?.[0]?.finish_reason ?? "empty content"));
   }
-  return text;
+  return { text, finishReason: choices?.[0]?.finish_reason };
 }
 
-async function callCloudflare(input: ProviderCallInput, fetchImpl: typeof fetch): Promise<string> {
+async function callCloudflare(input: ProviderCallInput, fetchImpl: typeof fetch): Promise<ProviderCallResult> {
   const meta = getAiProviderMeta("cloudflare");
   const accountId = (input.accountId ?? "").trim();
   if (!accountId) {
@@ -247,15 +270,20 @@ async function callCloudflare(input: ProviderCallInput, fetchImpl: typeof fetch)
         : "";
 
   if (!text.trim()) throw emptyResponseError("Cloudflare Workers AI", "empty result");
-  return stripThinkTags(text);
+  return {
+    text: stripThinkTags(text),
+    finishReason:
+      typeof result === "object" &&
+      result !== null &&
+      typeof result.finish_reason === "string"
+        ? result.finish_reason
+        : undefined,
+  };
 }
 
 export async function callProvider(input: ProviderCallInput): Promise<ProviderCallResult> {
   const fetchImpl = input.fetchImpl ?? fetch;
-  let text: string;
-  if (input.provider === "google") text = await callGoogle(input, fetchImpl);
-  else if (input.provider === "cloudflare") text = await callCloudflare(input, fetchImpl);
-  else text = await callOpenAiCompatible(input, fetchImpl);
-
-  return { text };
+  if (input.provider === "google") return callGoogle(input, fetchImpl);
+  if (input.provider === "cloudflare") return callCloudflare(input, fetchImpl);
+  return callOpenAiCompatible(input, fetchImpl);
 }

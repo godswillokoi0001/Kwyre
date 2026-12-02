@@ -7,6 +7,7 @@ import {
   validateSelectedSubtitle,
   validateSelectedTitle,
 } from "@/lib/titles";
+import { parseJsonLoose } from "@/lib/llm/normalize";
 import type { ResearchIdea } from "@/lib/types";
 
 const idea: ResearchIdea = {
@@ -50,6 +51,21 @@ function candidates() {
 }
 
 describe("Title Lab helpers", () => {
+  it("repairs reasoning wrappers, fences, curly delimiters, embedded quotes, and trailing commas", () => {
+    let response = JSON.stringify(candidates())
+      .replace('"candidates":', "“candidates”:")
+      .replace(/"title":/g, "‘title’:")
+      .replace("clear result.", 'the "clear" result.')
+      .replace(/\]\}$/, ",],}");
+    response = `<think>internal reasoning</think>\nThe result:\n\`\`\`json\n${response}\n\`\`\`\nDone.`;
+
+    const parsed = parseJsonLoose<unknown>(response);
+    const normalized = normalizeTitleCandidates(parsed);
+
+    expect(normalized).toHaveLength(5);
+    expect(normalized[0].rationale).toContain('"clear"');
+  });
+
   it("requests five formula-distinct candidates and sharper regeneration avoids old titles", () => {
     const prompt = buildTitlePrompt({
       idea,

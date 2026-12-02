@@ -81,36 +81,147 @@ export function stripThinkTags(text: string): string {
     .trim();
 }
 
-/** Parses JSON even when the model wraps it in prose or a code fence. */
+function isQuoteStart(char: string): boolean {
+  return char === '"' || char === "“" || char === "‘";
+}
+
+function quoteEnd(char: string): string {
+  if (char === "“") return "”";
+  if (char === "‘") return "’";
+  return '"';
+}
+
+function canCloseQuote(text: string, index: number): boolean {
+  let next = index + 1;
+  while (/\s/.test(text[next] ?? "")) next += 1;
+  const following = text[next];
+  if (following === ":" || following === "}" || following === "]" || following === undefined) {
+    return true;
+  }
+  if (following !== ",") return false;
+
+  next += 1;
+  while (/\s/.test(text[next] ?? "")) next += 1;
+  return /[-"“‘}\]\{\[0-9tfn]/.test(text[next] ?? "");
+}
+
+function extractBalancedJson(text: string): string | null {
+  const stack: string[] = [];
+  let start = -1;
+  let activeQuote: string | null = null;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (activeQuote) {
+      if (char === "\\") {
+        index += 1;
+        continue;
+      }
+      if (char === activeQuote) {
+        if (activeQuote === '"' && !canCloseQuote(text, index)) continue;
+        activeQuote = null;
+      }
+      continue;
+    }
+
+    if (stack.length > 0 && isQuoteStart(char)) {
+      activeQuote = quoteEnd(char);
+      continue;
+    }
+    if (char === "{" || char === "[") {
+      if (stack.length === 0) start = index;
+      stack.push(char === "{" ? "}" : "]");
+      continue;
+    }
+    if (stack.length > 0 && (char === "}" || char === "]")) {
+      if (stack[stack.length - 1] !== char) continue;
+      stack.pop();
+      if (stack.length === 0 && start >= 0) return text.slice(start, index + 1);
+    }
+  }
+  return null;
+}
+
+function normalizeJsonQuotes(text: string): string {
+  let output = "";
+  let activeQuote: string | null = null;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (activeQuote) {
+      if (char === "\\") {
+        output += char;
+        if (index + 1 < text.length) output += text[++index];
+        continue;
+      }
+      if (char === activeQuote) {
+        if (activeQuote === '"' && !canCloseQuote(text, index)) {
+          output += '\\"';
+          continue;
+        }
+        output += '"';
+        activeQuote = null;
+        continue;
+      }
+      if (activeQuote !== '"' && char === '"' ) {
+        output += '\\"';
+        continue;
+      }
+      output += char;
+      continue;
+    }
+
+    if (isQuoteStart(char)) {
+      activeQuote = quoteEnd(char);
+      output += '"';
+      continue;
+    }
+    output += char;
+  }
+  return output;
+}
+
+function removeTrailingCommas(text: string): string {
+  let output = "";
+  let inString = false;
+  let escaped = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      output += char;
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      output += char;
+      continue;
+    }
+    if (char === ",") {
+      let next = index + 1;
+      while (/\s/.test(text[next] ?? "")) next += 1;
+      if (text[next] === "}" || text[next] === "]") continue;
+    }
+    output += char;
+  }
+  return output;
+}
+
+/** Repairs common formatting defects while preserving text inside valid strings. */
 export function parseJsonLoose<T>(raw: string): T {
   const cleaned = stripThinkTags(raw)
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
+    .replace(/```(?:json|javascript|js)?\s*/gi, "")
+    .replace(/```/g, "")
     .trim();
-
   if (!cleaned) throw new Error("Model returned an empty JSON response.");
 
+  const block = extractBalancedJson(cleaned);
+  if (!block) throw new Error("Model output was truncated or did not contain a complete JSON value.");
+
+  const repaired = removeTrailingCommas(normalizeJsonQuotes(block));
   try {
-    return JSON.parse(cleaned) as T;
+    return JSON.parse(repaired) as T;
   } catch {
-    const objectStart = cleaned.indexOf("{");
-    const objectEnd = cleaned.lastIndexOf("}");
-    if (objectStart >= 0 && objectEnd > objectStart) {
-      try {
-        return JSON.parse(cleaned.slice(objectStart, objectEnd + 1)) as T;
-      } catch {
-        /* continue */
-      }
-    }
-    const arrayStart = cleaned.indexOf("[");
-    const arrayEnd = cleaned.lastIndexOf("]");
-    if (arrayStart >= 0 && arrayEnd > arrayStart) {
-      try {
-        return JSON.parse(cleaned.slice(arrayStart, arrayEnd + 1)) as T;
-      } catch {
-        /* continue */
-      }
-    }
     throw new Error("Model output was not valid JSON.");
   }
 }

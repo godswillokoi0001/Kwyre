@@ -58,11 +58,24 @@ describe("Gemini 3.x payload sanitization", () => {
       json: true,
       thinkingLevel: "MEDIUM",
     });
+
     expect(findForbiddenGeminiKeys(config)).toEqual([]);
     expect(config).toEqual({
       maxOutputTokens: 1200,
       responseMimeType: "application/json",
       thinkingConfig: { thinkingLevel: "MEDIUM" },
+    });
+  });
+
+  it("adds a response schema only in JSON mode", () => {
+    const schema = { type: "OBJECT", required: ["answer"] };
+    expect(buildGeminiGenerationConfig({
+      json: true,
+      responseSchema: schema,
+      thinkingLevel: "LOW",
+    })).toMatchObject({
+      responseMimeType: "application/json",
+      responseSchema: schema,
     });
   });
 
@@ -265,5 +278,120 @@ describe("gateway candidate routing", () => {
     expect(result.provider).toBe("google");
     expect(result.text).toBe("Written chapter.");
     expect(logs).toEqual(["google:success"]);
+  });
+
+  it("fails over to another provider when a JSON response is malformed", async () => {
+    const calls: string[] = [];
+    const receipts: { status: string; errorMessage?: string | null }[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{"broken":' }] }, finishReason: "STOP" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '```json\n{"ok":true}\n```' }, finish_reason: "stop" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const gateway = new LLMGateway({
+      keys: [GOOGLE, CEREBRAS],
+      fetchImpl,
+      log: (entry) => {
+        receipts.push(entry);
+      },
+    });
+
+    const result = await gateway.completeJSON<{ ok: boolean }>({
+      taskName: "plan",
+      prompt: "Return an object.",
+      maxJsonProviderAttempts: 3,
+    });
+
+    expect(result.data).toEqual({ ok: true });
+    expect(calls).toHaveLength(2);
+    expect(receipts.some((receipt) =>
+      receipt.status === "failed" && receipt.errorMessage?.includes('{"broken":'),
+    )).toBe(true);
+  });
+
+  it("treats a length finish reason as retryable and logs the truncated tail", async () => {
+    const receipts: { provider: string; status: string; errorMessage?: string | null }[] = [];
+    const outputTail = "tail-marker".repeat(15);
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{
+              content: { parts: [{ text: `{"partial":"${outputTail}` }] },
+              finishReason: "MAX_TOKENS",
+            }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"ok":true}' }, finish_reason: "stop" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const gateway = new LLMGateway({
+      keys: [GOOGLE, CEREBRAS],
+      fetchImpl,
+      log: (entry) => {
+        receipts.push(entry);
+      },
+    });
+
+    const result = await gateway.completeJSON<{ ok: boolean }>({
+      taskName: "plan",
+      prompt: "Return an object.",
+      maxJsonProviderAttempts: 3,
+    });
+
+    expect(result.data).toEqual({ ok: true });
+    const failure = receipts.find((receipt) => receipt.provider === "google" && receipt.status === "failed");
+    expect(failure?.errorMessage).toContain("finish_reason=MAX_TOKENS");
+    expect(failure?.errorMessage).toContain("tail-marker");
+  });
+
+  it("retries OpenAI-compatible JSON without response_format after HTTP 400", async () => {
+    const requestBodies: Record<string, unknown>[] = [];
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requestBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      if (requestBodies.length === 1) {
+        return new Response(JSON.stringify({ error: { message: "response_format unsupported" } }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"ok":true}' }, finish_reason: "stop" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const gateway = new LLMGateway({ keys: [CEREBRAS], fetchImpl });
+
+    const result = await gateway.completeJSON<{ ok: boolean }>({
+      taskName: "plan",
+      prompt: "Return an object.",
+    });
+
+    expect(result.data).toEqual({ ok: true });
+    expect(requestBodies).toHaveLength(2);
+    expect(requestBodies[0].response_format).toEqual({ type: "json_object" });
+    expect(requestBodies[1].response_format).toBeUndefined();
   });
 });

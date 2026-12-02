@@ -64,6 +64,7 @@ export interface GeminiGenerationInput {
   maxOutputTokens?: number;
   json?: boolean;
   thinkingLevel?: "LOW" | "MEDIUM";
+  responseSchema?: Record<string, unknown>;
 }
 
 /**
@@ -78,6 +79,7 @@ export function buildGeminiGenerationConfig(
     config.maxOutputTokens = Math.round(input.maxOutputTokens);
   }
   if (input.json) config.responseMimeType = "application/json";
+  if (input.json && input.responseSchema) config.responseSchema = input.responseSchema;
   config.thinkingConfig = { thinkingLevel: input.thinkingLevel ?? "LOW" };
   return sanitizeGeminiPayload(config);
 }
