@@ -1,5 +1,6 @@
 import type { ThemeId } from "@/lib/types";
 import { editorialArtworkDataUrl } from "./editorialArtwork";
+import type { CoverLayoutId } from "./layouts";
 
 export interface CoverRequest {
   title: string;
@@ -7,6 +8,7 @@ export interface CoverRequest {
   theme: ThemeId;
   targetBuyer?: string;
   niche?: string;
+  layout?: CoverLayoutId;
   cloudflare?: { accountId: string; apiToken: string } | null;
   fetchImpl?: typeof fetch;
 }
@@ -29,10 +31,30 @@ const PALETTE_PROMPT: Record<ThemeId, string> = {
     "deep green and mint palette, high-contrast documentary still life, directional daylight, tactile everyday materials, confident but unposed",
 };
 
-export function buildCoverArtPrompt(title: string, theme: ThemeId, niche?: string): string {
-  return `Natural editorial cover photograph for a practical guide titled "${title}"${
-    niche ? `, for people doing real work in ${niche}` : ""
-  }. A quiet, tactile real-world scene: hands, tools, paper, a desk, or everyday objects that suggest focused work — no recognizable faces, no staged corporate stock photo. ${PALETTE_PROMPT[theme]}. Shot on 35mm film with natural imperfections, shallow depth of field, one strong focal subject in the upper right, calm negative space in the lower left for a title overlay, sophisticated magazine art direction, premium print quality. Absolutely no text, no letters, no numbers, no words, no typography, no logos, no watermarks, no user interface, no charts.`;
+export function buildCoverArtPrompt(
+  title: string,
+  theme: ThemeId,
+  niche?: string,
+  layout: CoverLayoutId = "stripe_press",
+  targetBuyer?: string,
+): string {
+  const artDirection: Record<CoverLayoutId, string> = {
+    stripe_press:
+      "Vertical 3:4 editorial still life, image weight in the upper half, calm low-detail negative space near the lower third for quiet title typography.",
+    magazine_hero:
+      "Vertical 3:4 cinematic hero image, a single vivid but natural focal detail slightly right of center, preserve a calm darker region across the lower quarter for restrained title typography.",
+    bestseller_split:
+      "Vertical 3:4 composed for a split cover: keep the left third visually quiet and low-detail for title typography, place the tactile subject on the right half.",
+    dark_obsidian_playbook:
+      "Vertical 3:4 sophisticated dark editorial still life, low-key charcoal shadows, a sculptural subject in the upper-right quadrant, generous calm negative space below.",
+  };
+  const nicheDirection = niche
+    ? `Ground the visual story in authentic objects, tools, materials, and working environments specific to ${niche}; avoid generic symbols and clichés.`
+    : "Ground the visual story in authentic working materials and specific tactile details, not generic business iconography.";
+  const audienceDirection = targetBuyer
+    ? `Make the visual feel credible and useful to ${targetBuyer}, not aspirational stock photography.`
+    : "Make the visual feel credible, practical, and human, not aspirational stock photography.";
+  return `Create the original photographic artwork only for a premium practical guide titled "${title}". ${nicheDirection} ${audienceDirection} ${artDirection[layout]} Quiet editorial art direction, one intentional focal subject, nuanced natural light, tactile material detail, considered negative space. ${PALETTE_PROMPT[theme]}. Publication-ready color and tonal range. Absolutely no text, no typography, and no symbols of any kind: no words, letters, glyphs, numbers, labels, signage, marks, logos, watermarks, or interface elements. No book imagery and no book edges: do not depict a book, book cover, book spine, page, paper stack, open book, publication, or printed sheet. No fake lettering or pseudo-type.`;
 }
 
 export interface FluxImageResult {
@@ -107,7 +129,13 @@ export async function generateCover(request: CoverRequest): Promise<CoverResult>
   if (!request.cloudflare?.accountId || !request.cloudflare.apiToken) return fallback();
 
   const result = await requestFluxImage({
-    prompt: buildCoverArtPrompt(request.title, request.theme, request.niche),
+    prompt: buildCoverArtPrompt(
+      request.title,
+      request.theme,
+      request.niche,
+      request.layout,
+      request.targetBuyer,
+    ),
     cloudflare: request.cloudflare,
     fetchImpl: request.fetchImpl,
   });

@@ -62,6 +62,8 @@ function chapterWritingStages(index: number, title: string): ProgressStage[] {
 interface Props {
   project: EbookProject;
   chapters: EbookChapter[];
+  selectedTitle: string;
+  selectedSubtitle: string;
   onProject: Dispatch<SetStateAction<EbookProject>>;
   onChapters: Dispatch<SetStateAction<EbookChapter[]>>;
   onError: (message: string | null) => void;
@@ -71,6 +73,8 @@ interface Props {
 export function PlanPanel({
   project,
   chapters,
+  selectedTitle,
+  selectedSubtitle,
   onProject,
   onChapters,
   onError,
@@ -138,7 +142,7 @@ export function PlanPanel({
     try {
       const data = await apiJson<{ outline: EbookOutline; chapters: EbookChapter[] }>(
         `/api/ebooks/${project.id}/plan`,
-        { method: "POST" },
+        { method: "POST", body: JSON.stringify({ selectedTitle, selectedSubtitle }) },
       );
       onProject((previous) => ({
         ...previous,
@@ -262,7 +266,7 @@ export function PlanPanel({
     return (
       <section>
         <PanelHeading
-          eyebrow="Step 2 · Plan & Write"
+          eyebrow="Step 3 · Plan & Write"
           title="Lock the angle before writing."
           description="The blueprint is built from the buyer, promise, and verified sources of one research angle."
         />
@@ -274,10 +278,26 @@ export function PlanPanel({
     );
   }
 
+  if (!selectedTitle.trim() || !selectedSubtitle.trim()) {
+    return (
+      <section>
+        <PanelHeading
+          eyebrow="Step 3 · Plan & Write"
+          title="Choose a title before planning."
+          description="The outline and cover will use the title you select in the Title Lab."
+        />
+        <EmptyPanel
+          title="Title not selected"
+          body="Open the Title Lab, choose or edit a candidate, then continue to the outline."
+        />
+      </section>
+    );
+  }
+
   return (
     <section>
       <PanelHeading
-        eyebrow="Step 2 · Plan & Write"
+        eyebrow="Step 3 · Plan & Write"
         title={outline ? outline.title : "Plan an actionable 8–10 chapter guide."}
         description={
           outline

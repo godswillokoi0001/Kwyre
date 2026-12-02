@@ -56,6 +56,11 @@ export interface ResearchIdea {
   topic: string;
   demand_score: number;
   competition_score: number;
+  blue_ocean_score?: number;
+  saturated?: boolean;
+  market_gap?: string;
+  starter_title?: string;
+  starter_subtitle?: string;
   opportunity_verdict: string;
   target_buyer: string;
   core_pain: string;

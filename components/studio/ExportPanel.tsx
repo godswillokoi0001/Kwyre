@@ -1,8 +1,9 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EbookChapter, EbookProject } from "@/lib/types";
 import { THEMES } from "@/lib/types";
+import { coverLayoutStorageKey, isCoverLayoutId, type CoverLayoutId } from "@/lib/cover/layouts";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
 import { PanelHeading, selectedIdea } from "./shared";
@@ -49,7 +50,13 @@ interface Props {
 export function ExportPanel({ project, chapters, onError, onNotice }: Props) {
   const [busy, setBusy] = useState(false);
   const [badge, setBadge] = useState<string | null>(null);
+  const [coverLayout, setCoverLayout] = useState<CoverLayoutId>("stripe_press");
   const controllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem(coverLayoutStorageKey(project.id));
+    if (isCoverLayoutId(saved)) setCoverLayout(saved);
+  }, [project.id]);
 
   const done = chapters.filter((chapter) => chapter.status === "done").length;
   const idea = selectedIdea(project);
@@ -65,6 +72,8 @@ export function ExportPanel({ project, chapters, onError, onNotice }: Props) {
     try {
       const res = await fetch(`/api/ebooks/${project.id}/export-pdf`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ coverLayout }),
         signal: controller.signal,
       });
       const type = res.headers.get("content-type") ?? "";
@@ -143,7 +152,7 @@ export function ExportPanel({ project, chapters, onError, onNotice }: Props) {
   return (
     <section>
       <PanelHeading
-        eyebrow="Step 4 · Export"
+        eyebrow="Step 5 · Export"
         title="A crisp A4 PDF, or instant browser print."
         description="With a Cloudflare token, the PDF is rendered server-side and saved to Supabase Storage. Without one, the print view opens with exact print CSS — export never blocks the workflow."
       />
@@ -201,7 +210,7 @@ export function ExportPanel({ project, chapters, onError, onNotice }: Props) {
             {badge ?? "Export engine: auto"}
           </span>
           <a
-            href={`/api/ebooks/${project.id}/preview-html?print=1`}
+            href={`/api/ebooks/${project.id}/preview-html?print=1&layout=${coverLayout}`}
             target="_blank"
             rel="noopener noreferrer"
             className="btn-secondary btn-sm"

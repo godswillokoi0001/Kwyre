@@ -3,6 +3,7 @@ import { apiViewer, errorResponse, messageOf } from "@/lib/api";
 import { buildProjectHtml } from "@/lib/pdf/export";
 import { getCloudflareCredential } from "@/lib/settings";
 import { getStore } from "@/lib/store";
+import { isCoverLayoutId } from "@/lib/cover/layouts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,6 +24,7 @@ export async function GET(
     const chapters = await store.listChapters(auth.viewer.userId, id);
     const cloudflare = await getCloudflareCredential(auth.viewer.userId);
     const autoPrint = new URL(request.url).searchParams.get("print") === "1";
+    const requestedLayout = new URL(request.url).searchParams.get("layout");
 
     const html = buildProjectHtml(project, chapters, {
       preview: {
@@ -32,6 +34,7 @@ export async function GET(
           : "No PDF key needed: use the button, then choose Save as PDF.",
       },
       autoPrint,
+      coverLayout: isCoverLayoutId(requestedLayout) ? requestedLayout : undefined,
     });
 
     return new NextResponse(html, {

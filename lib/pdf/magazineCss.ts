@@ -130,6 +130,53 @@ const BASE = `
   .cover-rule { width: 46mm; height: 4px; background: var(--cover-accent); margin: 0 0 5mm; }
   .cover-promise { font-size: 10.5pt; line-height: 1.55; color: var(--cover-ink); max-width: 36ch; margin: 0 0 6mm; }
   .cover-foot { font-size: 8pt; letter-spacing: 0.16em; text-transform: uppercase; color: var(--cover-muted); margin: 0; }
+  .cover-layout-mark { position: absolute; z-index: 2; pointer-events: none; }
+  .cover-layout-stripe_press { background: #F7F3EA; color: #24211B; }
+  .cover-layout-stripe_press .cover-art { height: 61%; }
+  .cover-layout-stripe_press .cover-veil { height: 61%; background: linear-gradient(180deg, rgba(20,18,14,.02), rgba(20,18,14,.12)); }
+  .cover-layout-stripe_press .cover-masthead { color: #FFF; border: 0; }
+  .cover-layout-stripe_press .cover-copy { max-width: 154mm; }
+  .cover-layout-stripe_press h1 { color: #24211B; font-size: 46pt; }
+  .cover-layout-stripe_press .cover-deck { color: #544D42; }
+  .cover-layout-stripe_press .cover-promise { color: #363128; }
+  .cover-layout-stripe_press .cover-foot { color: #746C60; }
+  .cover-layout-stripe_press .cover-badge { border-color: var(--cover-accent); color: var(--cover-accent); }
+  .cover-layout-stripe_press .cover-rule { width: 18mm; height: 2px; }
+  .cover-layout-stripe_press .cover-layout-mark { top: 61%; left: 18mm; width: 22mm; height: 3px; background: var(--cover-accent); }
+
+  .cover-layout-magazine_hero .cover-masthead { border-color: rgba(255,255,255,.55); }
+  .cover-layout-magazine_hero .cover-copy { max-width: 144mm; }
+  .cover-layout-magazine_hero .cover-badge { border-radius: 0; }
+  .cover-edition-badge {
+    position: absolute; z-index: 3; top: 20mm; right: 18mm; max-width: 68mm;
+    padding: 2.2mm 3mm; background: var(--cover-accent); color: #141512;
+    font-size: 7.3pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  }
+  .cover-layout-magazine_hero .cover-layout-mark { top: 0; right: 0; width: 16mm; height: 100%; background: var(--cover-accent); opacity: .9; }
+
+  .cover-layout-bestseller_split { background: #F3F0E9; color: #181A18; }
+  .cover-layout-bestseller_split .cover-art { left: 53%; width: 47%; }
+  .cover-layout-bestseller_split .cover-veil { left: 53%; width: 47%; background: linear-gradient(90deg, rgba(0,0,0,.05), rgba(0,0,0,.28)); }
+  .cover-layout-bestseller_split .cover-masthead { color: #51554F; border-color: #C8CBC4; }
+  .cover-layout-bestseller_split .cover-copy { margin-top: 12mm; max-width: 48%; }
+  .cover-layout-bestseller_split h1 { color: #171A18; font-size: 44pt; }
+  .cover-layout-bestseller_split .cover-deck, .cover-layout-bestseller_split .cover-promise { color: #424943; }
+  .cover-layout-bestseller_split .cover-foot { color: #5D655F; }
+  .cover-layout-bestseller_split .cover-badge { border-color: var(--cover-accent); color: var(--cover-accent); border-radius: 2px; }
+  .cover-layout-bestseller_split .cover-layout-mark { left: 18mm; bottom: 17mm; width: 28mm; height: 5px; background: var(--cover-accent); }
+
+  .cover-layout-dark_obsidian_playbook { background: #101411; color: #F6F4ED; padding: 17mm; }
+  .cover-layout-dark_obsidian_playbook .cover-art { inset: 12mm 12mm auto; width: calc(100% - 24mm); height: 59%; }
+  .cover-layout-dark_obsidian_playbook .cover-veil { inset: 12mm 12mm auto; width: calc(100% - 24mm); height: 59%; background: linear-gradient(180deg, rgba(0,0,0,.04) 42%, rgba(12,15,13,.52)); }
+  .cover-layout-dark_obsidian_playbook .cover-masthead { color: #D7DED8; border-color: rgba(255,255,255,.22); }
+  .cover-layout-dark_obsidian_playbook .cover-copy { margin: auto 5mm 1mm; max-width: 155mm; }
+  .cover-layout-dark_obsidian_playbook h1 { color: #F6F4ED; font-size: 47pt; letter-spacing: -2.5px; }
+  .cover-layout-dark_obsidian_playbook .cover-deck { color: #C8D1CA; }
+  .cover-layout-dark_obsidian_playbook .cover-promise { color: #E7ECE7; }
+  .cover-layout-dark_obsidian_playbook .cover-foot { color: #AEB9B0; }
+  .cover-layout-dark_obsidian_playbook .cover-badge { border-color: #8AD5AF; color: #9AE0BC; }
+  .cover-layout-dark_obsidian_playbook .cover-rule { width: 100%; background: #34443A; height: 1px; }
+  .cover-layout-dark_obsidian_playbook .cover-layout-mark { inset: 12mm; border: 1px solid rgba(173,205,184,.35); }
 
   /* Front matter */
   .frontmatter { padding: 2mm 0 0; }
@@ -341,6 +388,11 @@ const BASE = `
     .cover h1 { font-size: 38px; max-width: 100%; }
     .cover-deck { font-size: 17px; }
     .cover-copy { max-width: 100%; }
+    .cover-layout-bestseller_split .cover-copy { max-width: 50%; }
+    .cover-layout-bestseller_split h1 { font-size: 34px; }
+    .cover-layout-dark_obsidian_playbook { padding: 26px 20px 28px; }
+    .cover-layout-dark_obsidian_playbook .cover-art, .cover-layout-dark_obsidian_playbook .cover-veil { inset: 12px 12px auto; width: calc(100% - 24px); }
+    .cover-layout-dark_obsidian_playbook .cover-layout-mark { inset: 12px; }
     .chapter-numeral { font-size: 76pt; }
     .chapter-title { font-size: 30px; }
     .chapter-deck { font-size: 16px; }

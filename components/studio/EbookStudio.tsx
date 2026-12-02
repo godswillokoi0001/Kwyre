@@ -9,19 +9,21 @@ import { ResearchPanel } from "./ResearchPanel";
 import { PlanPanel } from "./PlanPanel";
 import { DesignPanel } from "./DesignPanel";
 import { ExportPanel } from "./ExportPanel";
+import { TitleLabPanel } from "./TitleLabPanel";
 
-export type StudioTab = "research" | "plan" | "design" | "export";
+export type StudioTab = "research" | "titles" | "plan" | "design" | "export";
 
 const TABS: { id: StudioTab; label: string; step: string }[] = [
   { id: "research", label: "Research", step: "01" },
-  { id: "plan", label: "Plan & Write", step: "02" },
-  { id: "design", label: "Design", step: "03" },
-  { id: "export", label: "Export", step: "04" },
+  { id: "titles", label: "Title Lab", step: "02" },
+  { id: "plan", label: "Plan & Write", step: "03" },
+  { id: "design", label: "Design", step: "04" },
+  { id: "export", label: "Export", step: "05" },
 ];
 
 function initialTab(project: EbookProject): StudioTab {
-  if (!project.research) return "research";
-  if (!project.outline) return "plan";
+  if (!project.research || !project.selectedTopic) return "research";
+  if (!project.outline) return "titles";
   if (!project.coverImageUrl) return "design";
   return "export";
 }
@@ -37,6 +39,8 @@ export function EbookStudio({
 }) {
   const [project, setProject] = useState(initialProject);
   const [chapters, setChapters] = useState(initialChapters);
+  const [selectedTitle, setSelectedTitle] = useState(initialProject.outline?.title ?? "");
+  const [selectedSubtitle, setSelectedSubtitle] = useState(initialProject.outline?.subtitle ?? "");
   const [tab, setTab] = useState<StudioTab>(() => initialTab(initialProject));
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -76,7 +80,7 @@ export function EbookStudio({
       <div
         role="tablist"
         aria-label="Ebook studio steps"
-        className="mt-5 grid grid-cols-4 gap-1 rounded-xl border border-line bg-[#F4F1EC] p-1"
+        className="mt-5 grid grid-cols-5 gap-1 rounded-xl border border-line bg-[#F4F1EC] p-1"
       >
         {TABS.map((item) => (
           <button
@@ -122,6 +126,20 @@ export function EbookStudio({
             onProject={setProject}
             onError={setError}
             onNotice={setNotice}
+            onDone={() => setTab("titles")}
+          />
+        ) : null}
+        {tab === "titles" ? (
+          <TitleLabPanel
+            project={project}
+            selectedTitle={selectedTitle}
+            selectedSubtitle={selectedSubtitle}
+            onSelect={(nextTitle, nextSubtitle) => {
+              setSelectedTitle(nextTitle);
+              setSelectedSubtitle(nextSubtitle);
+            }}
+            onError={setError}
+            onNotice={setNotice}
             onDone={() => setTab("plan")}
           />
         ) : null}
@@ -129,6 +147,8 @@ export function EbookStudio({
           <PlanPanel
             project={project}
             chapters={chapters}
+            selectedTitle={selectedTitle}
+            selectedSubtitle={selectedSubtitle}
             onProject={setProject}
             onChapters={setChapters}
             onError={setError}

@@ -169,7 +169,7 @@ describe("source validation guardrail", () => {
           after_state: "Predictable",
           real_buyer_quotes: [
             {
-              quote: "I cannot make payroll.",
+              quote: "I cannot make payroll because clients pay invoices 60 days late.",
               source_url: "https://www.reddit.com/r/smallbusiness/comments/abc/cash_flow/",
               platform: "Reddit",
             },

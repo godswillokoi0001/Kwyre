@@ -5,6 +5,7 @@ import { getStore } from "@/lib/store";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { renderPdfWithCloudflare } from "./browserRender";
 import { renderEbookHtml, type RenderChapter } from "./ebookTemplate";
+import type { CoverLayoutId } from "@/lib/cover/layouts";
 
 export function toRenderChapters(chapters: EbookChapter[]): RenderChapter[] {
   return chapters
@@ -26,7 +27,11 @@ export function toRenderChapters(chapters: EbookChapter[]): RenderChapter[] {
 export function buildProjectHtml(
   project: EbookProject,
   chapters: EbookChapter[],
-  options: { preview?: { badge: string; note?: string } | null; autoPrint?: boolean } = {},
+  options: {
+    preview?: { badge: string; note?: string } | null;
+    autoPrint?: boolean;
+    coverLayout?: CoverLayoutId;
+  } = {},
 ): string {
   const outline = project.outline;
   return renderEbookHtml({
@@ -39,6 +44,7 @@ export function buildProjectHtml(
     corePromise: project.corePromise ?? outline?.core_promise ?? undefined,
     theme: project.designTheme,
     coverImageUrl: project.coverImageUrl,
+    coverLayout: options.coverLayout,
     chapters: toRenderChapters(chapters),
     sources: [],
     preview: options.preview ?? null,
@@ -59,8 +65,11 @@ export async function exportProjectPdf(input: {
   userId: string;
   project: EbookProject;
   chapters: EbookChapter[];
+  coverLayout?: CoverLayoutId;
 }): Promise<PdfExportResult> {
-  const html = buildProjectHtml(input.project, input.chapters);
+  const html = buildProjectHtml(input.project, input.chapters, {
+    coverLayout: input.coverLayout,
+  });
   const cloudflare = await getCloudflareCredential(input.userId);
 
   if (!cloudflare) {

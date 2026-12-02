@@ -1,4 +1,4 @@
-import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
 import { GatewayFormatError, GatewayUnavailableError, LLMGateway } from "@/lib/llm/gateway";
 import { PLAN_SYSTEM, buildPlanPrompt } from "@/lib/prompts";
 import { getGatewayKeys } from "@/lib/settings";
@@ -6,6 +6,7 @@ import { getStore } from "@/lib/store";
 import type { ChapterSeed } from "@/lib/store/types";
 import type { EbookOutline, OutlineChapter, ResearchIdea } from "@/lib/types";
 import { truncate } from "@/lib/text";
+import { validateSelectedSubtitle, validateSelectedTitle } from "@/lib/titles";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,11 +55,28 @@ function normalizeOutline(raw: unknown, idea: ResearchIdea): EbookOutline {
 }
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const auth = await apiViewer();
   if ("response" in auth) return auth.response;
+  const body = (await readJsonBody<{ selectedTitle?: unknown; selectedSubtitle?: unknown }>(request)) ?? {};
+  let selectedTitle: string | null = null;
+  let selectedSubtitle: string | null = null;
+  if (
+    (body.selectedTitle === undefined) !==
+    (body.selectedSubtitle === undefined)
+  ) {
+    return errorResponse("Choose both a title and subtitle in the Title Lab.", 400);
+  }
+  if (body.selectedTitle !== undefined) {
+    selectedTitle = validateSelectedTitle(body.selectedTitle);
+    if (!selectedTitle) return errorResponse("Enter a specific title between 3 and 120 characters.", 400);
+  }
+  if (body.selectedSubtitle !== undefined) {
+    selectedSubtitle = validateSelectedSubtitle(body.selectedSubtitle);
+    if (!selectedSubtitle) return errorResponse("Enter a specific subtitle between 5 and 180 characters.", 400);
+  }
   const { id } = await context.params;
   const store = getStore();
   const project = await store.getProject(auth.viewer.userId, id);
@@ -89,11 +107,17 @@ export async function POST(
     const { data } = await gateway.completeJSON<unknown>({
       taskName: "plan",
       system: PLAN_SYSTEM,
-      prompt: buildPlanPrompt({ idea, sources: idea.verified_sources }),
+      prompt: `${buildPlanPrompt({ idea, sources: idea.verified_sources })}${
+        selectedTitle
+          ? `\n\nTITLE LAB SELECTION (use this exact title and subtitle):\nTitle: ${selectedTitle}\nSubtitle: ${selectedSubtitle ?? idea.core_promise}`
+          : ""
+      }`,
       maxTokens: 4_200,
       projectId: project.id,
     });
     outline = normalizeOutline(data, idea);
+    if (selectedTitle) outline.title = selectedTitle;
+    if (selectedSubtitle) outline.subtitle = selectedSubtitle;
   } catch (error) {
     if (error instanceof GatewayUnavailableError) {
       return errorResponse(error.message, 503, { attempts: error.attempts });
