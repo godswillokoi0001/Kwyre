@@ -12,33 +12,29 @@ function formatDate(value: string): string {
   return date.toISOString().slice(0, 10);
 }
 
-const ROADMAP = [
-  {
-    sprint: "Sprint 2",
-    title: "Niche Monitor",
-    body: "Weekly pain-point alerts from Reddit and marketplaces, with demand drift tracking.",
-  },
-  {
-    sprint: "Sprint 3",
-    title: "Launch Kit",
-    body: "Sales page copy, email sequence, and listing variants generated from the same research.",
-  },
-  {
-    sprint: "Sprint 4",
-    title: "Revenue OS",
-    body: "Checkout, delivery, and audience tracking wired to each published product.",
-  },
-];
+
 
 export default async function DashboardPage() {
   const viewer = await requireViewer();
   const store = getStore();
-  const projects = await store.listProjects(viewer.userId);
+  const [projects, listings, sideHustles] = await Promise.all([
+    store.listProjects(viewer.userId),
+    store.listWhopListings(viewer.userId),
+    store.listSideHustles(viewer.userId),
+  ]);
 
   const totalWords = projects.reduce((sum, project) => sum + project.wordCount, 0);
   const ready = projects.filter(
     (project) => project.status === "designed" || project.status === "ready",
   ).length;
+  const liveListings = listings.filter((listing) => listing.mode === "live");
+  const storeSales = listings.reduce((sum, listing) => sum + listing.salesCount, 0);
+  const revenueValues = listings
+    .map((listing) => listing.revenue)
+    .filter((value): value is number => typeof value === "number");
+  const storeRevenue = revenueValues.length
+    ? revenueValues.reduce((sum, value) => sum + value, 0)
+    : null;
 
   return (
     <AppShell viewer={viewer} storeMode={store.mode}>
@@ -130,7 +126,7 @@ export default async function DashboardPage() {
                     <span>{written} chapters planned</span>
                     <span>Updated {formatDate(project.updatedAt)}</span>
                   </div>
-                  <Link href={`/ebooks/${project.id}`} className="btn-secondary btn-sm w-fit">
+                  <Link href={`/ebooks/${project.id}`} className="btn-secondary w-fit">
                     Open studio
                   </Link>
                 </article>
@@ -141,22 +137,178 @@ export default async function DashboardPage() {
       </section>
 
       <section className="mt-10">
-        <h2 className="font-serif text-xl">Coming next</h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-serif text-xl">Whop store</h2>
+          <Link
+            href="/settings"
+            className="inline-flex min-h-11 items-center text-xs font-semibold text-accent hover:underline"
+          >
+            Whop key
+          </Link>
+        </div>
         <p className="mt-1 text-sm text-muted">
-          Sprint 1 ships the research, writing, and PDF factory. These modules build on it.
+          Listings are staged locally first. Live listings and sales totals come only from real Whop
+          responses.
+        </p>
+
+        {listings.length === 0 ? (
+          <div className="card mt-4 p-5">
+            <p className="text-sm leading-6 text-muted">
+              No listings yet. Open a project, finish the outline, then use the Whop Store step to
+              stage the first one.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-4">
+              <div className="card px-3 py-3 sm:px-5 sm:py-4">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                  Listings
+                </p>
+                <p className="mt-1 font-serif text-2xl">{listings.length}</p>
+              </div>
+              <div className="card px-3 py-3 sm:px-5 sm:py-4">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                  Live
+                </p>
+                <p className="mt-1 font-serif text-2xl">{liveListings.length}</p>
+              </div>
+              <div className="card px-3 py-3 sm:px-5 sm:py-4">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                  Sales
+                </p>
+                <p className="mt-1 font-serif text-2xl">{storeSales}</p>
+              </div>
+              <div className="card px-3 py-3 sm:px-5 sm:py-4">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                  Revenue
+                </p>
+                <p className="mt-1 font-serif text-2xl">
+                  {storeRevenue === null ? "—" : `$${storeRevenue.toLocaleString("en-US")}`}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-3 lg:grid-cols-2">
+              {listings.map((listing) => (
+                <article key={listing.id} className="card flex flex-col gap-2 p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="min-w-0 break-words font-serif text-lg leading-snug">
+                      {listing.title}
+                    </h3>
+                    <span
+                      className={
+                        listing.status === "published"
+                          ? "badge-accent shrink-0"
+                          : listing.status === "needs_attention"
+                            ? "shrink-0 rounded-full border border-[#E6C9C4] bg-[#FBF0EE] px-2.5 py-1 text-[11px] font-semibold text-[#8C3A2B]"
+                            : "badge shrink-0"
+                      }
+                    >
+                      {listing.status === "published"
+                        ? "Published"
+                        : listing.status === "needs_attention"
+                          ? "Needs attention"
+                          : "Staged preview"}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-[11px] text-muted">
+                    <span className="badge">
+                      {listing.price} {listing.currency.toUpperCase()}
+                    </span>
+                    <span className="badge">
+                      {listing.salesCount} sale{listing.salesCount === 1 ? "" : "s"}
+                    </span>
+                    {listing.revenue !== null ? (
+                      <span className="badge">
+                        {listing.revenue} {listing.currency.toUpperCase()}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="mt-auto flex flex-wrap gap-2">
+                    <Link
+                      href={`/ebooks/${listing.projectId}`}
+                      className="btn-secondary w-fit"
+                    >
+                      Open studio
+                    </Link>
+                    {listing.storeUrl ? (
+                      <a
+                        href={listing.storeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-secondary w-fit"
+                      >
+                        Store
+                      </a>
+                    ) : null}
+                    {listing.checkoutUrl ? (
+                      <a
+                        href={listing.checkoutUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-primary w-fit"
+                      >
+                        Checkout
+                      </a>
+                    ) : null}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </>
+        )}
+      </section>
+
+      <section className="mt-10">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-serif text-xl">Side hustles</h2>
+          <Link
+            href="/side-hustles"
+            className="inline-flex min-h-11 items-center text-xs font-semibold text-accent hover:underline"
+          >
+            All studios
+          </Link>
+        </div>
+        <p className="mt-1 text-sm text-muted">
+          Three $0-friendly studios that deliver a finished asset, a personal pitch, and a Whop
+          package. {sideHustles.length} saved.
         </p>
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          {ROADMAP.map((item) => (
-            <article key={item.sprint} className="card flex flex-col gap-2 border-dashed p-5">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                  {item.sprint}
-                </span>
-                <span className="badge">Coming next</span>
-              </div>
+          {[
+            {
+              href: "/side-hustles/airbnb",
+              kicker: "Photo pack",
+              title: "Airbnb photos",
+              body: "Real pixel analysis with a structure-preserving before/after pack.",
+            },
+            {
+              href: "/side-hustles/ads",
+              kicker: "Static ad",
+              title: "Local ad remakes",
+              body: "One offer, sharp copy, square and story frames with vector type.",
+            },
+            {
+              href: "/side-hustles/shorts",
+              kicker: "Faceless Short",
+              title: "Shorts builder",
+              body: "Timestamped script, six scenes, .srt captions, and a vertical preview.",
+            },
+          ].map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className="card flex flex-col gap-2 p-4 transition-colors hover:border-accent"
+            >
+              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
+                {item.kicker}
+              </span>
               <h3 className="font-serif text-base">{item.title}</h3>
               <p className="text-xs leading-5 text-muted">{item.body}</p>
-            </article>
+              <span className="mt-auto inline-flex min-h-11 items-center text-xs font-semibold text-accent">
+                Open studio →
+              </span>
+            </Link>
           ))}
         </div>
       </section>

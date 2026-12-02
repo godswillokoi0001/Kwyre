@@ -1,32 +1,69 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type {
+  CreatorLead,
+  CreatorVoiceProfile,
   EbookChapter,
   EbookProject,
   ExecutionLog,
   ExecutionLogInput,
+  LaunchKit,
   ProviderKeyRow,
+  SideHustleModule,
+  SideHustleProject,
   ThemeId,
+  WhopListing,
 } from "@/lib/types";
 import { isThemeId } from "@/lib/types";
 import type {
   ChapterPatch,
   ChapterSeed,
   CreateProjectInput,
+  CreatorPatch,
+  CreatorSeed,
   ProjectPatch,
   ProviderKeyHealthPatch,
   ProviderKeyInput,
+  SideHustlePatch,
+  SideHustleSeed,
   WorkspaceStore,
 } from "./types";
+
+type Owned<T> = T & { userId: string };
 
 interface LocalData {
   projects: EbookProject[];
   chapters: EbookChapter[];
   keys: ProviderKeyRow[];
   logs: ExecutionLog[];
+  voiceProfiles: Owned<CreatorVoiceProfile>[];
+  launchKits: Owned<LaunchKit>[];
+  whopListings: Owned<WhopListing>[];
+  creators: Owned<CreatorLead>[];
+  sideHustles: Owned<SideHustleProject>[];
 }
 
-const EMPTY: LocalData = { projects: [], chapters: [], keys: [], logs: [] };
+function withoutOwner<T>(row: T & { userId: string }): T {
+  const copy: T & { userId?: string } = { ...row };
+  delete copy.userId;
+  return copy;
+}
+
+function normalizeListing(listing: WhopListing): WhopListing {
+  return { ...listing, accessNote: listing.accessNote ?? "" };
+}
+
+const EMPTY: LocalData = {
+  projects: [],
+  chapters: [],
+  keys: [],
+  logs: [],
+  voiceProfiles: [],
+  launchKits: [],
+  whopListings: [],
+  creators: [],
+  sideHustles: [],
+};
 
 /**
  * Zero-configuration fallback used when Supabase is not configured. The file
@@ -50,6 +87,11 @@ export class LocalStore implements WorkspaceStore {
         chapters: Array.isArray(parsed.chapters) ? parsed.chapters : [],
         keys: Array.isArray(parsed.keys) ? parsed.keys : [],
         logs: Array.isArray(parsed.logs) ? parsed.logs : [],
+        voiceProfiles: Array.isArray(parsed.voiceProfiles) ? parsed.voiceProfiles : [],
+        launchKits: Array.isArray(parsed.launchKits) ? parsed.launchKits : [],
+        whopListings: Array.isArray(parsed.whopListings) ? parsed.whopListings : [],
+        creators: Array.isArray(parsed.creators) ? parsed.creators : [],
+        sideHustles: Array.isArray(parsed.sideHustles) ? parsed.sideHustles : [],
       };
     } catch {
       return { ...EMPTY };
@@ -293,5 +335,270 @@ export class LocalStore implements WorkspaceStore {
   async listExecutionLogs(_userId: string, limit = 50): Promise<ExecutionLog[]> {
     const data = await this.read();
     return data.logs.slice(0, Math.max(1, Math.min(200, limit)));
+  }
+
+  async getVoiceProfile(userId: string, projectId: string): Promise<CreatorVoiceProfile | null> {
+    const data = await this.read();
+    const row = data.voiceProfiles.find(
+      (item) => item.userId === userId && item.projectId === projectId,
+    );
+    if (!row) return null;
+    return withoutOwner(row);
+  }
+
+  async saveVoiceProfile(
+    userId: string,
+    profile: CreatorVoiceProfile,
+  ): Promise<CreatorVoiceProfile> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const now = new Date().toISOString();
+      const index = data.voiceProfiles.findIndex(
+        (item) => item.userId === userId && item.projectId === profile.projectId,
+      );
+      const next: Owned<CreatorVoiceProfile> = {
+        ...profile,
+        userId,
+        id: index >= 0 ? data.voiceProfiles[index].id : profile.id || crypto.randomUUID(),
+        createdAt: index >= 0 ? data.voiceProfiles[index].createdAt : profile.createdAt || now,
+        updatedAt: now,
+      };
+      if (index >= 0) data.voiceProfiles[index] = next;
+      else data.voiceProfiles.push(next);
+      await this.write(data);
+      return withoutOwner(next);
+    });
+  }
+
+  async getLaunchKit(userId: string, projectId: string): Promise<LaunchKit | null> {
+    const data = await this.read();
+    const row = data.launchKits.find(
+      (item) => item.userId === userId && item.projectId === projectId,
+    );
+    if (!row) return null;
+    return withoutOwner(row);
+  }
+
+  async saveLaunchKit(userId: string, kit: LaunchKit): Promise<LaunchKit> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const now = new Date().toISOString();
+      const index = data.launchKits.findIndex(
+        (item) => item.userId === userId && item.projectId === kit.projectId,
+      );
+      const next: Owned<LaunchKit> = {
+        ...kit,
+        userId,
+        id: index >= 0 ? data.launchKits[index].id : kit.id || crypto.randomUUID(),
+        createdAt: index >= 0 ? data.launchKits[index].createdAt : kit.createdAt || now,
+        updatedAt: now,
+      };
+      if (index >= 0) data.launchKits[index] = next;
+      else data.launchKits.push(next);
+      await this.write(data);
+      return withoutOwner(next);
+    });
+  }
+
+  async listWhopListings(userId: string): Promise<WhopListing[]> {
+    const data = await this.read();
+    return data.whopListings
+      .filter((item) => item.userId === userId)
+      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+      .map((listing) => normalizeListing(withoutOwner(listing)));
+  }
+
+  async getWhopListing(userId: string, projectId: string): Promise<WhopListing | null> {
+    const data = await this.read();
+    const row = data.whopListings.find(
+      (item) => item.userId === userId && item.projectId === projectId,
+    );
+    if (!row) return null;
+    return normalizeListing(withoutOwner(row));
+  }
+
+  async saveWhopListing(userId: string, listing: WhopListing): Promise<WhopListing> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const now = new Date().toISOString();
+      const index = data.whopListings.findIndex(
+        (item) => item.userId === userId && item.projectId === listing.projectId,
+      );
+      const next: Owned<WhopListing> = {
+        ...listing,
+        userId,
+        id: index >= 0 ? data.whopListings[index].id : listing.id || crypto.randomUUID(),
+        createdAt: index >= 0 ? data.whopListings[index].createdAt : listing.createdAt || now,
+        updatedAt: now,
+      };
+      if (index >= 0) data.whopListings[index] = next;
+      else data.whopListings.push(next);
+      await this.write(data);
+      return normalizeListing(withoutOwner(next));
+    });
+  }
+
+  async listCreators(userId: string): Promise<CreatorLead[]> {
+    const data = await this.read();
+    return data.creators
+      .filter((lead) => lead.userId === userId)
+      .sort((a, b) => b.fitScore - a.fitScore || (a.createdAt < b.createdAt ? 1 : -1))
+      .map((lead) => withoutOwner(lead));
+  }
+
+  async upsertCreators(userId: string, seeds: CreatorSeed[]): Promise<CreatorLead[]> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const now = new Date().toISOString();
+      const saved: CreatorLead[] = [];
+
+      for (const seed of seeds) {
+        const index = data.creators.findIndex(
+          (lead) => lead.userId === userId && lead.profileUrl === seed.profileUrl,
+        );
+        const existing = index >= 0 ? data.creators[index] : null;
+        const next: Owned<CreatorLead> = {
+          ...seed,
+          userId,
+          id: existing?.id ?? crypto.randomUUID(),
+          projectId: seed.projectId ?? existing?.projectId ?? null,
+          outreachStatus: existing?.outreachStatus ?? "found",
+          pitch: existing?.pitch ?? null,
+          email: seed.email ?? existing?.email ?? null,
+          emailType: seed.email && seed.emailType ? seed.emailType : existing?.emailType ?? null,
+          mxVerified: seed.email ? seed.mxVerified : existing?.mxVerified ?? false,
+          website: seed.website ?? existing?.website ?? null,
+          contactSourceUrl: seed.contactSourceUrl ?? existing?.contactSourceUrl ?? null,
+          contactStatus: seed.email
+            ? seed.contactStatus
+            : existing?.contactStatus ?? "dm_only",
+          followerHint: seed.followerHint ?? existing?.followerHint ?? null,
+          followerCount: seed.followerCount ?? existing?.followerCount ?? null,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        };
+        if (index >= 0) data.creators[index] = next;
+        else data.creators.push(next);
+        saved.push(withoutOwner(next));
+      }
+
+      await this.write(data);
+      return saved;
+    });
+  }
+
+  async createCreator(userId: string, seed: CreatorSeed): Promise<CreatorLead> {
+    const [lead] = await this.upsertCreators(userId, [seed]);
+    return lead;
+  }
+
+  async getCreator(userId: string, id: string): Promise<CreatorLead | null> {
+    const data = await this.read();
+    const lead = data.creators.find((item) => item.userId === userId && item.id === id);
+    return lead ? withoutOwner(lead) : null;
+  }
+
+  async updateCreator(userId: string, id: string, patch: CreatorPatch): Promise<CreatorLead> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const index = data.creators.findIndex(
+        (lead) => lead.userId === userId && lead.id === id,
+      );
+      if (index < 0) throw new Error("Creator not found.");
+      const next: Owned<CreatorLead> = {
+        ...data.creators[index],
+        ...patch,
+        userId,
+        updatedAt: new Date().toISOString(),
+      };
+      data.creators[index] = next;
+      await this.write(data);
+      return withoutOwner(next);
+    });
+  }
+
+  async deleteCreator(userId: string, id: string): Promise<void> {
+    await this.serialize(async () => {
+      const data = await this.read();
+      data.creators = data.creators.filter(
+        (lead) => !(lead.userId === userId && lead.id === id),
+      );
+      await this.write(data);
+    });
+  }
+
+  async listSideHustles(
+    userId: string,
+    moduleType?: SideHustleModule,
+  ): Promise<SideHustleProject[]> {
+    const data = await this.read();
+    return data.sideHustles
+      .filter(
+        (item) => item.userId === userId && (!moduleType || item.moduleType === moduleType),
+      )
+      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+      .map((item) => withoutOwner(item));
+  }
+
+  async getSideHustle(userId: string, id: string): Promise<SideHustleProject | null> {
+    const data = await this.read();
+    const row = data.sideHustles.find((item) => item.userId === userId && item.id === id);
+    return row ? withoutOwner(row) : null;
+  }
+
+  async createSideHustle(userId: string, seed: SideHustleSeed): Promise<SideHustleProject> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const now = new Date().toISOString();
+      const project: Owned<SideHustleProject> = {
+        id: crypto.randomUUID(),
+        userId,
+        moduleType: seed.moduleType,
+        title: seed.title,
+        status: "draft",
+        input: seed.input,
+        output: null,
+        outreachCopy: null,
+        whopListingId: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      data.sideHustles.push(project);
+      await this.write(data);
+      return withoutOwner(project);
+    });
+  }
+
+  async updateSideHustle(
+    userId: string,
+    id: string,
+    patch: SideHustlePatch,
+  ): Promise<SideHustleProject> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const index = data.sideHustles.findIndex(
+        (item) => item.userId === userId && item.id === id,
+      );
+      if (index < 0) throw new Error("Side hustle project not found.");
+      const next: Owned<SideHustleProject> = {
+        ...data.sideHustles[index],
+        ...patch,
+        userId,
+        updatedAt: new Date().toISOString(),
+      };
+      data.sideHustles[index] = next;
+      await this.write(data);
+      return withoutOwner(next);
+    });
+  }
+
+  async deleteSideHustle(userId: string, id: string): Promise<void> {
+    await this.serialize(async () => {
+      const data = await this.read();
+      data.sideHustles = data.sideHustles.filter(
+        (item) => !(item.userId === userId && item.id === id),
+      );
+      await this.write(data);
+    });
   }
 }

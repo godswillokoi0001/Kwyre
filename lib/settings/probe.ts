@@ -127,6 +127,25 @@ export async function probeProvider(input: {
       return { ok: true, status: "Firecrawl responded." };
     }
 
+    if (input.provider === "youtube") {
+      const res = await fetchImpl(
+        `https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=1&q=creator&key=${encodeURIComponent(key)}`,
+        { signal: timeout(), cache: "no-store" },
+      );
+      if (!res.ok) return { ok: false, status: `YouTube rejected the key (${res.status}).`, detail: await readMessage(res) };
+      return { ok: true, status: "YouTube Data API key is live (discovery uses 100 units per search)." };
+    }
+
+    if (input.provider === "pexels") {
+      const res = await fetchImpl("https://api.pexels.com/v1/search?query=interior&per_page=1", {
+        headers: { Authorization: key },
+        signal: timeout(),
+        cache: "no-store",
+      });
+      if (!res.ok) return { ok: false, status: `Pexels rejected the key (${res.status}).`, detail: await readMessage(res) };
+      return { ok: true, status: "Pexels responded with a stock search." };
+    }
+
     if (input.provider === "apify") {
       const res = await fetchImpl(
         `https://api.apify.com/v2/users/me?token=${encodeURIComponent(key)}`,

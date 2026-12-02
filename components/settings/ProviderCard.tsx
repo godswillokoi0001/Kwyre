@@ -136,7 +136,7 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
           href={meta.docsUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-[11px] font-semibold text-accent underline decoration-accent/40"
+          className="inline-flex min-h-11 items-center text-[11px] font-semibold text-accent underline decoration-accent/40"
         >
           Get key ↗
         </a>
@@ -187,7 +187,7 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
       <div className="mt-3 flex flex-wrap gap-2">
         <button
           type="button"
-          className="btn-primary btn-sm"
+          className="btn-primary"
           onClick={() => void save()}
           disabled={busy !== null || !apiKey.trim()}
         >
@@ -195,7 +195,7 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
         </button>
         <button
           type="button"
-          className="btn-secondary btn-sm"
+          className="btn-secondary"
           onClick={() => void test()}
           disabled={busy !== null || !configured}
         >
@@ -206,7 +206,7 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
             <>
               <button
                 type="button"
-                className="btn-secondary btn-sm border-[#E6C9C4] text-[#8C3A2B]"
+                className="btn-secondary border-[#E6C9C4] text-[#8C3A2B]"
                 onClick={() => void remove()}
                 disabled={busy !== null}
               >
@@ -214,7 +214,7 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
               </button>
               <button
                 type="button"
-                className="btn-ghost btn-sm"
+                className="btn-ghost"
                 onClick={() => setConfirmingRemove(false)}
                 disabled={busy !== null}
               >
@@ -224,7 +224,7 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
           ) : (
             <button
               type="button"
-              className="btn-ghost btn-sm text-[#8C3A2B]"
+              className="btn-ghost text-[#8C3A2B]"
               onClick={() => setConfirmingRemove(true)}
               disabled={busy !== null}
             >

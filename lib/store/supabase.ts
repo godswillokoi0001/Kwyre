@@ -1,21 +1,36 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
+  CreatorLead,
+  CreatorPitch,
+  CreatorVoiceProfile,
   EbookChapter,
   EbookOutline,
   EbookProject,
   ExecutionLog,
+  LaunchAssets,
+  LaunchDayPlan,
+  LaunchKit,
+  LaunchPitch,
   ProviderKeyRow,
   ResearchPayload,
+  SideHustleModule,
+  SideHustleOutreach,
+  SideHustleProject,
   ThemeId,
+  WhopListing,
 } from "@/lib/types";
 import { isThemeId } from "@/lib/types";
 import type {
   ChapterPatch,
   ChapterSeed,
   CreateProjectInput,
+  CreatorPatch,
+  CreatorSeed,
   ProjectPatch,
   ProviderKeyHealthPatch,
   ProviderKeyInput,
+  SideHustlePatch,
+  SideHustleSeed,
   WorkspaceStore,
 } from "./types";
 
@@ -75,6 +90,207 @@ function rowToChapter(row: Row): EbookChapter {
     status: (text(row.status) ?? "pending") as EbookChapter["status"],
     updatedAt: iso(row.updated_at),
   };
+}
+
+function listOf<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+function numberOrNull(value: unknown): number | null {
+  const num = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+function rowToVoiceProfile(row: Row): CreatorVoiceProfile {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    handle: text(row.handle) ?? "",
+    name: text(row.name) ?? "",
+    niche: text(row.niche) ?? "",
+    audienceNotes: text(row.audience_notes) ?? "",
+    toneTraits: listOf<string>(row.tone_traits),
+    cadence: text(row.cadence) ?? "",
+    vocabulary: listOf<string>(row.vocabulary),
+    signaturePhrases: listOf<string>(row.signature_phrases),
+    hooks: listOf<string>(row.hooks),
+    audienceFraming: text(row.audience_framing) ?? "",
+    doNotUse: listOf<string>(row.do_not_use),
+    adaptedChapters: listOf<number>(row.adapted_chapters),
+    sampleCount: Number(row.sample_count ?? 0) || 0,
+    provider: text(row.provider),
+    model: text(row.model),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  };
+}
+
+function rowToLaunchKit(row: Row): LaunchKit {
+  const assets = (row.assets ?? {}) as Partial<LaunchAssets>;
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    voiceHandle: text(row.voice_handle) ?? "",
+    days: listOf<LaunchDayPlan>(row.days),
+    pitches: listOf<LaunchPitch>(row.pitches),
+    assets: {
+      reels: Array.isArray(assets.reels) ? assets.reels : [],
+      captions: Array.isArray(assets.captions) ? assets.captions : [],
+      emailNotes: Array.isArray(assets.emailNotes) ? assets.emailNotes : [],
+      storyPrompts: Array.isArray(assets.storyPrompts) ? assets.storyPrompts : [],
+      faqs: Array.isArray(assets.faqs) ? assets.faqs : [],
+      disclosure: typeof assets.disclosure === "string" ? assets.disclosure : "",
+    },
+    provider: text(row.provider),
+    model: text(row.model),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  };
+}
+
+function rowToWhopListing(row: Row): WhopListing {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    title: text(row.title) ?? "",
+    description: text(row.description) ?? "",
+    accessNote: text(row.access_note) ?? "",
+    price: Number(row.price ?? 0) || 0,
+    currency: text(row.currency) ?? "usd",
+    mode: text(row.mode) === "live" ? "live" : "preview",
+    status:
+      text(row.status) === "published"
+        ? "published"
+        : text(row.status) === "needs_attention"
+          ? "needs_attention"
+          : "preview",
+    whopProductId: text(row.whop_product_id),
+    storeUrl: text(row.store_url),
+    checkoutUrl: text(row.checkout_url),
+    salesCount: Number(row.sales_count ?? 0) || 0,
+    revenue: numberOrNull(row.revenue),
+    note: text(row.note),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  };
+}
+
+function rowToCreator(row: Row): CreatorLead {
+  const pitch = row.pitch_json as CreatorPitch | null | undefined;
+  return {
+    id: String(row.id),
+    projectId: text(row.ebook_project_id),
+    name: text(row.name) ?? "",
+    handle: text(row.handle) ?? "",
+    platform: (text(row.platform) ?? "newsletter") as CreatorLead["platform"],
+    profileUrl: text(row.profile_url) ?? "",
+    bioSnippet: text(row.bio_snippet) ?? "",
+    niche: text(row.niche) ?? "",
+    followerHint: text(row.follower_hint),
+    followerCount: numberOrNull(row.follower_count),
+    fitScore: Number(row.fit_score ?? 0) || 0,
+    email: text(row.email),
+    emailType:
+      text(row.email_type) === "role_inbox"
+        ? "role_inbox"
+        : text(row.email_type) === "direct"
+          ? "direct"
+          : null,
+    mxVerified: row.mx_verified === true,
+    website: text(row.website),
+    contactSourceUrl: text(row.contact_source_url),
+    contactStatus:
+      text(row.contact_status) === "verified_email"
+        ? "verified_email"
+        : text(row.contact_status) === "unverified"
+          ? "unverified"
+          : "dm_only",
+    outreachStatus: (text(row.outreach_status) ?? "found") as CreatorLead["outreachStatus"],
+    pitch: pitch ?? null,
+    discoveredVia: text(row.discovered_via),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  };
+}
+
+function creatorSeedToRow(userId: string, seed: CreatorSeed): Row {
+  return {
+    user_id: userId,
+    ebook_project_id: seed.projectId,
+    name: seed.name,
+    handle: seed.handle,
+    platform: seed.platform,
+    profile_url: seed.profileUrl,
+    bio_snippet: seed.bioSnippet,
+    niche: seed.niche,
+    follower_hint: seed.followerHint,
+    follower_count: seed.followerCount,
+    fit_score: seed.fitScore,
+    email: seed.email,
+    email_type: seed.emailType,
+    mx_verified: seed.mxVerified,
+    website: seed.website,
+    contact_source_url: seed.contactSourceUrl,
+    contact_status: seed.contactStatus,
+    discovered_via: seed.discoveredVia,
+  };
+}
+
+function creatorPatchToRow(patch: CreatorPatch): Row {
+  const row: Row = {};
+  if (patch.projectId !== undefined) row.ebook_project_id = patch.projectId;
+  if (patch.outreachStatus !== undefined) row.outreach_status = patch.outreachStatus;
+  if (patch.pitch !== undefined) row.pitch_json = patch.pitch;
+  if (patch.email !== undefined) row.email = patch.email;
+  if (patch.emailType !== undefined) row.email_type = patch.emailType;
+  if (patch.mxVerified !== undefined) row.mx_verified = patch.mxVerified;
+  if (patch.website !== undefined) row.website = patch.website;
+  if (patch.contactSourceUrl !== undefined) row.contact_source_url = patch.contactSourceUrl;
+  if (patch.contactStatus !== undefined) row.contact_status = patch.contactStatus;
+  if (patch.bioSnippet !== undefined) row.bio_snippet = patch.bioSnippet;
+  if (patch.followerHint !== undefined) row.follower_hint = patch.followerHint;
+  if (patch.followerCount !== undefined) row.follower_count = patch.followerCount;
+  return row;
+}
+
+function rowToSideHustle(row: Row): SideHustleProject {
+  const outreach = row.outreach_copy_json as SideHustleOutreach | null | undefined;
+  return {
+    id: String(row.id),
+    moduleType: (text(row.module_type) ?? "airbnb") as SideHustleModule,
+    title: text(row.title) ?? "",
+    status: (text(row.status) ?? "draft") as SideHustleProject["status"],
+    input: (row.input_json as Record<string, unknown> | null) ?? {},
+    output: (row.output_json as Record<string, unknown> | null) ?? null,
+    outreachCopy: outreach ?? null,
+    whopListingId: text(row.whop_listing_id),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  };
+}
+
+function sideHustleSeedToRow(userId: string, seed: SideHustleSeed): Row {
+  return {
+    user_id: userId,
+    module_type: seed.moduleType,
+    title: seed.title,
+    status: "draft",
+    input_json: seed.input,
+    output_json: null,
+    outreach_copy_json: null,
+    whop_listing_id: null,
+  };
+}
+
+function sideHustlePatchToRow(patch: SideHustlePatch): Row {
+  const row: Row = {};
+  if (patch.title !== undefined) row.title = patch.title;
+  if (patch.status !== undefined) row.status = patch.status;
+  if (patch.input !== undefined) row.input_json = patch.input;
+  if (patch.output !== undefined) row.output_json = patch.output;
+  if (patch.outreachCopy !== undefined) row.outreach_copy_json = patch.outreachCopy;
+  if (patch.whopListingId !== undefined) row.whop_listing_id = patch.whopListingId;
+  return row;
 }
 
 function rowToKey(row: Row): ProviderKeyRow {
@@ -341,5 +557,279 @@ export class SupabaseStore implements WorkspaceStore {
         createdAt: iso(item.created_at),
       };
     });
+  }
+
+  async getVoiceProfile(userId: string, projectId: string): Promise<CreatorVoiceProfile | null> {
+    const { data, error } = await this.client
+      .from("creator_voice_profiles")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("project_id", projectId)
+      .maybeSingle();
+    if (error) this.fail(error);
+    return data ? rowToVoiceProfile(data as Row) : null;
+  }
+
+  async saveVoiceProfile(
+    userId: string,
+    profile: CreatorVoiceProfile,
+  ): Promise<CreatorVoiceProfile> {
+    const { data, error } = await this.client
+      .from("creator_voice_profiles")
+      .upsert(
+        {
+          user_id: userId,
+          project_id: profile.projectId,
+          handle: profile.handle,
+          name: profile.name,
+          niche: profile.niche,
+          audience_notes: profile.audienceNotes,
+          tone_traits: profile.toneTraits,
+          cadence: profile.cadence,
+          vocabulary: profile.vocabulary,
+          signature_phrases: profile.signaturePhrases,
+          hooks: profile.hooks,
+          audience_framing: profile.audienceFraming,
+          do_not_use: profile.doNotUse,
+          adapted_chapters: profile.adaptedChapters,
+          sample_count: profile.sampleCount,
+          provider: profile.provider,
+          model: profile.model,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id,project_id" },
+      )
+      .select("*")
+      .single();
+    if (error || !data) this.fail(error);
+    return rowToVoiceProfile(data as Row);
+  }
+
+  async getLaunchKit(userId: string, projectId: string): Promise<LaunchKit | null> {
+    const { data, error } = await this.client
+      .from("launch_kits")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("project_id", projectId)
+      .maybeSingle();
+    if (error) this.fail(error);
+    return data ? rowToLaunchKit(data as Row) : null;
+  }
+
+  async saveLaunchKit(userId: string, kit: LaunchKit): Promise<LaunchKit> {
+    const { data, error } = await this.client
+      .from("launch_kits")
+      .upsert(
+        {
+          user_id: userId,
+          project_id: kit.projectId,
+          voice_handle: kit.voiceHandle,
+          days: kit.days,
+          pitches: kit.pitches,
+          assets: kit.assets,
+          provider: kit.provider,
+          model: kit.model,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id,project_id" },
+      )
+      .select("*")
+      .single();
+    if (error || !data) this.fail(error);
+    return rowToLaunchKit(data as Row);
+  }
+
+  async listWhopListings(userId: string): Promise<WhopListing[]> {
+    const { data, error } = await this.client
+      .from("whop_listings")
+      .select("*")
+      .eq("user_id", userId)
+      .order("updated_at", { ascending: false });
+    if (error) this.fail(error);
+    return (data ?? []).map((row) => rowToWhopListing(row as Row));
+  }
+
+  async getWhopListing(userId: string, projectId: string): Promise<WhopListing | null> {
+    const { data, error } = await this.client
+      .from("whop_listings")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("project_id", projectId)
+      .maybeSingle();
+    if (error) this.fail(error);
+    return data ? rowToWhopListing(data as Row) : null;
+  }
+
+  async saveWhopListing(userId: string, listing: WhopListing): Promise<WhopListing> {
+    const { data, error } = await this.client
+      .from("whop_listings")
+      .upsert(
+        {
+          user_id: userId,
+          project_id: listing.projectId,
+          title: listing.title,
+          description: listing.description,
+          access_note: listing.accessNote,
+          price: listing.price,
+          currency: listing.currency,
+          mode: listing.mode,
+          status: listing.status,
+          whop_product_id: listing.whopProductId,
+          store_url: listing.storeUrl,
+          checkout_url: listing.checkoutUrl,
+          sales_count: listing.salesCount,
+          revenue: listing.revenue,
+          note: listing.note,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id,project_id" },
+      )
+      .select("*")
+      .single();
+    if (error || !data) this.fail(error);
+    return rowToWhopListing(data as Row);
+  }
+
+  async listCreators(userId: string): Promise<CreatorLead[]> {
+    const { data, error } = await this.client
+      .from("creator_leads")
+      .select("*")
+      .eq("user_id", userId)
+      .order("fit_score", { ascending: false })
+      .order("created_at", { ascending: false });
+    if (error) this.fail(error);
+    return (data ?? []).map((row) => rowToCreator(row as Row));
+  }
+
+  async upsertCreators(userId: string, seeds: CreatorSeed[]): Promise<CreatorLead[]> {
+    if (seeds.length === 0) return [];
+    const existing = await this.listCreators(userId);
+    const byUrl = new Map(existing.map((lead) => [lead.profileUrl, lead]));
+    const rows = seeds.map((seed) => {
+      const current = byUrl.get(seed.profileUrl);
+      return {
+        ...creatorSeedToRow(userId, seed),
+        outreach_status: current?.outreachStatus ?? "found",
+        pitch_json: current?.pitch ?? null,
+        email: seed.email ?? current?.email ?? null,
+        email_type: seed.email ? seed.emailType : current?.emailType ?? null,
+        mx_verified: seed.email ? seed.mxVerified : current?.mxVerified ?? false,
+        website: seed.website ?? current?.website ?? null,
+        contact_source_url: seed.contactSourceUrl ?? current?.contactSourceUrl ?? null,
+        contact_status: seed.email ? seed.contactStatus : current?.contactStatus ?? "dm_only",
+        ebook_project_id: seed.projectId ?? current?.projectId ?? null,
+        follower_hint: seed.followerHint ?? current?.followerHint ?? null,
+        follower_count: seed.followerCount ?? current?.followerCount ?? null,
+      };
+    });
+
+    const { data, error } = await this.client
+      .from("creator_leads")
+      .upsert(rows, { onConflict: "user_id,profile_url" })
+      .select("*");
+    if (error) this.fail(error);
+    return (data ?? []).map((row) => rowToCreator(row as Row));
+  }
+
+  async createCreator(userId: string, seed: CreatorSeed): Promise<CreatorLead> {
+    const { data, error } = await this.client
+      .from("creator_leads")
+      .upsert(creatorSeedToRow(userId, seed), { onConflict: "user_id,profile_url" })
+      .select("*")
+      .single();
+    if (error || !data) this.fail(error);
+    return rowToCreator(data as Row);
+  }
+
+  async getCreator(userId: string, id: string): Promise<CreatorLead | null> {
+    const { data, error } = await this.client
+      .from("creator_leads")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("id", id)
+      .maybeSingle();
+    if (error) this.fail(error);
+    return data ? rowToCreator(data as Row) : null;
+  }
+
+  async updateCreator(userId: string, id: string, patch: CreatorPatch): Promise<CreatorLead> {
+    const { data, error } = await this.client
+      .from("creator_leads")
+      .update({ ...creatorPatchToRow(patch), updated_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .eq("id", id)
+      .select("*")
+      .single();
+    if (error || !data) this.fail(error);
+    return rowToCreator(data as Row);
+  }
+
+  async deleteCreator(userId: string, id: string): Promise<void> {
+    const { error } = await this.client
+      .from("creator_leads")
+      .delete()
+      .eq("user_id", userId)
+      .eq("id", id);
+    if (error) this.fail(error);
+  }
+
+  async listSideHustles(
+    userId: string,
+    moduleType?: SideHustleModule,
+  ): Promise<SideHustleProject[]> {
+    let query = this.client
+      .from("side_hustle_projects")
+      .select("*")
+      .eq("user_id", userId);
+    if (moduleType) query = query.eq("module_type", moduleType);
+    const { data, error } = await query.order("updated_at", { ascending: false });
+    if (error) this.fail(error);
+    return (data ?? []).map((row) => rowToSideHustle(row as Row));
+  }
+
+  async getSideHustle(userId: string, id: string): Promise<SideHustleProject | null> {
+    const { data, error } = await this.client
+      .from("side_hustle_projects")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("id", id)
+      .maybeSingle();
+    if (error) this.fail(error);
+    return data ? rowToSideHustle(data as Row) : null;
+  }
+
+  async createSideHustle(userId: string, seed: SideHustleSeed): Promise<SideHustleProject> {
+    const { data, error } = await this.client
+      .from("side_hustle_projects")
+      .insert(sideHustleSeedToRow(userId, seed))
+      .select("*")
+      .single();
+    if (error || !data) this.fail(error);
+    return rowToSideHustle(data as Row);
+  }
+
+  async updateSideHustle(
+    userId: string,
+    id: string,
+    patch: SideHustlePatch,
+  ): Promise<SideHustleProject> {
+    const { data, error } = await this.client
+      .from("side_hustle_projects")
+      .update({ ...sideHustlePatchToRow(patch), updated_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .eq("id", id)
+      .select("*")
+      .single();
+    if (error || !data) this.fail(error);
+    return rowToSideHustle(data as Row);
+  }
+
+  async deleteSideHustle(userId: string, id: string): Promise<void> {
+    const { error } = await this.client
+      .from("side_hustle_projects")
+      .delete()
+      .eq("user_id", userId)
+      .eq("id", id);
+    if (error) this.fail(error);
   }
 }

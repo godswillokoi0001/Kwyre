@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { EbookProject, ResearchIdea } from "@/lib/types";
 import { cn } from "@/lib/cn";
 
@@ -18,6 +19,52 @@ export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error(message || `Request failed (${res.status}).`);
   }
   return data as T;
+}
+
+export function CopyButton({
+  text,
+  label = "Copy",
+  className,
+}: {
+  text: string;
+  label?: string;
+  className?: string;
+}) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+
+  async function copy() {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.setAttribute("readonly", "true");
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand("copy");
+        document.body.removeChild(area);
+      }
+      setState("copied");
+      window.setTimeout(() => setState("idle"), 1600);
+    } catch {
+      setState("failed");
+      window.setTimeout(() => setState("idle"), 2000);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className={cn("btn-secondary", className)}
+      onClick={() => void copy()}
+      aria-label={`${label}: ${text.replace(/\s+/g, " ").slice(0, 60)}`}
+    >
+      {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : label}
+    </button>
+  );
 }
 
 export function selectedIdea(project: EbookProject): ResearchIdea | null {

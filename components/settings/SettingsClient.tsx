@@ -6,12 +6,13 @@ import type { ProviderUiMeta } from "@/lib/settings";
 import { cn } from "@/lib/cn";
 import { ProviderCard } from "./ProviderCard";
 
-type SettingsTab = "ai" | "search" | "media" | "receipts";
+type SettingsTab = "ai" | "search" | "media" | "store" | "receipts";
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: "ai", label: "AI Engines" },
   { id: "search", label: "Web Search" },
   { id: "media", label: "Media & PDF" },
+  { id: "store", label: "Whop Store" },
   { id: "receipts", label: "Live Receipts" },
 ];
 
@@ -101,7 +102,7 @@ export function SettingsClient({
       <div
         role="tablist"
         aria-label="Settings sections"
-        className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-line bg-[#F4F1EC] p-1 sm:grid-cols-4"
+        className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-line bg-[#F4F1EC] p-1 sm:grid-cols-5"
       >
         {TABS.map((item) => (
           <button
@@ -120,9 +121,24 @@ export function SettingsClient({
         ))}
       </div>
 
+      {tab === "store" ? (
+        <div className="mt-4 rounded-lg border border-[#BFDCCF] bg-accentSoft px-3 py-2.5">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-accent">
+            Preview works without a key
+          </p>
+          <p className="mt-1 text-xs leading-5 text-accent">
+            Every ebook can be staged as a local Whop listing before you add a key. Add the key here
+            to publish or sync that listing live and read real sales. The key is encrypted with
+            AES-256-GCM before storage and is never sent to the browser.
+          </p>
+        </div>
+      ) : null}
+
       {tab !== "receipts" ? (
         <div className="mt-5 grid gap-3 lg:grid-cols-2">
-          {byGroup(tab === "ai" ? "ai" : tab === "search" ? "search" : "media").map((meta) => (
+          {byGroup(
+            tab === "ai" ? "ai" : tab === "search" ? "search" : tab === "store" ? "store" : "media",
+          ).map((meta) => (
             <ProviderCard
               key={meta.id}
               meta={meta}

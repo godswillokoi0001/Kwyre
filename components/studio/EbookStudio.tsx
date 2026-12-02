@@ -2,24 +2,34 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { EbookChapter, EbookProject } from "@/lib/types";
+import type {
+  CreatorVoiceProfile,
+  EbookChapter,
+  EbookProject,
+  LaunchKit,
+  WhopListing,
+} from "@/lib/types";
 import { StatusBadge } from "@/components/StatusBadge";
 import { cn } from "@/lib/cn";
 import { ResearchPanel } from "./ResearchPanel";
 import { PlanPanel } from "./PlanPanel";
 import { DesignPanel } from "./DesignPanel";
 import { ExportPanel } from "./ExportPanel";
+import { VoiceLaunchPanel } from "./VoiceLaunchPanel";
+import { WhopStorePanel } from "./WhopStorePanel";
 
-export type StudioTab = "research" | "plan" | "design" | "export";
+export type StudioTab = "research" | "plan" | "design" | "export" | "voice" | "store";
 
 const TABS: { id: StudioTab; label: string; step: string }[] = [
   { id: "research", label: "Research", step: "01" },
   { id: "plan", label: "Plan & Write", step: "02" },
   { id: "design", label: "Design", step: "03" },
   { id: "export", label: "Export", step: "04" },
+  { id: "voice", label: "Voice & Launch", step: "05" },
+  { id: "store", label: "Whop Store", step: "06" },
 ];
 
-function initialTab(project: EbookProject): StudioTab {
+function defaultStudioTab(project: EbookProject): StudioTab {
   if (!project.research) return "research";
   if (!project.outline) return "plan";
   if (!project.coverImageUrl) return "design";
@@ -30,14 +40,27 @@ export function EbookStudio({
   project: initialProject,
   chapters: initialChapters,
   storeMode,
+  voiceProfile: initialProfile,
+  launchKit: initialKit,
+  whopListing: initialListing,
+  whopConfigured,
+  initialTab,
 }: {
   project: EbookProject;
   chapters: EbookChapter[];
   storeMode: "local" | "supabase";
+  voiceProfile: CreatorVoiceProfile | null;
+  launchKit: LaunchKit | null;
+  whopListing: WhopListing | null;
+  whopConfigured: boolean;
+  initialTab?: StudioTab;
 }) {
   const [project, setProject] = useState(initialProject);
   const [chapters, setChapters] = useState(initialChapters);
-  const [tab, setTab] = useState<StudioTab>(() => initialTab(initialProject));
+  const [voiceProfile, setVoiceProfile] = useState(initialProfile);
+  const [launchKit, setLaunchKit] = useState(initialKit);
+  const [whopListing, setWhopListing] = useState(initialListing);
+  const [tab, setTab] = useState<StudioTab>(() => initialTab ?? defaultStudioTab(initialProject));
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -76,7 +99,7 @@ export function EbookStudio({
       <div
         role="tablist"
         aria-label="Ebook studio steps"
-        className="mt-5 grid grid-cols-4 gap-1 rounded-xl border border-line bg-[#F4F1EC] p-1"
+        className="mt-5 grid grid-cols-3 gap-1 rounded-xl border border-line bg-[#F4F1EC] p-1 sm:grid-cols-6"
       >
         {TABS.map((item) => (
           <button
@@ -150,6 +173,32 @@ export function EbookStudio({
           <ExportPanel
             project={project}
             chapters={chapters}
+            onError={setError}
+            onNotice={setNotice}
+          />
+        ) : null}
+        {tab === "voice" ? (
+          <VoiceLaunchPanel
+            key={`voice-${project.id}`}
+            project={project}
+            chapters={chapters}
+            initialProfile={voiceProfile}
+            initialKit={launchKit}
+            onProfile={setVoiceProfile}
+            onKit={setLaunchKit}
+            onChapters={setChapters}
+            onProject={setProject}
+            onError={setError}
+            onNotice={setNotice}
+          />
+        ) : null}
+        {tab === "store" ? (
+          <WhopStorePanel
+            key={`store-${project.id}`}
+            project={project}
+            initialListing={whopListing}
+            whopConfigured={whopConfigured}
+            onListing={setWhopListing}
             onError={setError}
             onNotice={setNotice}
           />

@@ -18,6 +18,8 @@ export const PROVIDER_IDS: ProviderId[] = [
   "firecrawl",
   "apify",
   "whop",
+  "youtube",
+  "pexels",
 ];
 
 export function isProviderId(value: unknown): value is ProviderId {
@@ -27,7 +29,7 @@ export function isProviderId(value: unknown): value is ProviderId {
 export interface ProviderUiMeta {
   id: ProviderId;
   label: string;
-  group: "ai" | "search" | "media";
+  group: "ai" | "search" | "media" | "store";
   blurb: string;
   docsUrl: string;
   keyPlaceholder: string;
@@ -101,13 +103,31 @@ export const PROVIDER_UI: ProviderUiMeta[] = [
     freeTier: "$5 free monthly usage",
   },
   {
+    id: "pexels",
+    label: "Pexels",
+    group: "media",
+    blurb: "Free stock photos and video for Shorts scenes. Optional — clean SVG storyboards work without it.",
+    docsUrl: "https://www.pexels.com/api/",
+    keyPlaceholder: "Pexels API key",
+    freeTier: "200 requests/hour",
+  },
+  {
     id: "whop",
-    label: "Whop",
+    label: "Whop Store",
+    group: "store",
+    blurb: "Publish ebook listings and read real sales totals from Whop.",
+    docsUrl: "https://whop.com/dashboard/developer",
+    keyPlaceholder: "Paste Whop API key",
+    freeTier: "Optional — staged previews work without it",
+  },
+  {
+    id: "youtube",
+    label: "YouTube Data API",
     group: "search",
-    blurb: "Stored for Whop marketplace research; not called in Sprint 1.",
-    docsUrl: "https://whop.com/",
-    keyPlaceholder: "Paste Whop key",
-    freeTier: "Optional",
+    blurb: "Official channel discovery with real subscriber counts. Creator discovery works without it.",
+    docsUrl: "https://console.cloud.google.com/apis/credentials",
+    keyPlaceholder: "YouTube Data API v3 key",
+    freeTier: "10,000 units/day",
   },
 ];
 
@@ -128,6 +148,8 @@ const ENV_CREDENTIALS: Record<ProviderId, { key: string[]; account?: string }> =
   firecrawl: { key: ["FIRECRAWL_API_KEY"] },
   apify: { key: ["APIFY_TOKEN"] },
   whop: { key: ["WHOP_API_KEY"] },
+  youtube: { key: ["YOUTUBE_API_KEY"] },
+  pexels: { key: ["PEXELS_API_KEY"] },
 };
 
 function envCredential(provider: ProviderId): { apiKey: string; accountId: string | null } | null {

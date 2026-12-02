@@ -25,7 +25,7 @@ export type SearchProviderId =
   | "serper"
   | "firecrawl";
 
-export type ProviderId = AiProviderId | SearchProviderId | "apify" | "whop";
+export type ProviderId = AiProviderId | SearchProviderId | "apify" | "whop" | "youtube" | "pexels";
 
 export interface Citation {
   label: string;
@@ -133,6 +133,222 @@ export interface EbookProject {
   pdfStoragePath: string | null;
   pdfPublicUrl: string | null;
   wordCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreatorVoiceProfile {
+  id: string;
+  projectId: string;
+  handle: string;
+  name: string;
+  niche: string;
+  audienceNotes: string;
+  toneTraits: string[];
+  cadence: string;
+  vocabulary: string[];
+  signaturePhrases: string[];
+  hooks: string[];
+  audienceFraming: string;
+  doNotUse: string[];
+  adaptedChapters: number[];
+  sampleCount: number;
+  provider: string | null;
+  model: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LaunchDayPlan {
+  day: number;
+  objective: string;
+  channel: string;
+  angle: string;
+  asset: string;
+}
+
+export interface LaunchPitch {
+  subject: string;
+  body: string;
+  followUpSubject: string;
+  followUpBody: string;
+}
+
+export interface LaunchReel {
+  title: string;
+  script: string;
+}
+
+export interface LaunchFaq {
+  question: string;
+  answer: string;
+}
+
+export interface LaunchAssets {
+  reels: LaunchReel[];
+  captions: string[];
+  emailNotes: string[];
+  storyPrompts: string[];
+  faqs: LaunchFaq[];
+  disclosure: string;
+}
+
+export interface LaunchKit {
+  id: string;
+  projectId: string;
+  voiceHandle: string;
+  days: LaunchDayPlan[];
+  pitches: LaunchPitch[];
+  assets: LaunchAssets;
+  provider: string | null;
+  model: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type WhopListingMode = "preview" | "live";
+export type WhopListingStatus = "preview" | "published" | "needs_attention";
+
+export interface WhopListing {
+  id: string;
+  projectId: string;
+  title: string;
+  description: string;
+  accessNote: string;
+  price: number;
+  currency: string;
+  mode: WhopListingMode;
+  status: WhopListingStatus;
+  whopProductId: string | null;
+  storeUrl: string | null;
+  checkoutUrl: string | null;
+  salesCount: number;
+  revenue: number | null;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WhopOverview {
+  connected: boolean;
+  mode: WhopListingMode;
+  listings: WhopListing[];
+  totals: {
+    listings: number;
+    live: number;
+    sales: number;
+    revenue: number | null;
+    currency: string;
+  };
+  warning: string | null;
+}
+
+export type CreatorPlatform = "instagram" | "youtube" | "tiktok" | "newsletter";
+export type CreatorContactStatus = "verified_email" | "unverified" | "dm_only";
+export type CreatorEmailType = "direct" | "role_inbox";
+export type CreatorOutreachStatus = "found" | "pitched" | "replied" | "partnered" | "passed";
+
+export interface CreatorPitch {
+  projectId: string;
+  emailSubject: string;
+  emailBody: string;
+  followUpSubject: string;
+  followUpBody: string;
+  dmMessage: string;
+  provider: string;
+  model: string;
+  generatedAt: string;
+}
+
+export const CREATOR_PLATFORMS: { id: CreatorPlatform; label: string }[] = [
+  { id: "instagram", label: "Instagram" },
+  { id: "youtube", label: "YouTube" },
+  { id: "tiktok", label: "TikTok" },
+  { id: "newsletter", label: "Newsletter / Web" },
+];
+
+export const CREATOR_OUTREACH_STATUSES: CreatorOutreachStatus[] = [
+  "found",
+  "pitched",
+  "replied",
+  "partnered",
+  "passed",
+];
+
+export function isCreatorPlatform(value: unknown): value is CreatorPlatform {
+  return CREATOR_PLATFORMS.some((platform) => platform.id === value);
+}
+
+export function isCreatorOutreachStatus(value: unknown): value is CreatorOutreachStatus {
+  return typeof value === "string" && (CREATOR_OUTREACH_STATUSES as string[]).includes(value);
+}
+
+export interface CreatorLead {
+  id: string;
+  projectId: string | null;
+  name: string;
+  handle: string;
+  platform: CreatorPlatform;
+  profileUrl: string;
+  bioSnippet: string;
+  niche: string;
+  followerHint: string | null;
+  followerCount: number | null;
+  fitScore: number;
+  email: string | null;
+  emailType: CreatorEmailType | null;
+  mxVerified: boolean;
+  website: string | null;
+  contactSourceUrl: string | null;
+  contactStatus: CreatorContactStatus;
+  outreachStatus: CreatorOutreachStatus;
+  pitch: CreatorPitch | null;
+  discoveredVia: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SideHustleModule = "airbnb" | "ads" | "shorts";
+export type SideHustleStatus = "draft" | "ready" | "published";
+
+export const SIDE_HUSTLE_MODULES: { id: SideHustleModule; label: string; href: string }[] = [
+  { id: "airbnb", label: "Airbnb Photo Enhancer", href: "/side-hustles/airbnb" },
+  { id: "ads", label: "Local Ad Remaker", href: "/side-hustles/ads" },
+  { id: "shorts", label: "Faceless Shorts", href: "/side-hustles/shorts" },
+];
+
+export function isSideHustleModule(value: unknown): value is SideHustleModule {
+  return SIDE_HUSTLE_MODULES.some((module) => module.id === value);
+}
+
+export interface SideHustleOutreach {
+  subject: string;
+  body: string;
+  dm: string;
+  offer: string;
+}
+
+export interface SideHustleWhopState {
+  mode: "preview" | "live";
+  status: "preview" | "published" | "needs_attention";
+  price: number;
+  currency: string;
+  productId: string | null;
+  storeUrl: string | null;
+  checkoutUrl: string | null;
+  note: string | null;
+  pushedAt: string | null;
+}
+
+export interface SideHustleProject {
+  id: string;
+  moduleType: SideHustleModule;
+  title: string;
+  status: SideHustleStatus;
+  input: Record<string, unknown>;
+  output: Record<string, unknown> | null;
+  outreachCopy: SideHustleOutreach | null;
+  whopListingId: string | null;
   createdAt: string;
   updatedAt: string;
 }
