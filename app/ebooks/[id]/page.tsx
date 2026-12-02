@@ -49,6 +49,7 @@ export default async function EbookStudioPage({
         whopListing={whopListing}
         whopConfigured={Boolean(whopCredential)}
         initialTab={readTab(query.tab)}
+        autoBuildOnMount={query.autobuild === "1"}
       />
     </AppShell>
   );

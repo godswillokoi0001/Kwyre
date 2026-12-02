@@ -147,15 +147,69 @@ export function discoveryCategories(): string[] {
   return [...AUTO_DISCOVERY_CATEGORIES];
 }
 
+/** Minimum verified Blue-Ocean score required for 1-click Auto-Best selection. */
+export const BLUE_OCEAN_MIN_SCORE = 89;
+
+const REFINEMENT_SUFFIXES: string[][] = [
+  [
+    "monetization pricing checklist",
+    "workflow bottleneck reddit",
+    "platform rules compliance problems",
+    "beginners costly mistakes",
+  ],
+  [
+    "subscriber retention churn fixes",
+    "automation template protocol",
+    "burnout boundary workflow",
+    "niche tool stack issues",
+  ],
+  [
+    "tax legal setup friction",
+    "solo operator daily routine",
+    "conversion funnel dropoff",
+    "payment processor alternatives",
+  ],
+];
+
+const AUTO_DISCOVERY_ROUND_QUERIES: string[][] = [
+  [
+    "AI workflow automation small clinics legal accounting pain points",
+    "Shopify Etsy digital download tax compliance problems",
+    "solo SaaS onboarding churn retention problems",
+    "short term rental pricing automation hosts struggle",
+  ],
+  [
+    "independent physical therapy clinic patient no-show software frustration",
+    "home bakery cottage food labeling compliance problems",
+    "youtube podcast sponsor media kit pricing confusion",
+    "property manager maintenance vendor scheduling chaos",
+  ],
+  [
+    "B2B newsletter sponsor churn renewal problems",
+    "micro-agency scope creep fixed retainer workflow",
+    "mobile notary loan signing agent booking bottlenecks",
+    "local trades service estimator quoting delays",
+  ],
+];
+
 /**
  * Natural-language queries. Quoted urgency phrases starve Tavily/Exa (exact
  * phrase matching inside a date window returns nothing), so the scan asks plain
  * questions and lets the local clustering do the pain filtering.
  */
-export function recentQueries(seed: string): string[] {
+export function recentQueries(seed: string, round = 0): string[] {
   const clean = seed.trim();
   if (!clean) {
+    if (round >= 1 && round <= AUTO_DISCOVERY_ROUND_QUERIES.length) {
+      return [...AUTO_DISCOVERY_ROUND_QUERIES[round - 1]];
+    }
     return AUTO_DISCOVERY_CATEGORIES.map((category) => `${category} pain points problems`);
+  }
+  if (round >= 1 && round <= REFINEMENT_SUFFIXES.length) {
+    return [
+      ...REFINEMENT_SUFFIXES[round - 1].map((suffix) => `${clean} ${suffix}`),
+      `${clean} reddit frustration`,
+    ];
   }
   return [
     `${clean} pain points problems`,
@@ -163,6 +217,22 @@ export function recentQueries(seed: string): string[] {
     `${clean} frustrating workflow`,
     `${clean} reddit`,
     `${clean} willing to pay solution`,
+  ];
+}
+
+export function buildPivotSuggestions(seed: string): string[] {
+  const clean = seed.trim();
+  if (!clean) {
+    return [
+      "AI workflow automation for small clinics",
+      "Etsy & Gumroad digital seller tax compliance",
+      "solo SaaS onboarding churn retention playbook",
+    ];
+  }
+  return [
+    `${clean} monetization & subscriber retention`,
+    `${clean} platform compliance & payment protection`,
+    `${clean} solo creator automation workflow`,
   ];
 }
 
@@ -306,29 +376,47 @@ function toPainEvidence(record: RecentSourceRecord): PainEvidence {
   };
 }
 
+const BUSINESS_FINANCE_SEED =
+  /\b(freelanc|small business|bookkeep|invoice|tax|payroll|lead|sales|prospect|agency|b2b|ecommerce|shopify|inventory|pricing)\b/i;
+
 const PROBLEM_PATTERNS: { key: string; pattern: RegExp; label: string }[] = [
-  { key: "late-payments", pattern: /\b(late|overdue|unpaid|slow[- ]pay\w*|invoice\w*|cash flow|cashflow)\b/i, label: "Cash-flow gaps caused by late client payments" },
+  { key: "late-payments", pattern: /\b(late payment|overdue|unpaid|slow[- ]pay\w*|invoice\w*|cash flow|cashflow)\b/i, label: "Cash-flow gaps caused by late client payments" },
   { key: "receipts", pattern: /\b(receipts?|expenses?|reconcil\w*|transaction categor\w*|bookkeep\w*)\b/i, label: "Receipt capture and transaction reconciliation" },
-  { key: "tax", pattern: /\b(taxes|tax|quarterly payment|estimated payment|deductions?)\b/i, label: "Quarterly tax prep for irregular business income" },
-  { key: "payroll", pattern: /\b(payroll|payroll|employee|contractor pay|wage)\b/i, label: "Payroll planning when revenue fluctuates" },
-  { key: "leads", pattern: /\b(lead|prospect|follow[- ]?up|customer acquisition|client acquisition)\b/i, label: "Lead follow-up when prospects go quiet" },
+  { key: "tax", pattern: /\b(taxes|quarterly tax|estimated payment|deductions?)\b/i, label: "Quarterly tax prep for irregular business income" },
+  { key: "payroll", pattern: /\b(payroll|contractor pay|wage)\b/i, label: "Payroll planning when revenue fluctuates" },
+  { key: "leads", pattern: /\b(lead gen\w*|sales leads?|cold leads?|prospects?|follow[- ]?up|customer acquisition|client acquisition)\b/i, label: "Lead follow-up when prospects go quiet" },
   { key: "pricing", pattern: /\b(pric(e|ing)|undercharg|margin|profit)\b/i, label: "Pricing offers without eroding margins" },
   { key: "inventory", pattern: /\b(inventory|stock|supplier|reorder|fulfillment)\b/i, label: "Inventory and reordering under volatile demand" },
-  { key: "automation", pattern: /\b(automat|spreadsheet|integrat|workflow|software|manual entry)\b/i, label: "Repairing repetitive cross-tool admin workflows" },
+  { key: "automation", pattern: /\b(automat|spreadsheet|integrat|workflow|manual entry)\b/i, label: "Repairing repetitive cross-tool workflows" },
   { key: "compliance", pattern: /\b(compliance|license|permit|regulation|audit|paperwork)\b/i, label: "Reducing recurring compliance paperwork" },
-  { key: "marketing", pattern: /\b(marketing|content|social media|advertis|campaign)\b/i, label: "Consistent customer acquisition on a small budget" },
+  { key: "marketing", pattern: /\b(marketing|social media|advertis|campaign)\b/i, label: "Consistent audience acquisition on a small budget" },
 ];
 
-function problemCategory(text: string): { key: string; label: string } {
-  const match = PROBLEM_PATTERNS.find((item) => item.pattern.test(text));
-  if (match) return { key: match.key, label: match.label };
+function problemCategory(text: string, seed = ""): { key: string; label: string } {
+  const allowBusinessBuckets = !seed.trim() || BUSINESS_FINANCE_SEED.test(seed);
+  if (allowBusinessBuckets) {
+    const match = PROBLEM_PATTERNS.find((item) => item.pattern.test(text));
+    if (match) return { key: match.key, label: match.label };
+  }
+  const seedWords = new Set(
+    (seed.toLowerCase().match(/[a-z][a-z-]{2,}/g) ?? []),
+  );
   const words = text.toLowerCase().match(/[a-z][a-z-]{3,}/g) ?? [];
-  const stopWords = new Set(["this", "that", "with", "from", "have", "when", "what", "about", "just", "into", "your", "they", "need", "help", "wish", "struggling"]);
-  const terms = uniqueBy(words.filter((word) => !stopWords.has(word)), (word) => word).slice(0, 3);
+  const stopWords = new Set([
+    "this", "that", "with", "from", "have", "when", "what", "about", "just", "into",
+    "your", "they", "need", "help", "wish", "struggling", "there", "their", "would",
+    "could", "should", "really", "very", "also", "some", "more", "than", "then",
+  ]);
+  const terms = uniqueBy(
+    words.filter((word) => !stopWords.has(word) && !seedWords.has(word)),
+    (word) => word,
+  ).slice(0, 3);
   const key = terms.join("-");
   return {
     key: key || "specific-workflow",
-    label: terms.length ? `Workflow friction around ${terms.join(" ")}` : "A specific recurring workflow bottleneck",
+    label: terms.length
+      ? `Solving ${terms.join(" ")} friction`
+      : "A specific recurring workflow bottleneck",
   };
 }
 
@@ -353,9 +441,10 @@ function addPainRecord(
   record: RecentSourceRecord,
   cutoff: number,
   createMissing: boolean,
+  seed: string,
 ): void {
   if (!record.text.trim() || !withinRecency(record.publishedAt, cutoff)) return;
-  const category = problemCategory(record.text);
+  const category = problemCategory(record.text, seed);
   const existing = groups.get(category.key);
   if (!existing && !createMissing) return;
   const evidence = toPainEvidence(record);
@@ -378,7 +467,7 @@ export function clusterRecentPain(
   for (const record of records) {
     const host = extractDomain(record.url).toLowerCase();
     if (!host.includes("reddit.com") && host !== "news.ycombinator.com") continue;
-    addPainRecord(groups, record, cutoff, true);
+    addPainRecord(groups, record, cutoff, true, seed);
   }
 
   // Dated news items and live Tavily/Exa hits are real evidence even when the
@@ -388,7 +477,7 @@ export function clusterRecentPain(
     const host = extractDomain(record.url).toLowerCase();
     if (host.includes("reddit.com") || host === "news.ycombinator.com") continue;
     if (!WEB_PAIN_SOURCE.test(record.source)) continue;
-    addPainRecord(groups, record, cutoff, true);
+    addPainRecord(groups, record, cutoff, true, seed);
   }
 
   // Guaranteed fallback: if the pattern buckets still collapse, group the top
@@ -413,7 +502,7 @@ export function clusterRecentPain(
 
   return Array.from(groups.entries())
     .map(([key, evidence]) => {
-      const label = problemCategory(evidence[0]?.quote ?? "").label;
+      const label = problemCategory(evidence[0]?.quote ?? "", seed).label;
       const niche = seed.trim() ? ` for ${truncate(seed.trim(), 70)}` : "";
       return {
         id: slugify(`${key}-${seed}`) || key,
@@ -664,10 +753,12 @@ export async function scanRecentPain(
   seed: string,
   keys: SearchKeys,
   fetchImpl: typeof fetch = fetch,
+  options: { round?: number } = {},
 ): Promise<TrendScan> {
   const cleanSeed = seed.trim().slice(0, 160);
+  const round = Math.max(0, Math.min(3, Math.floor(options.round ?? 0)));
   const autoDiscovered = !cleanSeed;
-  const queries = recentQueries(cleanSeed);
+  const queries = recentQueries(cleanSeed, round);
   const errors: string[] = [];
   const providers = new Set<string>();
   const diagnostics = new Map<string, ProviderDiagnostic>();
@@ -732,8 +823,43 @@ function marketplaceFor(url: string): (typeof MARKETPLACES)[number] | undefined 
   );
 }
 
-export function blueOceanScore(demand: number, competition: number): number {
-  return clampInt(Math.round((demand * (100 - competition)) / 100), 0, 100, 0);
+const BROAD_SATURATED_TERMS =
+  /^(?:productivity|make money online|passive income|fitness|marketing|business|investing|self improvement|wellness|ai|crypto)$/i;
+
+export function specificityClarityPoints(
+  microProblem: string,
+  evidence: PainEvidence[],
+): number {
+  const clean = (microProblem ?? "").trim();
+  if (!clean || BROAD_SATURATED_TERMS.test(clean)) return 3;
+
+  const words = clean.split(/\s+/).filter((w) => w.length >= 3);
+  let pts = words.length >= 5 ? 9 : words.length >= 3 ? 7 : 4;
+
+  const combinedQuotes = evidence.map((e) => e.quote).join(" ");
+  if (/\b(pay|paid|pricing|cost|budget|tool|software|template|checklist|workflow|struggl|frustrat|waste|hours?)\b/i.test(combinedQuotes)) {
+    pts += 4;
+  }
+  if (evidence.length >= 2) pts += 2;
+  return clampInt(pts, 0, 15, 4);
+}
+
+/**
+ * Honest Blue-Ocean score (0–100):
+ * - Verified Demand & Urgency: 0–45 pts
+ * - True Low Competition Gap: 0–40 pts
+ * - Monetization & Specificity Clarity: 0–15 pts
+ * Never inflates weak or saturated candidates to 89+.
+ */
+export function blueOceanScore(
+  demand: number,
+  competition: number,
+  specificityPoints = 10,
+): number {
+  const demandPts = (clampInt(demand, 0, 100, 0) / 100) * 45;
+  const gapPts = ((100 - clampInt(competition, 0, 100, 0)) / 100) * 40;
+  const specPts = clampInt(specificityPoints, 0, 15, 0);
+  return clampInt(Math.round(demandPts + gapPts + specPts), 0, 100, 0);
 }
 
 export async function auditCandidates(
@@ -796,10 +922,11 @@ export async function auditCandidates(
     }).slice(0, 8);
     const coverage = new Set(products.map((product) => product.platform)).size;
     const competition = clampInt(10 + products.length * 12 + coverage * 4, 1, 100, 10);
+    const specPts = specificityClarityPoints(candidate.micro_problem, candidate.evidence);
     return {
       ...candidate,
       competition_score: competition,
-      blue_ocean_score: blueOceanScore(candidate.demand_score, competition),
+      blue_ocean_score: blueOceanScore(candidate.demand_score, competition, specPts),
       saturated: competition > 65,
       marketplace_coverage: candidateResults.filter((item) => item.succeeded).length,
       products,
@@ -860,10 +987,11 @@ export function validateAudits(
       queries.some((query, index) => query !== expectedQueries[index])
     ) return null;
     const coverage = clampInt(audit.marketplace_coverage, 0, 4, 0);
+    const specPts = specificityClarityPoints(source.micro_problem, source.evidence);
     result.push({
       ...source,
       competition_score: competition,
-      blue_ocean_score: blueOceanScore(source.demand_score, competition),
+      blue_ocean_score: blueOceanScore(source.demand_score, competition, specPts),
       saturated: competition > 65,
       marketplace_coverage: Math.min(coverage, queries.length),
       products: products.slice(0, 8),
@@ -1019,9 +1147,12 @@ export function validateSynthesis(
       market_gap: marketGap,
       starter_title: starterTitle,
       starter_subtitle: starterSubtitle,
-      opportunity_verdict: candidate.saturated
-        ? "Saturated search results: proceed only with a sharply distinct mechanism."
-        : "Potential blue-ocean gap based on recent pain evidence and the sampled marketplace results.",
+      opportunity_verdict:
+        candidate.blue_ocean_score >= BLUE_OCEAN_MIN_SCORE
+          ? `Score: ${candidate.blue_ocean_score}/100 · High Demand · Very Low Competition · Verified Live Evidence`
+          : candidate.saturated
+            ? "Saturated search results: proceed only with a sharply distinct mechanism."
+            : "Verified live demand and marketplace gap — compare scores or refine deeper.",
       target_buyer: targetBuyer,
       core_pain: quote.quote,
       core_promise: promise,
@@ -1163,5 +1294,43 @@ export function validateTrendScan(value: unknown): TrendScan | null {
           Boolean(item && typeof item === "object" && typeof item.provider === "string"),
         ).slice(0, 12)
       : undefined,
+  };
+}
+
+export interface BlueOceanGateResult {
+  passedGate: boolean;
+  minScore: number;
+  winner: ResearchIdea | null;
+  bestAvailable: ResearchIdea | null;
+  pivotSuggestions: string[];
+}
+
+/**
+ * Evaluates verified research ideas strictly against the >= 89 Blue-Ocean gate.
+ * Never inflates weak or saturated ideas to pass the gate.
+ */
+export function evaluateBlueOceanWinner(
+  ideas: ResearchIdea[],
+  minScore = BLUE_OCEAN_MIN_SCORE,
+  seed = "",
+): BlueOceanGateResult {
+  const sorted = [...ideas].sort((a, b) => {
+    const scoreA = a.blue_ocean_score ?? blueOceanScore(a.demand_score, a.competition_score, 8);
+    const scoreB = b.blue_ocean_score ?? blueOceanScore(b.demand_score, b.competition_score, 8);
+    return scoreB - scoreA || b.demand_score - a.demand_score;
+  });
+
+  const top = sorted[0] ?? null;
+  const topScore = top
+    ? top.blue_ocean_score ?? blueOceanScore(top.demand_score, top.competition_score, 8)
+    : 0;
+  const passedGate = Boolean(top && !top.saturated && topScore >= minScore);
+
+  return {
+    passedGate,
+    minScore,
+    winner: passedGate ? top : null,
+    bestAvailable: top,
+    pivotSuggestions: passedGate ? [] : buildPivotSuggestions(seed),
   };
 }

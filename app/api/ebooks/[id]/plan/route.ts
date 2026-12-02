@@ -1,5 +1,11 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
-import { GatewayFormatError, GatewayUnavailableError, LLMGateway } from "@/lib/llm/gateway";
+import { checkTopicDrift } from "@/lib/ebooks/topicGuard";
+import {
+  GatewayFormatError,
+  GatewayRefusalError,
+  GatewayUnavailableError,
+  LLMGateway,
+} from "@/lib/llm/gateway";
 import { PLAN_SYSTEM, buildPlanPrompt } from "@/lib/prompts";
 import { getGatewayKeys } from "@/lib/settings";
 import { getStore } from "@/lib/store";
@@ -85,10 +91,10 @@ export async function POST(
     return errorResponse("Choose a research angle before planning the outline.", 400);
   }
 
-  const idea =
-    project.research?.ideas.find((item) => item.topic === project.selectedTopic) ??
-    project.research?.ideas[0];
-  if (!idea) return errorResponse("This project has no research ideas yet.", 400);
+  const idea = project.research?.ideas.find((item) => item.topic === project.selectedTopic);
+  if (!idea) {
+    return errorResponse("The selected research angle is unavailable for this project.", 400);
+  }
 
   const gateway = new LLMGateway({
     keys: await getGatewayKeys(auth.viewer.userId),
@@ -104,7 +110,7 @@ export async function POST(
 
   let outline: EbookOutline;
   try {
-    const { data } = await gateway.completeJSON<unknown>({
+    const { data } = await gateway.completeJSON<EbookOutline>({
       taskName: "plan",
       system: PLAN_SYSTEM,
       prompt: `${buildPlanPrompt({ idea, sources: idea.verified_sources })}${
@@ -113,17 +119,42 @@ export async function POST(
           : ""
       }`,
       maxTokens: 4_200,
+      maxJsonProviderAttempts: 3,
+      validateJSON: (raw) => {
+        const parsed = normalizeOutline(raw, idea);
+        if (selectedTitle) parsed.title = selectedTitle;
+        if (selectedSubtitle) parsed.subtitle = selectedSubtitle;
+        const drift = checkTopicDrift({
+          expectedTopic: project.selectedTopic ?? idea.topic,
+          nicheSeed: project.nicheQuery,
+          targetBuyer: idea.target_buyer,
+          generatedText: [
+            parsed.title,
+            parsed.subtitle,
+            ...parsed.chapters.map((ch) => `${ch.title} ${ch.summary}`),
+          ].join(" "),
+          candidateTitles: [parsed.title],
+        });
+        if (drift.drifted) {
+          throw new Error(drift.reason);
+        }
+        return parsed;
+      },
       projectId: project.id,
     });
-    outline = normalizeOutline(data, idea);
-    if (selectedTitle) outline.title = selectedTitle;
-    if (selectedSubtitle) outline.subtitle = selectedSubtitle;
+    outline = data;
   } catch (error) {
+    if (error instanceof GatewayRefusalError) {
+      return errorResponse(error.message, 422, { refused: true, attempts: error.attempts });
+    }
     if (error instanceof GatewayUnavailableError) {
       return errorResponse(error.message, 503, { attempts: error.attempts });
     }
     if (error instanceof GatewayFormatError) {
-      return errorResponse(`The planner returned malformed JSON. Retry. ${error.message}`, 502);
+      return errorResponse(
+        `The planner drifted or returned malformed JSON across providers. ${error.message}`,
+        422,
+      );
     }
     return errorResponse(messageOf(error), 422);
   }

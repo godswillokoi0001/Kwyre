@@ -4,6 +4,7 @@ export type FailureKind =
   | "quota_exhausted"
   | "model_missing"
   | "model_unsupported"
+  | "safety_refusal"
   | "timeout"
   | "server"
   | "network"
@@ -116,6 +117,19 @@ export function classifyFailure(input: FailureInput): FailureClassification {
     };
   }
 
+  if (
+    /safety|content_filter|prohibited_content|blocklist|policy refusal|refused this/i.test(lower)
+  ) {
+    return {
+      kind: "safety_refusal",
+      status: 422,
+      cooldownMs: null,
+      quarantinesModel: false,
+      retryable: true,
+      message: message || "Provider safety filter refused this topic phrasing.",
+    };
+  }
+
   if (status === 400 || status === 413 || status === 422) {
     return {
       kind: "model_unsupported",
@@ -188,6 +202,16 @@ export class GatewayUnavailableError extends Error {
   constructor(message: string, attempts: { provider: string; model: string; error: string }[]) {
     super(message);
     this.name = "GatewayUnavailableError";
+    this.attempts = attempts;
+  }
+}
+
+export class GatewayRefusalError extends Error {
+  readonly attempts: { provider: string; model: string; error: string }[];
+
+  constructor(message: string, attempts: { provider: string; model: string; error: string }[]) {
+    super(message);
+    this.name = "GatewayRefusalError";
     this.attempts = attempts;
   }
 }

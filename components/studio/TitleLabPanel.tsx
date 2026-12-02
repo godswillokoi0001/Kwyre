@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { EbookProject } from "@/lib/types";
+import { pickBestTitleCandidate, scoreTitleConversion } from "@/lib/ebooks/autoBuild";
 import type { TitleCandidate } from "@/lib/titles";
 import { cn } from "@/lib/cn";
 import { apiJson, EmptyPanel, PanelHeading } from "./shared";
@@ -29,6 +30,23 @@ export function TitleLabPanel({
   const [customTitle, setCustomTitle] = useState("");
   const [customSubtitle, setCustomSubtitle] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // Reset local title state whenever project or selected angle changes
+  useEffect(() => {
+    setCandidates([]);
+    setCustomTitle("");
+    setCustomSubtitle("");
+  }, [project.id, project.selectedTopic]);
+
+  const bestPick = pickBestTitleCandidate(candidates);
+
+  function autoPickBestTitle() {
+    if (!bestPick.best) return;
+    onSelect(bestPick.best.title.trim(), bestPick.best.subtitle.trim());
+    onNotice(
+      `Auto-Picked #1 title "${bestPick.best.title}" (Conversion score: ${bestPick.score}/100).`,
+    );
+  }
 
   async function generate(mode: "generate" | "sharper") {
     setBusy(true);
@@ -101,14 +119,24 @@ export function TitleLabPanel({
             {busy ? "Generating…" : candidates.length ? "New directions" : "Generate 5 titles"}
           </button>
           {candidates.length ? (
-            <button
-              type="button"
-              className="btn-secondary btn-sm"
-              onClick={() => void generate("sharper")}
-              disabled={busy}
-            >
-              Regenerate sharper
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn-secondary btn-sm min-h-11 border-accent/40 text-accent hover:bg-accentSoft"
+                onClick={autoPickBestTitle}
+                disabled={busy}
+              >
+                Auto-Pick Best ({bestPick.score}/100)
+              </button>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() => void generate("sharper")}
+                disabled={busy}
+              >
+                Regenerate sharper
+              </button>
+            </>
           ) : null}
         </div>
       </div>
@@ -128,7 +156,14 @@ export function TitleLabPanel({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <span className="badge">{candidate.formula}</span>
-                  {isSelected ? <span className="badge-accent">Selected</span> : null}
+                  <div className="flex flex-wrap gap-1">
+                    {bestPick.best?.title === candidate.title ? (
+                      <span className="badge-accent">
+                        Best · {scoreTitleConversion(candidate)}/100
+                      </span>
+                    ) : null}
+                    {isSelected ? <span className="badge-accent">Selected</span> : null}
+                  </div>
                 </div>
                 <label className="label mt-4 block" htmlFor={`title-${index}`}>
                   Candidate {index + 1}

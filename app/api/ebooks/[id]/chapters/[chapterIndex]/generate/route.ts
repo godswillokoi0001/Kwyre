@@ -5,7 +5,11 @@ import {
   sanitizeChapterProse,
 } from "@/lib/ebooks/sanitizeChapter";
 import { extractVisualBlocks } from "@/lib/pdf/visualBlocks";
-import { GatewayUnavailableError, LLMGateway } from "@/lib/llm/gateway";
+import {
+  GatewayRefusalError,
+  GatewayUnavailableError,
+  LLMGateway,
+} from "@/lib/llm/gateway";
 import { WRITE_SYSTEM, buildChapterPrompt } from "@/lib/prompts";
 import { getGatewayKeys } from "@/lib/settings";
 import { getStore } from "@/lib/store";
@@ -109,6 +113,9 @@ export async function POST(
     });
   } catch (error) {
     await store.updateChapter(auth.viewer.userId, id, index, { status: "pending" });
+    if (error instanceof GatewayRefusalError) {
+      return errorResponse(error.message, 422, { refused: true, attempts: error.attempts });
+    }
     const status = error instanceof GatewayUnavailableError ? 503 : 502;
     return errorResponse(messageOf(error), status, {
       attempts: error instanceof GatewayUnavailableError ? error.attempts : undefined,

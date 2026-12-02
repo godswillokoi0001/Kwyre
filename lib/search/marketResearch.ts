@@ -33,12 +33,12 @@ export interface ResearchEvidence {
   errors: string[];
 }
 
-/** Auto-discovery seeds used when the user leaves the niche field blank. */
+/** Diverse cross-domain seeds (never hardcoded to a single business cliché). */
 export const DEFAULT_DISCOVERY_SEEDS = [
-  "freelance client acquisition",
-  "small business bookkeeping",
-  "first-time landlord",
-  "etsy digital product sellers",
+  "AI workflow automation for solo practitioners",
+  "home sourdough fermentation troubleshooting",
+  "first-time landlord maintenance systems",
+  "etsy digital product pricing and conversion",
 ];
 
 const MARKETPLACE_HOSTS = ["etsy.com", "amazon.", "gumroad.com", "whop.com"];
@@ -234,15 +234,17 @@ export function buildEvidenceIdeas(seed: string, evidence: ResearchEvidence): Re
     const anchor = anchorFor();
     if (!anchor) break;
     const lowerQuote = anchor.quote.toLowerCase();
-    const topic = /\b(invoice|late payment|cash flow|cashflow)\b/.test(lowerQuote)
-      ? `Cash-flow planning around delayed payments`
-      : /\b(receipt|expense|bookkeep|reconcil)\b/.test(lowerQuote)
-        ? `Receipt capture and bookkeeping workflow repair`
-        : /\b(tax|deduction|quarterly payment)\b/.test(lowerQuote)
-          ? `Tax preparation for irregular business income`
-          : /\b(pric|margin|undercharg)\b/.test(lowerQuote)
-            ? `Pricing decisions that protect small-business margins`
-            : `Specific workflow bottleneck for ${truncate(seed, 48) || "independent operators"}`;
+    const isFinanceSeed = /\b(cash|invoice|bookkeep|receipt|tax|financ|payroll|pric|margin)\b/i.test(seed);
+    const topic =
+      isFinanceSeed && /\b(invoice|late payment|cash flow|cashflow)\b/.test(lowerQuote)
+        ? `Cash-flow planning around delayed payments`
+        : isFinanceSeed && /\b(receipt|expense|bookkeep|reconcil)\b/.test(lowerQuote)
+          ? `Receipt capture and bookkeeping workflow repair`
+          : isFinanceSeed && /\b(tax|deduction|quarterly payment)\b/.test(lowerQuote)
+            ? `Tax preparation for irregular business income`
+            : isFinanceSeed && /\b(pric|margin|undercharg)\b/.test(lowerQuote)
+              ? `Pricing decisions that protect margins`
+              : `${truncate(seed, 48) || "Focused workflow"} — bottleneck ${index + 1}`;
 
     const demand = clampInt(
       52 + Math.round(Math.log2(1 + Math.max(0, anchors[index]?.score ?? 0)) * 5) + index,
@@ -254,13 +256,14 @@ export function buildEvidenceIdeas(seed: string, evidence: ResearchEvidence): Re
     if (product) usedProductUrls.add(canonicalizeUrl(product.url));
     const assignedProducts = product ? [product] : [];
     const competition = clampInt(10 + assignedProducts.length * 15, 1, 100, 10);
-    const promise = /\b(invoice|late payment|cash flow|cashflow)\b/.test(lowerQuote)
-      ? `Build a weekly cash forecast that exposes late-payment gaps before payroll is at risk. Focus on: ${truncate(anchor.quote, 72)}`
-      : /\b(receipt|expense|bookkeep|reconcil)\b/.test(lowerQuote)
-        ? `Close the books each week with a repeatable receipt-to-ledger reconciliation. Focus on: ${truncate(anchor.quote, 72)}`
-        : /\b(tax|deduction|quarterly payment)\b/.test(lowerQuote)
-          ? `Set aside tax cash and prepare quarterly filings from current transaction records. Focus on: ${truncate(anchor.quote, 72)}`
-          : `Resolve this documented workflow bottleneck with a measurable ${index + 1}-step action plan. Focus on: ${truncate(anchor.quote, 72)}`;
+    const promise =
+      isFinanceSeed && /\b(invoice|late payment|cash flow|cashflow)\b/.test(lowerQuote)
+        ? `Build a weekly cash forecast that exposes late-payment gaps before payroll is at risk. Focus on: ${truncate(anchor.quote, 72)}`
+        : isFinanceSeed && /\b(receipt|expense|bookkeep|reconcil)\b/.test(lowerQuote)
+          ? `Close the books each week with a repeatable receipt-to-ledger reconciliation. Focus on: ${truncate(anchor.quote, 72)}`
+          : isFinanceSeed && /\b(tax|deduction|quarterly payment)\b/.test(lowerQuote)
+            ? `Set aside tax cash and prepare quarterly filings from current transaction records. Focus on: ${truncate(anchor.quote, 72)}`
+            : `Resolve this documented ${truncate(seed, 40) || "workflow"} bottleneck with a measurable ${index + 1}-step action plan. Focus on: ${truncate(anchor.quote, 72)}`;
     const source = evidenceUrlIndex(evidence).get(canonicalizeUrl(anchor.url));
 
     ideas.push({

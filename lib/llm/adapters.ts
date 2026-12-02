@@ -1,4 +1,5 @@
 import type { AiProviderId } from "@/lib/types";
+import { detectSafetyRefusal } from "@/lib/ebooks/topicGuard";
 import { classifyFailure, GatewayProviderError } from "./errors";
 import { stripThinkTags } from "./normalize";
 import { buildGeminiGenerationConfig, sanitizeGeminiPayload } from "./sanitize";
@@ -141,6 +142,21 @@ async function callGoogle(input: ProviderCallInput, fetchImpl: typeof fetch): Pr
     | undefined;
   const parts = candidates?.[0]?.content?.parts ?? [];
   const finishReason = candidates?.[0]?.finishReason;
+  const feedback = parsed?.promptFeedback as Record<string, unknown> | undefined;
+  const blockReason = typeof feedback?.blockReason === "string" ? feedback.blockReason : undefined;
+
+  const safetyCheck = detectSafetyRefusal({ finishReason, blockReason });
+  if (safetyCheck.refused) {
+    throw new GatewayProviderError({
+      kind: "safety_refusal",
+      status: 422,
+      cooldownMs: null,
+      quarantinesModel: false,
+      retryable: true,
+      message: `Gemini safety filter blocked this prompt (${finishReason ?? blockReason ?? "safety"}).`,
+    });
+  }
+
   const text = parts
     .filter((part) => part && part.thought !== true && typeof part.text === "string")
     .map((part) => String(part.text))
@@ -148,10 +164,9 @@ async function callGoogle(input: ProviderCallInput, fetchImpl: typeof fetch): Pr
     .trim();
 
   if (!text) {
-    const feedback = parsed?.promptFeedback as Record<string, unknown> | undefined;
     throw emptyResponseError(
       "Gemini",
-      String(finishReason ?? feedback?.blockReason ?? "empty candidate"),
+      String(finishReason ?? blockReason ?? "empty candidate"),
     );
   }
   return { text, finishReason };
@@ -215,6 +230,19 @@ async function callOpenAiCompatible(
   const choices = response.parsed?.choices as
     | { message?: { content?: unknown }; finish_reason?: string }[]
     | undefined;
+  const finishReason = choices?.[0]?.finish_reason;
+  const safetyCheck = detectSafetyRefusal({ finishReason });
+  if (safetyCheck.refused) {
+    throw new GatewayProviderError({
+      kind: "safety_refusal",
+      status: 422,
+      cooldownMs: null,
+      quarantinesModel: false,
+      retryable: true,
+      message: `${meta.label} content filter triggered (finish_reason=${finishReason}).`,
+    });
+  }
+
   const content = choices?.[0]?.message?.content;
   let text = "";
   if (typeof content === "string") text = content;
@@ -226,9 +254,9 @@ async function callOpenAiCompatible(
 
   text = stripThinkTags(text);
   if (!text) {
-    throw emptyResponseError(meta.label, String(choices?.[0]?.finish_reason ?? "empty content"));
+    throw emptyResponseError(meta.label, String(finishReason ?? "empty content"));
   }
-  return { text, finishReason: choices?.[0]?.finish_reason };
+  return { text, finishReason };
 }
 
 async function callCloudflare(input: ProviderCallInput, fetchImpl: typeof fetch): Promise<ProviderCallResult> {

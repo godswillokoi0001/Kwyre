@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { EbookChapter, EbookProject } from "@/lib/types";
 import { THEMES } from "@/lib/types";
+import type { AutoBuildReceipt } from "@/lib/ebooks/autoBuild";
 import { archetypeMeta, selectArchetypeForTopic } from "@/lib/pdf/archetypes";
+import { extractVisualBlocks } from "@/lib/pdf/visualBlocks";
 import { coverLayoutStorageKey, isCoverLayoutId, type CoverLayoutId } from "@/lib/cover/layouts";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
@@ -44,11 +46,22 @@ function isAbortError(error: unknown): boolean {
 interface Props {
   project: EbookProject;
   chapters: EbookChapter[];
+  autoBuildReceipt?: AutoBuildReceipt | null;
+  onOpenVoice?: () => void;
+  onOpenStore?: () => void;
   onError: (message: string | null) => void;
   onNotice: (message: string | null) => void;
 }
 
-export function ExportPanel({ project, chapters, onError, onNotice }: Props) {
+export function ExportPanel({
+  project,
+  chapters,
+  autoBuildReceipt,
+  onOpenVoice,
+  onOpenStore,
+  onError,
+  onNotice,
+}: Props) {
   const [busy, setBusy] = useState(false);
   const [badge, setBadge] = useState<string | null>(null);
   const [coverLayout, setCoverLayout] = useState<CoverLayoutId | null>(null);
@@ -163,6 +176,17 @@ export function ExportPanel({ project, chapters, onError, onNotice }: Props) {
     setBusy(false);
   }
 
+  const totalVisuals =
+    (project.coverImageUrl ? 1 : 0) +
+    chapters.reduce(
+      (sum, ch) =>
+        sum +
+        (ch.chapterVisuals?.length || (ch.featureImageUrl ? 1 : 0)) +
+        extractVisualBlocks(ch.contentMarkdown).blocks.length,
+      0,
+    );
+  const verifiedWinnerScore = idea?.blue_ocean_score ?? null;
+
   return (
     <section>
       <PanelHeading
@@ -170,6 +194,62 @@ export function ExportPanel({ project, chapters, onError, onNotice }: Props) {
         title="A crisp A4 PDF, or instant browser print."
         description="With a Cloudflare token, the PDF is rendered server-side and saved to Supabase Storage. Without one, the print view opens with exact print CSS — export never blocks the workflow."
       />
+
+      {autoBuildReceipt || (project.designStatus === "ready" && verifiedWinnerScore !== null) ? (
+        <div className="mt-5 rounded-xl border border-[#BFDCCF] bg-accentSoft p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-accent">
+                Auto-Build Receipt · Ready to Sell
+              </p>
+              <h3 className="mt-1 font-serif text-xl text-ink">
+                {autoBuildReceipt?.winningTitle ?? project.outline?.title ?? project.selectedTopic}
+              </h3>
+              <p className="mt-1 text-xs text-muted">
+                Blue-Ocean Score:{" "}
+                <strong className="text-ink">
+                  {autoBuildReceipt?.blueOceanScore ?? verifiedWinnerScore}/100
+                </strong>
+                {autoBuildReceipt ? (
+                  <>
+                    {" "}· Title Conversion:{" "}
+                    <strong className="text-ink">{autoBuildReceipt.titleConversionScore}/100</strong>
+                  </>
+                ) : null}{" "}
+                · {done} Chapters · {totalVisuals} Visuals · {theme}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn-primary btn-sm min-h-11"
+                onClick={() => void exportPdf()}
+                disabled={busy || done === 0}
+              >
+                {busy ? "Building PDF…" : "Download Magazine PDF"}
+              </button>
+              {onOpenVoice ? (
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm min-h-11"
+                  onClick={onOpenVoice}
+                >
+                  Generate 7-Day Launch Kit
+                </button>
+              ) : null}
+              {onOpenStore ? (
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm min-h-11"
+                  onClick={onOpenStore}
+                >
+                  Publish to Whop Store
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <LiveActionLoader
         title="Exporting your print-ready book"

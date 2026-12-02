@@ -1,9 +1,11 @@
 import type { AiProviderId, ExecutionLogInput } from "@/lib/types";
+import { detectSafetyRefusal } from "@/lib/ebooks/topicGuard";
 import { estimateTokens } from "@/lib/text";
 import { callProvider } from "./adapters";
 import {
   classifyFailure,
   GatewayProviderError,
+  GatewayRefusalError,
   GatewayUnavailableError,
   type FailureClassification,
 } from "./errors";
@@ -17,7 +19,7 @@ import {
   type TaskName,
 } from "./types";
 
-export { GatewayUnavailableError } from "./errors";
+export { GatewayRefusalError, GatewayUnavailableError } from "./errors";
 
 export const DEFAULT_ATTEMPT_TIMEOUT_MS = 12_000;
 export const DEFAULT_MAX_ATTEMPTS = 8;
@@ -283,6 +285,20 @@ export class LLMGateway {
             text.slice(-150),
           );
         }
+        const safetyRefusal = detectSafetyRefusal({ text, finishReason });
+        if (safetyRefusal.refused) {
+          throw new GatewayProviderError(
+            {
+              kind: "safety_refusal",
+              status: 422,
+              cooldownMs: null,
+              quarantinesModel: false,
+              retryable: true,
+              message: `${candidate.provider} refused this prompt (${safetyRefusal.reason})`,
+            },
+            text.slice(-150),
+          );
+        }
 
         const latencyMs = Math.max(0, now() - attemptStart);
         modelCooldowns.delete(candidateSignature(candidate.keyId, candidate.model));
@@ -346,6 +362,19 @@ export class LLMGateway {
           projectId: request.projectId ?? null,
         });
       }
+    }
+
+    const allRefused =
+      attempts.length > 0 && attempts.every((attempt) => attempt.kind === "safety_refusal");
+    if (allRefused) {
+      throw new GatewayRefusalError(
+        "The free AI providers refused this topic phrasing due to content safety filters. Rephrase the topic angle in neutral educational/creator-business terms and retry.",
+        attempts.map((attempt) => ({
+          provider: attempt.provider,
+          model: attempt.model,
+          error: attempt.error ?? "",
+        })),
+      );
     }
 
     const last = attempts[attempts.length - 1];

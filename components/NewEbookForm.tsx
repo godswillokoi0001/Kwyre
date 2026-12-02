@@ -6,10 +6,10 @@ import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
 
 const SUGGESTIONS = [
-  "freelance client acquisition",
-  "small business bookkeeping",
-  "first-time landlord",
-  "etsy digital product sellers",
+  "AI workflow automation for solo clinics",
+  "home sourdough fermentation troubleshooting",
+  "first-time landlord maintenance systems",
+  "etsy digital product pricing and conversion",
 ];
 
 const CREATION_STAGES: ProgressStage[] = [
@@ -21,14 +21,14 @@ const CREATION_STAGES: ProgressStage[] = [
   },
   {
     key: "market",
-    label: "Running initial market/niche check…",
-    detail: "Checking buyer language and live evidence before the studio opens.",
+    label: "Preparing Blue-Ocean hunter & studio…",
+    detail: "Checking workspace keys and initializing live research.",
     expectedSeconds: 8,
   },
   {
     key: "studio",
-    label: "Preparing Ebook Studio…",
-    detail: "Loading research, planning, writing, design, and export tools.",
+    label: "Launching Ebook Studio…",
+    detail: "Loading research, title lab, writing, design, and export tools.",
     expectedSeconds: 6,
   },
 ];
@@ -40,14 +40,14 @@ function isAbortError(error: unknown): boolean {
 export function NewEbookForm() {
   const router = useRouter();
   const [niche, setNiche] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busyMode, setBusyMode] = useState<"manual" | "autobuild" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
 
-  async function start() {
+  async function start(mode: "manual" | "autobuild") {
     const controller = new AbortController();
     controllerRef.current = controller;
-    setBusy(true);
+    setBusyMode(mode);
     setError(null);
     try {
       const res = await fetch("/api/ebooks", {
@@ -58,11 +58,15 @@ export function NewEbookForm() {
       });
       const data = (await res.json()) as { project?: { id: string }; error?: string };
       if (!res.ok || !data.project) throw new Error(data.error ?? "Could not create the project.");
-      router.push(`/ebooks/${data.project.id}`);
+      router.push(
+        mode === "autobuild"
+          ? `/ebooks/${data.project.id}?autobuild=1`
+          : `/ebooks/${data.project.id}`,
+      );
     } catch (err) {
       if (isAbortError(err)) return;
       setError(err instanceof Error ? err.message : String(err));
-      setBusy(false);
+      setBusyMode(null);
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
     }
@@ -71,8 +75,10 @@ export function NewEbookForm() {
   function cancel() {
     controllerRef.current?.abort();
     controllerRef.current = null;
-    setBusy(false);
+    setBusyMode(null);
   }
+
+  const busy = busyMode !== null;
 
   return (
     <div className="card mt-6 p-5 sm:p-6">
@@ -80,24 +86,39 @@ export function NewEbookForm() {
         Niche or seed (optional)
       </label>
       <p className="mt-1 text-sm leading-6 text-muted">
-        Leave it blank to let the researcher pick an evergreen pain point and build four angles
-        from live evidence.
+        Leave it blank to let the Blue-Ocean hunter discover a verified high-demand,
+        very-low-competition opportunity (Score &gt;= 89), or enter your own topic.
       </p>
-      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+      <div className="mt-3 flex flex-col gap-2.5 sm:flex-row">
         <input
           id="niche"
-          className="input"
+          className="input min-h-11"
           value={niche}
           onChange={(event) => setNiche(event.target.value)}
-          placeholder="e.g. bookkeeping for solo consultants"
+          placeholder="e.g. AI workflow automation for solo clinics"
           maxLength={160}
           disabled={busy}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !busy) void start();
+            if (event.key === "Enter" && !busy) void start("manual");
           }}
         />
-        <button type="button" className="btn-primary shrink-0" onClick={() => void start()} disabled={busy}>
-          {busy ? "Creating…" : "Create workspace"}
+        <button
+          type="button"
+          className="btn-primary min-h-11 shrink-0"
+          onClick={() => void start("autobuild")}
+          disabled={busy}
+        >
+          {busyMode === "autobuild"
+            ? "Launching Auto-Build…"
+            : "Auto-Build Best Ebook (Score >= 89)"}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary min-h-11 shrink-0"
+          onClick={() => void start("manual")}
+          disabled={busy}
+        >
+          {busyMode === "manual" ? "Creating…" : "Create workspace"}
         </button>
       </div>
 
@@ -106,7 +127,7 @@ export function NewEbookForm() {
           <button
             key={suggestion}
             type="button"
-            className="min-h-9 rounded-full border border-line bg-[#F7F5F1] px-3 text-xs text-muted hover:border-accent hover:text-accent"
+            className="min-h-11 rounded-full border border-line bg-[#F7F5F1] px-3.5 text-xs text-muted hover:border-accent hover:text-accent"
             disabled={busy}
             onClick={() => setNiche(suggestion)}
           >
@@ -122,7 +143,11 @@ export function NewEbookForm() {
       ) : null}
 
       <LiveActionLoader
-        title="Creating your Ebook Studio"
+        title={
+          busyMode === "autobuild"
+            ? "Preparing 1-Click Auto-Build (Score >= 89)"
+            : "Creating your Ebook Studio"
+        }
         stages={CREATION_STAGES}
         isRunning={busy}
         onCancel={cancel}
@@ -130,9 +155,18 @@ export function NewEbookForm() {
 
       <div className="mt-6 grid gap-3 border-t border-line pt-5 sm:grid-cols-3">
         {[
-          ["1. Research", "Live Reddit threads and marketplace listings, with clickable sources."],
-          ["2. Write", "One checkpointed chapter per call. Stop or regenerate any chapter."],
-          ["3. Export", "Three print themes, AI or SVG cover, PDF or instant browser print."],
+          [
+            "1. Auto-Research (>= 89)",
+            "Multi-round live buyer pain & marketplace gap hunter with anti-inflation scoring.",
+          ],
+          [
+            "2. Auto-Title & Write",
+            "Topic-locked titles and sequential chapters with verified inline citations.",
+          ],
+          [
+            "3. Bespoke Magazine PDF",
+            "Auto-matched editorial archetype, FLUX cover, and ready-to-sell export receipt.",
+          ],
         ].map(([title, body]) => (
           <div key={title}>
             <p className="text-xs font-semibold text-ink">{title}</p>

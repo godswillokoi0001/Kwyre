@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EbookProject, ResearchIdea, ResearchPayload } from "@/lib/types";
+import { BLUE_OCEAN_MIN_SCORE } from "@/lib/search/trendPipeline";
 import { cn } from "@/lib/cn";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
@@ -42,11 +43,19 @@ interface Props {
 
 export function ResearchPanel({ project, onProject, onError, onNotice, onDone }: Props) {
   const [seed, setSeed] = useState(project.nicheQuery ?? "");
-  const [busy, setBusy] = useState<"niche" | "discover" | "select" | null>(null);
+  const [busy, setBusy] = useState<"niche" | "discover" | "autopick" | "select" | null>(null);
   const [researchStage, setResearchStage] = useState(0);
+  const [pivotSuggestions, setPivotSuggestions] = useState<string[]>([]);
+  const [bestBelowGate, setBestBelowGate] = useState<ResearchIdea | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const ideas = project.research?.ideas ?? [];
   const meta = project.research?.meta;
+
+  useEffect(() => {
+    setSeed(project.nicheQuery ?? "");
+    setPivotSuggestions([]);
+    setBestBelowGate(null);
+  }, [project.id, project.nicheQuery]);
 
   async function runResearch(discover: boolean) {
     const controller = new AbortController();
@@ -95,6 +104,72 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
           scanResult.warning ? ` ${scanResult.warning}` : ""
         }`,
       );
+    } catch (error) {
+      if (isAbortError(error)) return;
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (controllerRef.current === controller) controllerRef.current = null;
+      setBusy(null);
+    }
+  }
+
+  async function autoPickBest(overrideSeed?: string) {
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setBusy("autopick");
+    setResearchStage(0);
+    setPivotSuggestions([]);
+    setBestBelowGate(null);
+    onError(null);
+    onNotice(null);
+    const activeSeed = (overrideSeed ?? seed).trim();
+
+    try {
+      let latestProject = project;
+      let winner: ResearchIdea | null = null;
+      let bestAvailable: ResearchIdea | null = null;
+      let pivots: string[] = [];
+
+      for (let round = 0; round <= 3; round += 1) {
+        if (controller.signal.aborted) break;
+        setResearchStage(round === 0 ? 0 : 1);
+        const res = await apiJson<{
+          project: EbookProject;
+          passedGate: boolean;
+          winner: ResearchIdea | null;
+          bestAvailable: ResearchIdea | null;
+          pivotSuggestions: string[];
+        }>("/api/ebooks/research/auto-pick", {
+          method: "POST",
+          signal: controller.signal,
+          body: JSON.stringify({
+            projectId: project.id,
+            seed: activeSeed,
+            round,
+            minScore: BLUE_OCEAN_MIN_SCORE,
+            lock: true,
+          }),
+        });
+        latestProject = res.project;
+        onProject(latestProject);
+        winner = res.winner;
+        bestAvailable = res.bestAvailable;
+        pivots = res.pivotSuggestions;
+        if (res.passedGate && winner) break;
+      }
+
+      if (winner) {
+        setResearchStage(2);
+        onNotice(
+          `Auto-Picked >= ${BLUE_OCEAN_MIN_SCORE} Winner: "${winner.topic}" (Score: ${winner.blue_ocean_score}/100 · High Demand · Very Low Competition · Verified Live Evidence).`,
+        );
+      } else {
+        setBestBelowGate(bestAvailable);
+        setPivotSuggestions(pivots);
+        onNotice(
+          `Honest score check: top verified angle reached ${bestAvailable?.blue_ocean_score ?? 0}/100 (below the ${BLUE_OCEAN_MIN_SCORE} gate). Choose a 1-click adjacent pivot or lock manually.`,
+        );
+      }
     } catch (error) {
       if (isAbortError(error)) return;
       onError(error instanceof Error ? error.message : String(error));
@@ -156,11 +231,19 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
           </button>
           <button
             type="button"
-            className="btn-secondary shrink-0"
+            className="btn-secondary min-h-11 shrink-0"
             onClick={() => void runResearch(true)}
             disabled={busy !== null}
           >
             {busy === "discover" ? "Scanning…" : "Discover trending pain points"}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary min-h-11 shrink-0 border-accent/40 text-accent hover:bg-accentSoft"
+            onClick={() => void autoPickBest()}
+            disabled={busy !== null}
+          >
+            {busy === "autopick" ? "Hunting >= 89…" : "Auto-Pick Best (>= 89)"}
           </button>
         </div>
         <p className="mt-2 text-xs text-muted">
@@ -168,6 +251,30 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
           Settings adds richer results, but is never required.
         </p>
       </div>
+
+      {pivotSuggestions.length > 0 ? (
+        <div className="mt-4 rounded-xl border border-amber-300/80 bg-amber-50 p-4 text-xs text-amber-950">
+          <p className="font-semibold">
+            Highest honest score in this seed: {bestBelowGate?.blue_ocean_score ?? 0}/100 (below &gt;= 89).
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {pivotSuggestions.map((pivot) => (
+              <button
+                key={pivot}
+                type="button"
+                className="btn-primary btn-sm min-h-11"
+                disabled={busy !== null}
+                onClick={() => {
+                  setSeed(pivot);
+                  void autoPickBest(pivot);
+                }}
+              >
+                Pivot to Adjacent &gt;= 89: {pivot}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {meta ? (
         <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px]">
@@ -192,14 +299,20 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
 
       <LiveActionLoader
         title={
-          busy === "discover"
-            ? "Discovering recent buyer pain"
-            : "Researching your niche"
+          busy === "autopick"
+            ? "Hunting verified >= 89 Blue-Ocean winner"
+            : busy === "discover"
+              ? "Discovering recent buyer pain"
+              : "Researching your niche"
         }
         stages={RESEARCH_STAGES}
         activeStageIndex={researchStage}
-        isRunning={busy === "niche" || busy === "discover"}
-        onCancel={busy === "niche" || busy === "discover" ? cancelResearch : undefined}
+        isRunning={busy === "niche" || busy === "discover" || busy === "autopick"}
+        onCancel={
+          busy === "niche" || busy === "discover" || busy === "autopick"
+            ? cancelResearch
+            : undefined
+        }
       />
 
       {ideas.length === 0 && busy === null ? (
@@ -222,6 +335,11 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <h3 className="min-w-0 font-serif text-lg leading-snug">{idea.topic}</h3>
                 <div className="flex flex-wrap gap-1">
+                  {(idea.blue_ocean_score ?? 0) >= BLUE_OCEAN_MIN_SCORE && !idea.saturated ? (
+                    <span className="badge-accent">
+                      Score: {idea.blue_ocean_score}/100 · Verified &gt;= 89 Winner
+                    </span>
+                  ) : null}
                   {idea.saturated ? (
                     <span className="badge border-[#E6C9C4] bg-[#FBF0EE] text-[#8C3A2B]">
                       Crowded search

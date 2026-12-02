@@ -1,15 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CreatorVoiceProfile,
   EbookChapter,
   EbookProject,
   LaunchKit,
+  ResearchIdea,
   WhopListing,
 } from "@/lib/types";
+import {
+  AUTO_BUILD_STAGES,
+  runAutoBuildPipeline,
+  type AutoBuildReceipt,
+} from "@/lib/ebooks/autoBuild";
 import { DeleteProjectButton } from "@/components/DeleteProjectButton";
+import { LiveActionLoader } from "@/components/LiveActionLoader";
 import { StatusBadge } from "@/components/StatusBadge";
 import { cn } from "@/lib/cn";
 import { ResearchPanel } from "./ResearchPanel";
@@ -55,6 +62,7 @@ export function EbookStudio({
   whopListing: initialListing,
   whopConfigured,
   initialTab,
+  autoBuildOnMount = false,
 }: {
   project: EbookProject;
   chapters: EbookChapter[];
@@ -64,6 +72,7 @@ export function EbookStudio({
   whopListing: WhopListing | null;
   whopConfigured: boolean;
   initialTab?: StudioTab;
+  autoBuildOnMount?: boolean;
 }) {
   const [project, setProject] = useState(initialProject);
   const [chapters, setChapters] = useState(initialChapters);
@@ -75,6 +84,119 @@ export function EbookStudio({
   const [tab, setTab] = useState<StudioTab>(() => initialTab ?? defaultStudioTab(initialProject));
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Auto-Build state
+  const [autoBuilding, setAutoBuilding] = useState(false);
+  const [autoStageIndex, setAutoStageIndex] = useState(0);
+  const [autoStageDetail, setAutoStageDetail] = useState<string | null>(null);
+  const [autoBuildReceipt, setAutoBuildReceipt] = useState<AutoBuildReceipt | null>(null);
+  const [pivotPrompt, setPivotPrompt] = useState<{
+    bestAvailable: ResearchIdea | null;
+    suggestions: string[];
+  } | null>(null);
+  const autoAbortRef = useRef<AbortController | null>(null);
+  const autoMountedRef = useRef<string | null>(null);
+  const prevTopicRef = useRef<string | null>(initialProject.selectedTopic);
+
+  // Reset all project-scoped state cleanly whenever navigating to another project ID
+  useEffect(() => {
+    setProject(initialProject);
+    setChapters(initialChapters);
+    setVoiceProfile(initialProfile);
+    setLaunchKit(initialKit);
+    setWhopListing(initialListing);
+    setSelectedTitle(initialProject.outline?.title ?? "");
+    setSelectedSubtitle(initialProject.outline?.subtitle ?? "");
+    setError(null);
+    setNotice(null);
+    setPivotPrompt(null);
+    setAutoBuildReceipt(null);
+    prevTopicRef.current = initialProject.selectedTopic;
+  }, [initialProject, initialChapters, initialProfile, initialKit, initialListing]);
+
+  // Clear stale title selection whenever the user locks a different research angle
+  useEffect(() => {
+    if (prevTopicRef.current !== project.selectedTopic) {
+      prevTopicRef.current = project.selectedTopic;
+      if (!project.outline) {
+        setSelectedTitle("");
+        setSelectedSubtitle("");
+      }
+    }
+  }, [project.selectedTopic, project.outline]);
+
+  const startAutoBuild = useCallback(
+    async (overrideSeed?: string) => {
+      const controller = new AbortController();
+      autoAbortRef.current = controller;
+      setAutoBuilding(true);
+      setAutoStageIndex(0);
+      setAutoStageDetail("Initializing 1-Click Auto-Build (Score >= 89)…");
+      setPivotPrompt(null);
+      setError(null);
+      setNotice(null);
+
+      try {
+        const outcome = await runAutoBuildPipeline({
+          project,
+          chapters,
+          seed: overrideSeed,
+          signal: controller.signal,
+          onStage: (index, detail) => {
+            setAutoStageIndex(index);
+            setAutoStageDetail(detail);
+          },
+          onProject: (next) => setProject(next),
+          onChapters: (next) => setChapters(next),
+          onTitleSelected: (nextTitle, nextSubtitle) => {
+            setSelectedTitle(nextTitle);
+            setSelectedSubtitle(nextSubtitle);
+          },
+        });
+
+        if (outcome.status === "completed") {
+          setAutoBuildReceipt(outcome.receipt);
+          setTab("export");
+          setNotice(
+            `Auto-Build complete: "${outcome.receipt.winningTitle}" (Blue-Ocean ${outcome.receipt.blueOceanScore}/100) is ready to export.`,
+          );
+        } else if (outcome.status === "needs_pivot") {
+          setPivotPrompt({
+            bestAvailable: outcome.bestAvailable,
+            suggestions: outcome.pivotSuggestions,
+          });
+          setTab("research");
+          setNotice(
+            `After 3 live refinement rounds, the highest honest verified score in this seed was ${
+              outcome.bestAvailable?.blue_ocean_score ?? 0
+            }/100 (below the 89 gate). Pivot to an adjacent >= 89 sub-niche below or pick manually.`,
+          );
+        } else {
+          setNotice("Auto-Build paused cleanly. Completed progress has been saved.");
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        autoAbortRef.current = null;
+        setAutoBuilding(false);
+        setAutoStageDetail(null);
+      }
+    },
+    [chapters, project],
+  );
+
+  useEffect(() => {
+    if (!autoBuildOnMount) return;
+    if (autoMountedRef.current === project.id) return;
+    autoMountedRef.current = project.id;
+    void startAutoBuild();
+  }, [autoBuildOnMount, project.id, startAutoBuild]);
+
+  useEffect(() => {
+    return () => {
+      autoAbortRef.current?.abort();
+    };
+  }, []);
 
   const title =
     project.outline?.title ||
@@ -103,19 +225,72 @@ export function EbookStudio({
       </div>
 
       <div className="mt-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <h1 className="font-serif text-2xl leading-tight sm:text-3xl">{title}</h1>
           <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
             {project.corePromise ||
               project.research?.ideas[0]?.core_pain ||
-              "Start with live research, then write one chapter at a time."}
+              "Start with live research or run 1-Click Auto-Build (>= 89) to go from niche to finished magazine PDF."}
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            className="btn-primary btn-sm min-h-11"
+            onClick={() => void startAutoBuild()}
+            disabled={autoBuilding}
+          >
+            {autoBuilding ? "Auto-Building…" : "Auto-Build Best Ebook (Score >= 89)"}
+          </button>
+          {autoBuilding ? (
+            <button
+              type="button"
+              className="btn-secondary btn-sm min-h-11"
+              onClick={() => autoAbortRef.current?.abort()}
+            >
+              Stop / Pause
+            </button>
+          ) : null}
           <StatusBadge status={project.status} />
           <span className="text-xs text-muted">{project.wordCount.toLocaleString("en-US")} words</span>
         </div>
       </div>
+
+      <LiveActionLoader
+        title={autoStageDetail || "Running 1-Click Auto-Build (Score >= 89)"}
+        stages={AUTO_BUILD_STAGES}
+        activeStageIndex={autoStageIndex}
+        isRunning={autoBuilding}
+        onCancel={() => autoAbortRef.current?.abort()}
+      />
+
+      {pivotPrompt ? (
+        <div className="mt-4 rounded-xl border border-amber-300/80 bg-amber-50 p-4 text-sm text-amber-950">
+          <p className="font-semibold">
+            No candidate in this seed hit the verified &gt;= 89 Blue-Ocean gate (highest honest score:{" "}
+            {pivotPrompt.bestAvailable?.blue_ocean_score ?? 0}/100).
+          </p>
+          <p className="mt-1 text-xs leading-5">
+            {pivotPrompt.bestAvailable
+              ? `Best verified candidate: "${pivotPrompt.bestAvailable.topic}". `
+              : ""}
+            Pivot in one click to a sharper adjacent micro-niche with thin marketplace competition, or continue manually below:
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {pivotPrompt.suggestions.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                className="btn-primary btn-sm min-h-11"
+                disabled={autoBuilding}
+                onClick={() => void startAutoBuild(suggestion)}
+              >
+                Pivot to Adjacent &gt;= 89: {suggestion}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       <div
         role="tablist"
@@ -162,6 +337,7 @@ export function EbookStudio({
       <div className="mt-6">
         {tab === "research" ? (
           <ResearchPanel
+            key={`research-${project.id}`}
             project={project}
             onProject={setProject}
             onError={setError}
@@ -171,6 +347,7 @@ export function EbookStudio({
         ) : null}
         {tab === "titles" ? (
           <TitleLabPanel
+            key={`titles-${project.id}-${project.selectedTopic ?? ""}`}
             project={project}
             selectedTitle={selectedTitle}
             selectedSubtitle={selectedSubtitle}
@@ -185,6 +362,7 @@ export function EbookStudio({
         ) : null}
         {tab === "plan" ? (
           <PlanPanel
+            key={`plan-${project.id}-${project.selectedTopic ?? ""}`}
             project={project}
             chapters={chapters}
             selectedTitle={selectedTitle}
@@ -197,6 +375,7 @@ export function EbookStudio({
         ) : null}
         {tab === "design" ? (
           <DesignPanel
+            key={`design-${project.id}`}
             project={project}
             chapters={chapters}
             onProject={setProject}
@@ -208,8 +387,12 @@ export function EbookStudio({
         ) : null}
         {tab === "export" ? (
           <ExportPanel
+            key={`export-${project.id}`}
             project={project}
             chapters={chapters}
+            autoBuildReceipt={autoBuildReceipt}
+            onOpenVoice={() => setTab("voice")}
+            onOpenStore={() => setTab("store")}
             onError={setError}
             onNotice={setNotice}
           />

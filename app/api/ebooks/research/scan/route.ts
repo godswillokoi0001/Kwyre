@@ -10,6 +10,7 @@ export const maxDuration = 45;
 interface ScanBody {
   seed?: unknown;
   projectId?: unknown;
+  round?: unknown;
 }
 
 export async function POST(request: Request) {
@@ -17,6 +18,10 @@ export async function POST(request: Request) {
   if ("response" in auth) return auth.response;
   const body = (await readJsonBody<ScanBody>(request)) ?? {};
   const seed = typeof body.seed === "string" ? body.seed.trim().slice(0, 160) : "";
+  const round =
+    typeof body.round === "number" && Number.isFinite(body.round)
+      ? Math.max(0, Math.min(3, Math.floor(body.round)))
+      : 0;
   const store = getStore();
   const project =
     typeof body.projectId === "string"
@@ -26,7 +31,9 @@ export async function POST(request: Request) {
     return errorResponse("Project not found.", 404);
   }
 
-  const scan = await scanRecentPain(seed, await getSearchKeys(auth.viewer.userId));
+  const scan = await scanRecentPain(seed, await getSearchKeys(auth.viewer.userId), fetch, {
+    round,
+  });
   const acceptance = scanAcceptance(scan.clusters.length);
   if (!acceptance.ok) {
     return errorResponse(scanFailureMessage(scan.diagnostics ?? []), 422, {

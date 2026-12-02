@@ -128,7 +128,7 @@ HARD RULES
 - Do not end with a summary, a motivational send-off, or a formulaic bridge. Stop on the last concrete action or decision.
 - Never invent statistics, studies, quotes, prices, or URLs.
 - Cite only the verified sources provided, as inline markdown links: [short label](exact url) integrated naturally into sentences. Never slam a bare website name onto the end of a sentence without punctuation. If no source fits, cite nothing.
-- Never write LaTeX math ($...$ or \$). Write currency directly as $250 and percentages as 25%.
+- Never write LaTeX math ($...$ or \$). Write currency and percentages in plain text without LaTeX delimiters.
 - Never leave uppercase bracket placeholders like [INSERT OFFER] or [INSERT SNIPPET] in prose; give concrete examples or use clean template blocks with {{merge_tag}} placeholders.
 - No phrases from this banned list: ${BANNED_PHRASES.join(", ")}.
 - Use markdown: ## subheads, short lists, at least one table or checklist where it genuinely helps.
@@ -171,10 +171,10 @@ ${input.researchNotes ? `\nBUYER LANGUAGE FROM RESEARCH (use sparingly, do not q
 STRUCTURED VISUAL BLOCK (optional, only when this chapter teaches a comparison, a short sequence, or a set of numbers):
 - Include at most one fenced block labelled \`\`\`visual containing strict JSON, immediately after the paragraph it explains.
 - Choose exactly one shape:
-  {"kind":"bar_chart","title":"...","unit":"%","series":[{"label":"...","value":12}]} (2-6 bars)
-  {"kind":"stat_grid","title":"...","stats":[{"value":"$1,200","label":"..."}]} (2-4 stats)
-  {"kind":"comparison_card","title":"...","before":{"label":"Before","items":["..."]},"after":{"label":"After","items":["..."]}} (2-4 items per side)
-  {"kind":"step_flow","title":"...","steps":[{"label":"...","detail":"..."}]} (2-5 steps)
+  {"kind":"bar_chart","title":"<short chart title>","unit":"<unit>","series":[{"label":"<item>","value":12}]} (2-6 bars)
+  {"kind":"stat_grid","title":"<short metric title>","stats":[{"value":"<metric value>","label":"<short label>"}]} (2-4 stats)
+  {"kind":"comparison_card","title":"<short title>","before":{"label":"Before","items":["<before state>"]},"after":{"label":"After","items":["<after state>"]}} (2-4 items per side)
+  {"kind":"step_flow","title":"<short process title>","steps":[{"label":"<step>","detail":"<action>"}]} (2-5 steps)
 - Every number in a chart must already be stated in this chapter's prose. Never invent a figure for it.
 - Never write <svg>, <script>, images, or hand-drawn diagrams. The print renderer owns the layout.
 - If this chapter is purely narrative, omit the block entirely.

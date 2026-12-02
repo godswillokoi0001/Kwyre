@@ -161,6 +161,52 @@ export function PlanPanel({
     }
   }
 
+  async function autoPlanAndWriteAll() {
+    setPlanning(true);
+    onError(null);
+    onNotice(null);
+    try {
+      const data = await apiJson<{ outline: EbookOutline; chapters: EbookChapter[] }>(
+        `/api/ebooks/${project.id}/plan`,
+        { method: "POST", body: JSON.stringify({ selectedTitle, selectedSubtitle }) },
+      );
+      onProject((previous) => ({
+        ...previous,
+        outline: data.outline,
+        status: "planned",
+        targetBuyer: previous.targetBuyer || data.outline.target_buyer,
+        corePromise: previous.corePromise || data.outline.core_promise,
+        updatedAt: new Date().toISOString(),
+      }));
+      onChapters(data.chapters);
+      setPlanning(false);
+
+      setWritingAll(true);
+      cancelRef.current = false;
+      let latest = data.chapters;
+      const ordered = [...latest].sort((a, b) => a.chapterIndex - b.chapterIndex);
+      for (const target of ordered) {
+        if (cancelRef.current) break;
+        setWritingIndex(target.chapterIndex);
+        const chRes = await generateOne(target.chapterIndex, latest);
+        latest = latest.map((chapter) =>
+          chapter.chapterIndex === chRes.chapter.chapterIndex ? chRes.chapter : chapter,
+        );
+        onChapters(latest);
+      }
+      setWritingIndex(null);
+      setWritingAll(false);
+      if (!cancelRef.current) {
+        onNotice(`Auto-Plan & Write complete: ${latest.length} chapters drafted.`);
+      }
+    } catch (error) {
+      setPlanning(false);
+      setWritingIndex(null);
+      setWritingAll(false);
+      onError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   async function generateOne(index: number, latest: EbookChapter[]) {
     const data = await apiJson<{
       chapter: EbookChapter;
@@ -334,14 +380,24 @@ export function PlanPanel({
             The planner uses the locked angle and its verified sources. One call, 8–10 chapters,
             no filler chapters.
           </p>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => void generatePlan()}
-            disabled={planning}
-          >
-            {planning ? "Planning…" : "Generate chapter blueprint"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-primary min-h-11"
+              onClick={() => void generatePlan()}
+              disabled={planning || writingAll}
+            >
+              {planning ? "Planning…" : "Generate chapter blueprint"}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary min-h-11 border-accent/40 text-accent hover:bg-accentSoft"
+              onClick={() => void autoPlanAndWriteAll()}
+              disabled={planning || writingAll}
+            >
+              Auto-Pick Best · Plan &amp; Write All
+            </button>
+          </div>
         </div>
       ) : (
         <>

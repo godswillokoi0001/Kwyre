@@ -1,5 +1,11 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
-import { GatewayFormatError, GatewayUnavailableError, LLMGateway } from "@/lib/llm/gateway";
+import { checkTopicDrift } from "@/lib/ebooks/topicGuard";
+import {
+  GatewayFormatError,
+  GatewayRefusalError,
+  GatewayUnavailableError,
+  LLMGateway,
+} from "@/lib/llm/gateway";
 import { getGatewayKeys } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import {
@@ -111,7 +117,7 @@ export async function POST(
     const { data } = await gateway.completeJSON({
       taskName: "plan",
       system:
-        "You are a sharp nonfiction title editor. Create accurate buyer-specific ebook title and subtitle pairs from the supplied angle only. Return valid JSON only.",
+        "You are a sharp nonfiction title editor. Create accurate buyer-specific ebook title and subtitle pairs strictly anchored to the supplied topic only. Never substitute another topic or refuse silently. Return valid JSON only.",
       prompt: buildTitlePrompt({
         idea,
         sharper: mode === "sharper",
@@ -121,16 +127,37 @@ export async function POST(
       responseSchema: TITLE_CANDIDATES_SCHEMA,
       thinkingLevel: "LOW",
       maxJsonProviderAttempts: 3,
-      validateJSON: (value) => normalizeTitleCandidates(value, previousTitles),
+      validateJSON: (value) => {
+        const candidates = normalizeTitleCandidates(value, previousTitles);
+        const drift = checkTopicDrift({
+          expectedTopic: project.selectedTopic ?? idea.topic,
+          nicheSeed: project.nicheQuery,
+          targetBuyer: idea.target_buyer,
+          generatedText: candidates
+            .map((c) => `${c.title} ${c.subtitle} ${c.rationale}`)
+            .join(" "),
+          candidateTitles: candidates.map((c) => c.title),
+        });
+        if (drift.drifted) {
+          throw new Error(drift.reason);
+        }
+        return candidates;
+      },
       projectId: project.id,
     });
     return okResponse({ candidates: data });
   } catch (error) {
+    if (error instanceof GatewayRefusalError) {
+      return errorResponse(error.message, 422, { refused: true, attempts: error.attempts });
+    }
     if (error instanceof GatewayUnavailableError) {
       return errorResponse(error.message, 503, { attempts: error.attempts });
     }
     if (error instanceof GatewayFormatError) {
-      return errorResponse(`The title editor returned malformed JSON. Retry. ${error.message}`, 502);
+      return errorResponse(
+        `The title editor drifted or returned malformed JSON across providers. ${error.message}`,
+        422,
+      );
     }
     return errorResponse(messageOf(error), 422);
   }
