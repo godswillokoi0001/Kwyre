@@ -1,0 +1,91 @@
+"use client";
+
+import type { EbookProject, ResearchIdea } from "@/lib/types";
+import { cn } from "@/lib/cn";
+
+export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  const type = res.headers.get("content-type") ?? "";
+  const data = type.includes("application/json") ? await res.json() : null;
+  if (!res.ok) {
+    const message = (data as { error?: string } | null)?.error;
+    throw new Error(message || `Request failed (${res.status}).`);
+  }
+  return data as T;
+}
+
+export function selectedIdea(project: EbookProject): ResearchIdea | null {
+  const ideas = project.research?.ideas ?? [];
+  if (ideas.length === 0) return null;
+  return (
+    ideas.find((idea) => idea.topic === project.selectedTopic) ??
+    (project.selectedTopic ? null : ideas[0])
+  );
+}
+
+export function ScoreBar({
+  label,
+  value,
+  tone = "accent",
+}: {
+  label: string;
+  value: number;
+  tone?: "accent" | "warm";
+}) {
+  return (
+    <div>
+      <div className="flex items-center justify-between text-[11px] font-medium text-muted">
+        <span>{label}</span>
+        <span className="tabular-nums text-ink">{value}</span>
+      </div>
+      <div className="meter mt-1">
+        <span
+          className={cn(tone === "accent" ? "bg-accent" : "bg-[#B08968]")}
+          style={{ width: `${Math.max(2, Math.min(100, value))}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function PanelHeading({
+  eyebrow,
+  title,
+  description,
+}: {
+  eyebrow: string;
+  title: string;
+  description: string;
+}) {
+  return (
+    <div>
+      <p className="label">{eyebrow}</p>
+      <h2 className="mt-2 font-serif text-2xl leading-tight">{title}</h2>
+      <p className="mt-1.5 max-w-2xl text-sm leading-6 text-muted">{description}</p>
+    </div>
+  );
+}
+
+export function EmptyPanel({
+  title,
+  body,
+  action,
+}: {
+  title: string;
+  body: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="card mt-5 flex flex-col items-start gap-3 p-6">
+      <h3 className="font-serif text-lg">{title}</h3>
+      <p className="max-w-xl text-sm leading-6 text-muted">{body}</p>
+      {action}
+    </div>
+  );
+}

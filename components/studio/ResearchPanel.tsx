@@ -1,0 +1,326 @@
+"use client";
+
+import { useRef, useState } from "react";
+import type { EbookProject, ResearchIdea, ResearchPayload } from "@/lib/types";
+import { cn } from "@/lib/cn";
+import { LiveActionLoader } from "@/components/LiveActionLoader";
+import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
+import { apiJson, PanelHeading, ScoreBar } from "./shared";
+
+const RESEARCH_STAGES: ProgressStage[] = [
+  {
+    key: "scan",
+    label: "Scanning live Reddit threads and marketplace listings…",
+    detail: "Fetching public buyer conversations and paid-product pages.",
+    expectedSeconds: 8,
+  },
+  {
+    key: "filter",
+    label: "Filtering evidence by recency and buyer intent…",
+    detail: "Keeping only quotes and listings that map to a paying buyer.",
+    expectedSeconds: 7,
+  },
+  {
+    key: "score",
+    label: "Scoring demand against competition…",
+    detail: "Comparing evidence volume against the alternatives buyers already use.",
+    expectedSeconds: 6,
+  },
+  {
+    key: "angles",
+    label: "Building four angles from live evidence…",
+    detail: "Tying the strongest pain point to a promise you can actually deliver.",
+    expectedSeconds: 8,
+  },
+];
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+interface Props {
+  project: EbookProject;
+  onProject: (project: EbookProject) => void;
+  onError: (message: string | null) => void;
+  onNotice: (message: string | null) => void;
+  onDone: () => void;
+}
+
+export function ResearchPanel({ project, onProject, onError, onNotice, onDone }: Props) {
+  const [seed, setSeed] = useState(project.nicheQuery ?? "");
+  const [busy, setBusy] = useState<"niche" | "discover" | "select" | null>(null);
+  const controllerRef = useRef<AbortController | null>(null);
+  const ideas = project.research?.ideas ?? [];
+  const meta = project.research?.meta;
+
+  async function runResearch(discover: boolean) {
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setBusy(discover ? "discover" : "niche");
+    onError(null);
+    onNotice(null);
+    try {
+      const data = await apiJson<{
+        projectId: string;
+        ideas: ResearchIdea[];
+        meta: ResearchPayload["meta"];
+      }>("/api/ebooks/research", {
+        method: "POST",
+        body: JSON.stringify({
+          seed: discover ? "" : seed.trim(),
+          projectId: project.id,
+        }),
+        signal: controller.signal,
+      });
+      onProject({
+        ...project,
+        nicheQuery: data.meta.seed,
+        research: { ideas: data.ideas, meta: data.meta },
+        updatedAt: new Date().toISOString(),
+      });
+      setSeed(data.meta.seed);
+      onNotice(
+        `Found ${data.ideas.length} angles from ${data.meta.evidence_count} live results${
+          data.meta.synthesis === "evidence" ? " (evidence-built)" : ""
+        }.`,
+      );
+    } catch (error) {
+      if (isAbortError(error)) return;
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (controllerRef.current === controller) controllerRef.current = null;
+      setBusy(null);
+    }
+  }
+
+  function cancelResearch() {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    setBusy(null);
+  }
+
+  async function chooseIdea(idea: ResearchIdea) {
+    setBusy("select");
+    onError(null);
+    try {
+      const data = await apiJson<{ project: EbookProject }>(`/api/ebooks/${project.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ ideaId: idea.id }),
+      });
+      onProject(data.project);
+      onNotice(`Angle locked: ${idea.topic}`);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section>
+      <PanelHeading
+        eyebrow="Step 1 · Research"
+        title="Find a problem people already pay to fix."
+        description="Reddit threads and marketplace listings are fetched live. Every quote and link below came from that search — the model is only allowed to organize what was actually returned."
+      />
+
+      <div className="card mt-5 p-4 sm:p-5">
+        <label htmlFor="seed" className="label">Niche or seed</label>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+          <input
+            id="seed"
+            className="input"
+            value={seed}
+            onChange={(event) => setSeed(event.target.value)}
+            placeholder="e.g. Etsy sellers pricing digital downloads"
+            maxLength={160}
+          />
+          <button
+            type="button"
+            className="btn-primary shrink-0"
+            onClick={() => void runResearch(false)}
+            disabled={busy !== null || !seed.trim()}
+          >
+            {busy === "niche" ? "Researching…" : "Research this niche"}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary shrink-0"
+            onClick={() => void runResearch(true)}
+            disabled={busy !== null}
+          >
+            {busy === "discover" ? "Scanning…" : "Discover trending pain points"}
+          </button>
+        </div>
+        <p className="mt-2 text-xs text-muted">
+          Keyless: Reddit JSON + DuckDuckGo. A free Tavily, Exa, Serper, or Firecrawl key in
+          Settings adds richer results, but is never required.
+        </p>
+      </div>
+
+      {meta ? (
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="badge-accent">
+            {meta.synthesis === "ai" ? "AI-synthesized from evidence" : "Evidence-built"}
+          </span>
+          <span className="badge">{meta.evidence_count} live results</span>
+          <span className="badge">{meta.queries_run} queries</span>
+          {meta.providers_used.map((provider) => (
+            <span key={provider} className="badge">{provider}</span>
+          ))}
+        </div>
+      ) : null}
+
+      {meta?.notes?.length ? (
+        <ul className="mt-3 space-y-1 text-xs leading-5 text-muted">
+          {meta.notes.map((note, index) => (
+            <li key={index}>• {note}</li>
+          ))}
+        </ul>
+      ) : null}
+
+      <LiveActionLoader
+        title={
+          busy === "discover"
+            ? "Discovering a live niche"
+            : "Researching your niche"
+        }
+        stages={RESEARCH_STAGES}
+        isRunning={busy === "niche" || busy === "discover"}
+        onCancel={busy === "niche" || busy === "discover" ? cancelResearch : undefined}
+      />
+
+      {ideas.length === 0 && busy === null ? (
+        <p className="mt-5 rounded-lg border border-dashed border-line px-4 py-5 text-sm text-muted">
+          No research yet. Enter a niche or discover one — this usually takes 10–25 seconds.
+        </p>
+      ) : null}
+
+      <div className="mt-5 space-y-4">
+        {ideas.map((idea) => {
+          const selected = project.selectedTopic === idea.topic;
+          return (
+            <article
+              key={idea.id}
+              className={cn(
+                "card p-5",
+                selected ? "border-accent/50 ring-1 ring-accent/20" : "",
+              )}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h3 className="min-w-0 font-serif text-lg leading-snug">{idea.topic}</h3>
+                {selected ? <span className="badge-accent">Selected</span> : null}
+              </div>
+
+              <p className="mt-1 text-xs font-medium text-muted">
+                Buyer: {idea.target_buyer || "Not stated"}
+              </p>
+              <p className="mt-2 text-sm leading-6">{idea.core_pain}</p>
+              {idea.core_promise ? (
+                <p className="mt-1.5 text-sm leading-6 text-muted">
+                  Promise: {idea.core_promise}
+                </p>
+              ) : null}
+              <p className="mt-2 text-xs leading-5 text-accent">{idea.opportunity_verdict}</p>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <ScoreBar label="Demand" value={idea.demand_score} />
+                <ScoreBar label="Competition" value={idea.competition_score} tone="warm" />
+              </div>
+
+              {idea.real_buyer_quotes.length > 0 ? (
+                <div className="mt-4 space-y-2">
+                  <p className="label">Real quotes from live results</p>
+                  {idea.real_buyer_quotes.map((quote, index) => (
+                    <blockquote key={index} className="border-l-2 border-line pl-3 text-sm leading-6 text-ink">
+                      “{quote.quote}”
+                      <a
+                        href={quote.source_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 block text-[11px] font-semibold text-accent underline decoration-accent/40"
+                      >
+                        {quote.platform || "Source"} ↗
+                      </a>
+                    </blockquote>
+                  ))}
+                </div>
+              ) : null}
+
+              {idea.existing_paid_products.length > 0 ? (
+                <div className="mt-4">
+                  <p className="label">Buyers already pay for</p>
+                  <ul className="mt-1.5 space-y-1.5">
+                    {idea.existing_paid_products.map((product, index) => (
+                      <li key={index} className="text-sm leading-5">
+                        <a
+                          href={product.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-accent underline decoration-accent/40"
+                        >
+                          {product.title}
+                        </a>
+                        <span className="text-xs text-muted">
+                          {" "}· {product.platform} · {product.price_hint}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {idea.verified_sources.length > 0 ? (
+                <details className="mt-4">
+                  <summary className="cursor-pointer text-xs font-semibold text-muted">
+                    {idea.verified_sources.length} verified sources
+                  </summary>
+                  <ul className="mt-2 space-y-1.5">
+                    {idea.verified_sources.map((source, index) => (
+                      <li key={index} className="text-sm leading-5">
+                        <a
+                          href={source.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-accent underline decoration-accent/40"
+                        >
+                          {source.title}
+                        </a>
+                        {source.summary ? (
+                          <span className="block text-xs leading-5 text-muted">{source.summary}</span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={selected ? "btn-secondary btn-sm" : "btn-primary btn-sm"}
+                  onClick={() => void chooseIdea(idea)}
+                  disabled={busy !== null || selected}
+                >
+                  {selected ? "Angle selected" : "Use this angle"}
+                </button>
+                {selected ? (
+                  <button type="button" className="btn-secondary btn-sm" onClick={onDone}>
+                    Continue to plan →
+                  </button>
+                ) : null}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      {ideas.length > 0 ? (
+        <p className="mt-4 text-[11px] leading-5 text-muted">
+          Demand and competition are relative scores derived from the evidence volume, not a
+          guarantee of sales.
+        </p>
+      ) : null}
+    </section>
+  );
+}

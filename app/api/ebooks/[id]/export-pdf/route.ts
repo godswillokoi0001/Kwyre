@@ -1,0 +1,63 @@
+import { NextResponse } from "next/server";
+import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
+import { exportProjectPdf } from "@/lib/pdf/export";
+import { getStore } from "@/lib/store";
+import { slugify } from "@/lib/text";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 90;
+
+export async function POST(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    const auth = await apiViewer();
+    if ("response" in auth) return auth.response;
+    const { id } = await context.params;
+
+    const store = getStore();
+    const project = await store.getProject(auth.viewer.userId, id);
+    if (!project) return errorResponse("Project not found.", 404);
+    if (!project.outline) return errorResponse("Generate the outline before exporting.", 400);
+
+    const chapters = await store.listChapters(auth.viewer.userId, id);
+    const written = chapters.filter((chapter) => chapter.status === "done");
+    if (written.length === 0) {
+      return errorResponse("Write at least one chapter before exporting a PDF.", 400);
+    }
+
+    const result = await exportProjectPdf({
+      userId: auth.viewer.userId,
+      project,
+      chapters: written,
+    });
+
+    if (result.pdf) {
+      const filename = `${slugify(project.outline.title) || "ebook"}.pdf`;
+      return new NextResponse(new Uint8Array(result.pdf) as unknown as BodyInit, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="${filename}"`,
+          "Cache-Control": "no-store",
+          "X-PDF-Source": result.badge,
+          ...(result.publicUrl ? { "X-PDF-URL": result.publicUrl } : {}),
+        },
+      });
+    }
+
+    return okResponse({
+      mode: result.mode,
+      badge: result.badge,
+      note: result.note ?? null,
+      previewUrl: `/api/ebooks/${project.id}/preview-html?print=1`,
+    });
+  } catch (error) {
+    return errorResponse(
+      messageOf(error) || "PDF export failed. Open the print view and use Save as PDF.",
+      500,
+    );
+  }
+}

@@ -1,0 +1,144 @@
+import { getAiProviderMeta } from "@/lib/llm/types";
+import type { ProviderId } from "@/lib/types";
+
+export interface ProbeResult {
+  ok: boolean;
+  status: string;
+  detail?: string;
+}
+
+async function readMessage(res: Response): Promise<string> {
+  const raw = await res.text();
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const error = parsed.error as Record<string, unknown> | undefined;
+    if (typeof error?.message === "string") return error.message;
+    if (typeof parsed.message === "string") return parsed.message;
+    const errors = parsed.errors as { message?: string }[] | undefined;
+    if (Array.isArray(errors) && errors[0]?.message) return errors[0].message;
+  } catch {
+    /* fall through */
+  }
+  return raw.replace(/\s+/g, " ").trim().slice(0, 200) || res.statusText;
+}
+
+function timeout(): AbortSignal {
+  return AbortSignal.timeout(12_000);
+}
+
+export async function probeProvider(input: {
+  provider: ProviderId;
+  apiKey: string;
+  accountId?: string | null;
+  fetchImpl?: typeof fetch;
+}): Promise<ProbeResult> {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const key = input.apiKey.trim();
+  if (!key) return { ok: false, status: "No key saved for this provider." };
+
+  try {
+    if (input.provider === "google") {
+      const res = await fetchImpl(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
+        { signal: timeout(), cache: "no-store" },
+      );
+      if (!res.ok) return { ok: false, status: `Google rejected the key (${res.status}).`, detail: await readMessage(res) };
+      return { ok: true, status: "Gemini models listed successfully." };
+    }
+
+    if (
+      input.provider === "cerebras" ||
+      input.provider === "groq" ||
+      input.provider === "nvidia" ||
+      input.provider === "openrouter"
+    ) {
+      const meta = getAiProviderMeta(input.provider);
+      const res = await fetchImpl(`${meta.baseUrl}/models`, {
+        headers: { Authorization: `Bearer ${key}` },
+        signal: timeout(),
+        cache: "no-store",
+      });
+      if (!res.ok) return { ok: false, status: `${meta.label} rejected the key (${res.status}).`, detail: await readMessage(res) };
+      return { ok: true, status: `${meta.label} key is live.` };
+    }
+
+    if (input.provider === "cloudflare") {
+      const accountId = (input.accountId ?? "").trim();
+      if (!accountId) return { ok: false, status: "Cloudflare needs an Account ID too." };
+      const res = await fetchImpl(
+        `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/meta/llama-3.1-8b-instruct-fast`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: "Reply with the single word OK.", max_tokens: 8 }),
+          signal: timeout(),
+          cache: "no-store",
+        },
+      );
+      if (!res.ok) return { ok: false, status: `Cloudflare rejected the token (${res.status}).`, detail: await readMessage(res) };
+      return { ok: true, status: "Workers AI responded. Browser Run uses the same token." };
+    }
+
+    if (input.provider === "tavily") {
+      const res = await fetchImpl("https://api.tavily.com/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ api_key: key, query: "digital product research", max_results: 1 }),
+        signal: timeout(),
+        cache: "no-store",
+      });
+      if (!res.ok) return { ok: false, status: `Tavily rejected the key (${res.status}).`, detail: await readMessage(res) };
+      return { ok: true, status: "Tavily search responded." };
+    }
+
+    if (input.provider === "exa") {
+      const res = await fetchImpl("https://api.exa.ai/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-api-key": key },
+        body: JSON.stringify({ query: "digital product research", numResults: 1 }),
+        signal: timeout(),
+        cache: "no-store",
+      });
+      if (!res.ok) return { ok: false, status: `Exa rejected the key (${res.status}).`, detail: await readMessage(res) };
+      return { ok: true, status: "Exa search responded." };
+    }
+
+    if (input.provider === "serper") {
+      const res = await fetchImpl("https://google.serper.dev/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-API-KEY": key },
+        body: JSON.stringify({ q: "digital product research", num: 1 }),
+        signal: timeout(),
+        cache: "no-store",
+      });
+      if (!res.ok) return { ok: false, status: `Serper rejected the key (${res.status}).`, detail: await readMessage(res) };
+      return { ok: true, status: "Serper responded." };
+    }
+
+    if (input.provider === "firecrawl") {
+      const res = await fetchImpl("https://api.firecrawl.dev/v1/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        body: JSON.stringify({ query: "digital product research", limit: 1 }),
+        signal: timeout(),
+        cache: "no-store",
+      });
+      if (!res.ok) return { ok: false, status: `Firecrawl rejected the key (${res.status}).`, detail: await readMessage(res) };
+      return { ok: true, status: "Firecrawl responded." };
+    }
+
+    if (input.provider === "apify") {
+      const res = await fetchImpl(
+        `https://api.apify.com/v2/users/me?token=${encodeURIComponent(key)}`,
+        { signal: timeout(), cache: "no-store" },
+      );
+      if (!res.ok) return { ok: false, status: `Apify rejected the token (${res.status}).`, detail: await readMessage(res) };
+      return { ok: true, status: "Apify account reachable." };
+    }
+
+    return { ok: true, status: "Saved. No live test endpoint is required for this provider." };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, status: "Connection failed.", detail: message.slice(0, 200) };
+  }
+}

@@ -1,0 +1,57 @@
+import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
+import { getStore } from "@/lib/store";
+import { isThemeId } from "@/lib/types";
+import type { ProjectPatch } from "@/lib/store/types";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+interface PatchBody {
+  ideaId?: unknown;
+  designTheme?: unknown;
+  selectedTopic?: unknown;
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const auth = await apiViewer();
+  if ("response" in auth) return auth.response;
+  const { id } = await context.params;
+  const store = getStore();
+  const project = await store.getProject(auth.viewer.userId, id);
+  if (!project) return errorResponse("Project not found.", 404);
+
+  const body = (await readJsonBody<PatchBody>(request)) ?? {};
+  const patch: ProjectPatch = {};
+
+  if (typeof body.ideaId === "string" && body.ideaId.trim()) {
+    const idea = project.research?.ideas.find(
+      (item) => item.id === body.ideaId || item.topic === body.ideaId,
+    );
+    if (!idea) return errorResponse("That research angle is not in this project.", 400);
+    patch.selectedTopic = idea.topic;
+    patch.targetBuyer = idea.target_buyer;
+    patch.corePromise = idea.core_promise;
+    patch.beforeState = idea.before_state;
+    patch.afterState = idea.after_state;
+    patch.status = "researching";
+  }
+
+  if (typeof body.selectedTopic === "string" && body.selectedTopic.trim()) {
+    patch.selectedTopic = body.selectedTopic.trim().slice(0, 200);
+  }
+
+  if (body.designTheme !== undefined) {
+    if (!isThemeId(body.designTheme)) return errorResponse("Unknown design theme.", 400);
+    patch.designTheme = body.designTheme;
+  }
+
+  if (Object.keys(patch).length === 0) {
+    return errorResponse("Nothing to update.", 400);
+  }
+
+  const updated = await store.updateProject(auth.viewer.userId, id, patch);
+  return okResponse({ project: updated });
+}

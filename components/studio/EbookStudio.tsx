@@ -1,0 +1,160 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import type { EbookChapter, EbookProject } from "@/lib/types";
+import { StatusBadge } from "@/components/StatusBadge";
+import { cn } from "@/lib/cn";
+import { ResearchPanel } from "./ResearchPanel";
+import { PlanPanel } from "./PlanPanel";
+import { DesignPanel } from "./DesignPanel";
+import { ExportPanel } from "./ExportPanel";
+
+export type StudioTab = "research" | "plan" | "design" | "export";
+
+const TABS: { id: StudioTab; label: string; step: string }[] = [
+  { id: "research", label: "Research", step: "01" },
+  { id: "plan", label: "Plan & Write", step: "02" },
+  { id: "design", label: "Design", step: "03" },
+  { id: "export", label: "Export", step: "04" },
+];
+
+function initialTab(project: EbookProject): StudioTab {
+  if (!project.research) return "research";
+  if (!project.outline) return "plan";
+  if (!project.coverImageUrl) return "design";
+  return "export";
+}
+
+export function EbookStudio({
+  project: initialProject,
+  chapters: initialChapters,
+  storeMode,
+}: {
+  project: EbookProject;
+  chapters: EbookChapter[];
+  storeMode: "local" | "supabase";
+}) {
+  const [project, setProject] = useState(initialProject);
+  const [chapters, setChapters] = useState(initialChapters);
+  const [tab, setTab] = useState<StudioTab>(() => initialTab(initialProject));
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const title =
+    project.outline?.title ||
+    project.selectedTopic ||
+    project.nicheQuery ||
+    "Untitled project";
+
+  return (
+    <div className="pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link href="/" className="text-xs font-semibold text-muted hover:text-ink">
+          ← All projects
+        </Link>
+        <span className="text-[11px] text-muted">
+          {storeMode === "local" ? "Local workspace" : "Cloud workspace"}
+        </span>
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-serif text-2xl leading-tight sm:text-3xl">{title}</h1>
+          <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
+            {project.corePromise ||
+              project.research?.ideas[0]?.core_pain ||
+              "Start with live research, then write one chapter at a time."}
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <StatusBadge status={project.status} />
+          <span className="text-xs text-muted">{project.wordCount.toLocaleString("en-US")} words</span>
+        </div>
+      </div>
+
+      <div
+        role="tablist"
+        aria-label="Ebook studio steps"
+        className="mt-5 grid grid-cols-4 gap-1 rounded-xl border border-line bg-[#F4F1EC] p-1"
+      >
+        {TABS.map((item) => (
+          <button
+            key={item.id}
+            role="tab"
+            type="button"
+            aria-selected={tab === item.id}
+            onClick={() => setTab(item.id)}
+            className={cn(
+              "flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs font-semibold transition-colors sm:text-sm",
+              tab === item.id
+                ? "bg-paper text-ink shadow-card"
+                : "text-muted hover:text-ink",
+            )}
+          >
+            <span className="hidden text-[10px] tabular-nums text-accent sm:inline">{item.step}</span>
+            <span className="truncate">{item.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {error ? (
+        <div className="mt-4 flex items-start justify-between gap-3 rounded-lg border border-[#E6C9C4] bg-[#FBF0EE] px-3 py-2.5 text-sm text-[#8C3A2B]">
+          <span>{error}</span>
+          <button type="button" className="shrink-0 text-xs font-semibold" onClick={() => setError(null)}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+      {notice ? (
+        <div className="mt-4 flex items-start justify-between gap-3 rounded-lg border border-[#BFDCCF] bg-accentSoft px-3 py-2.5 text-sm text-accent">
+          <span>{notice}</span>
+          <button type="button" className="shrink-0 text-xs font-semibold" onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      <div className="mt-6">
+        {tab === "research" ? (
+          <ResearchPanel
+            project={project}
+            onProject={setProject}
+            onError={setError}
+            onNotice={setNotice}
+            onDone={() => setTab("plan")}
+          />
+        ) : null}
+        {tab === "plan" ? (
+          <PlanPanel
+            project={project}
+            chapters={chapters}
+            onProject={setProject}
+            onChapters={setChapters}
+            onError={setError}
+            onNotice={setNotice}
+          />
+        ) : null}
+        {tab === "design" ? (
+          <DesignPanel
+            project={project}
+            chapters={chapters}
+            onProject={setProject}
+            onChapters={setChapters}
+            onError={setError}
+            onNotice={setNotice}
+            onDone={() => setTab("export")}
+          />
+        ) : null}
+        {tab === "export" ? (
+          <ExportPanel
+            project={project}
+            chapters={chapters}
+            onError={setError}
+            onNotice={setNotice}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}

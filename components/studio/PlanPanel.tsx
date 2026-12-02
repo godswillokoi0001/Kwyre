@@ -1,0 +1,439 @@
+"use client";
+
+import { useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import type { EbookChapter, EbookOutline, EbookProject } from "@/lib/types";
+import { countWords } from "@/lib/text";
+import { ChapterBadge } from "@/components/StatusBadge";
+import { LiveActionLoader } from "@/components/LiveActionLoader";
+import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
+import { apiJson, EmptyPanel, PanelHeading } from "./shared";
+import { ChapterEditor } from "./ChapterEditor";
+
+const PLANNING_STAGES: ProgressStage[] = [
+  {
+    key: "angle",
+    label: "Reading your locked angle and verified sources…",
+    detail: "Keeping the buyer, promise, and evidence aligned.",
+    expectedSeconds: 6,
+  },
+  {
+    key: "shape",
+    label: "Mapping an 8–10 chapter blueprint…",
+    detail: "One mechanism and one action checklist per chapter.",
+    expectedSeconds: 9,
+  },
+  {
+    key: "sequence",
+    label: "Sequencing chapters from pain to execution…",
+    detail: "Ending with a 14-day plan and printable tracker.",
+    expectedSeconds: 7,
+  },
+  {
+    key: "save",
+    label: "Saving the outline and chapter shells…",
+    detail: "Preparing one checkpointed writing step per chapter.",
+    expectedSeconds: 4,
+  },
+];
+
+function chapterWritingStages(index: number, title: string): ProgressStage[] {
+  return [
+    {
+      key: `draft-${index}`,
+      label: `Writing chapter ${index}: ${title}…`,
+      detail: "Drafting the mechanism, checklist, and source-backed guidance.",
+      expectedSeconds: 18,
+    },
+    {
+      key: `verify-${index}`,
+      label: "Checking quotes and verified sources…",
+      detail: "Removing any claim or link that was not in the live research.",
+      expectedSeconds: 7,
+    },
+    {
+      key: `save-${index}`,
+      label: "Saving your chapter checkpoint…",
+      detail: "Preserving the draft so a dropped connection never loses it.",
+      expectedSeconds: 4,
+    },
+  ];
+}
+
+interface Props {
+  project: EbookProject;
+  chapters: EbookChapter[];
+  onProject: Dispatch<SetStateAction<EbookProject>>;
+  onChapters: Dispatch<SetStateAction<EbookChapter[]>>;
+  onError: (message: string | null) => void;
+  onNotice: (message: string | null) => void;
+}
+
+export function PlanPanel({
+  project,
+  chapters,
+  onProject,
+  onChapters,
+  onError,
+  onNotice,
+}: Props) {
+  const [planning, setPlanning] = useState(false);
+  const [writingAll, setWritingAll] = useState(false);
+  const [writingIndex, setWritingIndex] = useState<number | null>(null);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const cancelRef = useRef(false);
+
+  const writingStages = useMemo<ProgressStage[]>(() => {
+    if (!writingAll) {
+      if (writingIndex === null) return [];
+      const chapter = chapters.find((item) => item.chapterIndex === writingIndex);
+      return chapter
+        ? chapterWritingStages(chapter.chapterIndex, chapter.title)
+        : [
+            {
+              key: `draft-${writingIndex}`,
+              label: `Writing chapter ${writingIndex}…`,
+              detail: "Drafting a source-backed chapter checkpoint.",
+              expectedSeconds: 18,
+            },
+          ];
+    }
+
+    const pending = chapters
+      .filter((chapter) => chapter.status !== "done")
+      .sort((a, b) => a.chapterIndex - b.chapterIndex);
+    return [
+      ...pending.map<ProgressStage>((chapter) => ({
+        key: `chapter-${chapter.chapterIndex}`,
+        label: `Writing chapter ${chapter.chapterIndex}: ${chapter.title}…`,
+        detail: "Drafting, checking sources, then saving this chapter before the next one.",
+        expectedSeconds: 24,
+      })),
+      {
+        key: "finalise",
+        label: "Saving the final writing pass…",
+        detail: "Updating word count, status, and export readiness.",
+        expectedSeconds: 5,
+      },
+    ];
+  }, [chapters, writingAll, writingIndex]);
+
+  const activeWritingStageIndex = useMemo(() => {
+    if (!writingAll || writingIndex === null) return 0;
+    const index = writingStages.findIndex(
+      (stage) => stage.key === `chapter-${writingIndex}`,
+    );
+    return index >= 0 ? index : 0;
+  }, [writingAll, writingIndex, writingStages]);
+
+  const outline = project.outline;
+  const done = chapters.filter((chapter) => chapter.status === "done").length;
+  const total = chapters.length;
+  const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+
+  async function generatePlan() {
+    setPlanning(true);
+    onError(null);
+    onNotice(null);
+    try {
+      const data = await apiJson<{ outline: EbookOutline; chapters: EbookChapter[] }>(
+        `/api/ebooks/${project.id}/plan`,
+        { method: "POST" },
+      );
+      onProject((previous) => ({
+        ...previous,
+        outline: data.outline,
+        status: "planned",
+        targetBuyer: previous.targetBuyer || data.outline.target_buyer,
+        corePromise: previous.corePromise || data.outline.core_promise,
+        updatedAt: new Date().toISOString(),
+      }));
+      onChapters(data.chapters);
+      onNotice(`Blueprint ready: ${data.outline.chapters.length} chapters.`);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPlanning(false);
+    }
+  }
+
+  async function generateOne(index: number, latest: EbookChapter[]) {
+    const data = await apiJson<{
+      chapter: EbookChapter;
+      wordCount: number;
+      provider: string;
+      model: string;
+    }>(`/api/ebooks/${project.id}/chapters/${index}/generate`, { method: "POST" });
+    const next = latest.map((chapter) =>
+      chapter.chapterIndex === data.chapter.chapterIndex ? data.chapter : chapter,
+    );
+    onChapters(next);
+    onProject((previous) => ({
+      ...previous,
+      wordCount: data.wordCount,
+      status: previous.status === "planned" ? "writing" : previous.status,
+    }));
+    return data;
+  }
+
+  async function writeSingle(index: number) {
+    setWritingIndex(index);
+    onError(null);
+    onNotice(null);
+    try {
+      const data = await generateOne(index, chapters);
+      onNotice(`Chapter ${index} written with ${data.provider} · ${data.model}.`);
+    } catch (error) {
+      onError(`Chapter ${index}: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setWritingIndex(null);
+    }
+  }
+
+  async function writeAll() {
+    const targets = chapters
+      .filter((chapter) => chapter.status !== "done")
+      .sort((a, b) => a.chapterIndex - b.chapterIndex);
+    if (targets.length === 0) {
+      onNotice("Every chapter is already written.");
+      return;
+    }
+
+    setWritingAll(true);
+    cancelRef.current = false;
+    onError(null);
+    onNotice(null);
+    let latest = chapters;
+
+    for (const target of targets) {
+      if (cancelRef.current) break;
+      setWritingIndex(target.chapterIndex);
+      try {
+        const data = await generateOne(target.chapterIndex, latest);
+        latest = latest.map((chapter) =>
+          chapter.chapterIndex === data.chapter.chapterIndex ? data.chapter : chapter,
+        );
+        onChapters(latest);
+      } catch (error) {
+        onError(
+          `Stopped at chapter ${target.chapterIndex}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        break;
+      }
+    }
+
+    setWritingIndex(null);
+    setWritingAll(false);
+    if (!cancelRef.current) {
+      const finished = latest.filter((chapter) => chapter.status === "done").length;
+      onNotice(`Writing pass finished: ${finished} of ${latest.length} chapters done.`);
+    }
+  }
+
+  async function saveChapter(
+    index: number,
+    payload: { title: string; summary: string; contentMarkdown: string },
+  ) {
+    setSavingEdit(true);
+    onError(null);
+    try {
+      const data = await apiJson<{ chapter: EbookChapter; wordCount: number }>(
+        `/api/ebooks/${project.id}/chapters/${index}`,
+        { method: "PATCH", body: JSON.stringify(payload) },
+      );
+      onChapters((previous) =>
+        previous.map((chapter) =>
+          chapter.chapterIndex === data.chapter.chapterIndex ? data.chapter : chapter,
+        ),
+      );
+      onProject((previous) => ({ ...previous, wordCount: data.wordCount }));
+      setEditing(null);
+      onNotice(`Chapter ${index} saved.`);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  if (!project.selectedTopic) {
+    return (
+      <section>
+        <PanelHeading
+          eyebrow="Step 2 · Plan & Write"
+          title="Lock the angle before writing."
+          description="The blueprint is built from the buyer, promise, and verified sources of one research angle."
+        />
+        <EmptyPanel
+          title="No angle selected"
+          body="Open the Research tab, choose the angle with the strongest demand-to-competition gap, then come back here."
+        />
+      </section>
+    );
+  }
+
+  return (
+    <section>
+      <PanelHeading
+        eyebrow="Step 2 · Plan & Write"
+        title={outline ? outline.title : "Plan an actionable 8–10 chapter guide."}
+        description={
+          outline
+            ? outline.subtitle
+            : "Every chapter teaches one concrete mechanism and ends with an action checklist. The final chapter is a 14-day execution plan with a printable tracker."
+        }
+      />
+
+      <LiveActionLoader
+        title={
+          planning
+            ? "Planning your chapter blueprint"
+            : writingAll
+              ? "Writing every chapter"
+              : writingIndex !== null
+                ? `Writing chapter ${writingIndex}`
+                : "Writing your chapter"
+        }
+        stages={planning ? PLANNING_STAGES : writingStages}
+        isRunning={planning || writingAll || writingIndex !== null}
+        activeStageIndex={planning ? undefined : activeWritingStageIndex}
+        onCancel={
+          writingAll
+            ? () => {
+                cancelRef.current = true;
+              }
+            : undefined
+        }
+      />
+
+      {!outline ? (
+        <div className="card mt-5 flex flex-col items-start gap-3 p-5">
+          <p className="text-sm leading-6 text-muted">
+            The planner uses the locked angle and its verified sources. One call, 8–10 chapters,
+            no filler chapters.
+          </p>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => void generatePlan()}
+            disabled={planning}
+          >
+            {planning ? "Planning…" : "Generate chapter blueprint"}
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="card mt-5 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold">
+                  {done} of {total} chapters written
+                </p>
+                <p className="text-xs text-muted">
+                  {project.wordCount.toLocaleString("en-US")} words · {outline.chapters.length} chapters
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {writingAll ? (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => {
+                      cancelRef.current = true;
+                    }}
+                  >
+                    Stop after current
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm"
+                    onClick={() => void writeAll()}
+                    disabled={writingIndex !== null || done === total}
+                  >
+                    {done === total ? "All chapters written" : "Write all chapters"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => void generatePlan()}
+                  disabled={planning || writingAll}
+                >
+                  {planning ? "Replanning…" : "Regenerate outline"}
+                </button>
+              </div>
+            </div>
+            <div className="meter mt-3">
+              <span style={{ width: `${percent}%` }} />
+            </div>
+            {writingAll ? (
+              <p className="mt-2 text-xs text-muted">
+                Writing one chapter per request so progress is saved even if the connection drops.
+              </p>
+            ) : null}
+          </div>
+
+          <div className="mt-4 space-y-3">
+            {chapters.map((chapter) => {
+              const isWriting = writingIndex === chapter.chapterIndex;
+              const words = countWords(chapter.contentMarkdown);
+              return (
+                <article key={chapter.id} className="card p-4 sm:p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
+                        Chapter {String(chapter.chapterIndex).padStart(2, "0")}
+                      </p>
+                      <h3 className="mt-1 font-serif text-lg leading-snug">{chapter.title}</h3>
+                    </div>
+                    <ChapterBadge status={chapter.status} />
+                  </div>
+                  <p className="mt-1.5 text-sm leading-6 text-muted">{chapter.summary}</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={() =>
+                        editing === chapter.chapterIndex
+                          ? setEditing(null)
+                          : setEditing(chapter.chapterIndex)
+                      }
+                    >
+                      {editing === chapter.chapterIndex ? "Close editor" : "Read & edit"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      onClick={() => void writeSingle(chapter.chapterIndex)}
+                      disabled={writingIndex !== null || writingAll}
+                    >
+                      {isWriting
+                        ? "Writing…"
+                        : chapter.status === "done"
+                          ? "Regenerate chapter"
+                          : "Write chapter"}
+                    </button>
+                    <span className="text-xs text-muted">{words.toLocaleString("en-US")} words</span>
+                  </div>
+
+                  {editing === chapter.chapterIndex ? (
+                    <ChapterEditor
+                      key={`${chapter.chapterIndex}-${chapter.updatedAt}`}
+                      chapter={chapter}
+                      saving={savingEdit}
+                      onCancel={() => setEditing(null)}
+                      onSave={(payload) => saveChapter(chapter.chapterIndex, payload)}
+                    />
+                  ) : null}
+                </article>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
