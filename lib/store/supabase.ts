@@ -17,6 +17,8 @@ import type {
   SideHustleOutreach,
   SideHustleProject,
   ThemeId,
+  VisualAssetSource,
+  VisualStyleId,
   WhopListing,
 } from "@/lib/types";
 import { isThemeId } from "@/lib/types";
@@ -61,7 +63,9 @@ function rowToProject(row: Row): EbookProject {
     outline: (row.outline_json as EbookOutline | null) ?? null,
     designTheme: (isThemeId(theme) ? theme : "editorial_serif") as ThemeId,
     artDirection: readArtDirection(row.art_direction_json),
+    visualStyle: (text(row.visual_style) as VisualStyleId | null) ?? "editorial_photo",
     coverImageUrl: text(row.cover_image_url),
+    coverImageSource: text(row.cover_image_source) as VisualAssetSource | null,
     pdfStoragePath: text(row.pdf_storage_path),
     pdfPublicUrl: text(row.pdf_public_url),
     wordCount: Number(row.word_count ?? 0) || 0,
@@ -89,6 +93,9 @@ function rowToChapter(row: Row): EbookChapter {
     visualSvg: text(row.visual_svg),
     featureImageUrl: text(row.feature_image_url),
     featureCaption: text(row.feature_caption),
+    featureImageStyle: text(row.feature_image_style) as VisualStyleId | null,
+    featureImagePrompt: text(row.feature_image_prompt),
+    featureImageSource: text(row.feature_image_source) as VisualAssetSource | null,
     status: (text(row.status) ?? "pending") as EbookChapter["status"],
     updatedAt: iso(row.updated_at),
   };
@@ -323,7 +330,9 @@ function projectPatchToRow(patch: ProjectPatch): Row {
   if (patch.outline !== undefined) row.outline_json = patch.outline;
   if (patch.designTheme !== undefined) row.design_theme = patch.designTheme;
   if (patch.artDirection !== undefined) row.art_direction_json = patch.artDirection;
+  if (patch.visualStyle !== undefined) row.visual_style = patch.visualStyle;
   if (patch.coverImageUrl !== undefined) row.cover_image_url = patch.coverImageUrl;
+  if (patch.coverImageSource !== undefined) row.cover_image_source = patch.coverImageSource;
   if (patch.pdfStoragePath !== undefined) row.pdf_storage_path = patch.pdfStoragePath;
   if (patch.pdfPublicUrl !== undefined) row.pdf_public_url = patch.pdfPublicUrl;
   if (patch.wordCount !== undefined) row.word_count = patch.wordCount;
@@ -341,6 +350,9 @@ function chapterPatchToRow(patch: ChapterPatch): Row {
   if (patch.visualSvg !== undefined) row.visual_svg = patch.visualSvg;
   if (patch.featureImageUrl !== undefined) row.feature_image_url = patch.featureImageUrl;
   if (patch.featureCaption !== undefined) row.feature_caption = patch.featureCaption;
+  if (patch.featureImageStyle !== undefined) row.feature_image_style = patch.featureImageStyle;
+  if (patch.featureImagePrompt !== undefined) row.feature_image_prompt = patch.featureImagePrompt;
+  if (patch.featureImageSource !== undefined) row.feature_image_source = patch.featureImageSource;
   if (patch.status !== undefined) row.status = patch.status;
   return row;
 }

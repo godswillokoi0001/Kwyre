@@ -87,6 +87,8 @@ export class LocalStore implements WorkspaceStore {
           ? parsed.projects.map((project) => ({
               ...project,
               artDirection: project.artDirection ?? null,
+              visualStyle: project.visualStyle ?? "editorial_photo",
+              coverImageSource: project.coverImageSource ?? null,
             }))
           : [],
         chapters: Array.isArray(parsed.chapters) ? parsed.chapters : [],
@@ -139,7 +141,9 @@ export class LocalStore implements WorkspaceStore {
         outline: null,
         designTheme: "editorial_serif",
         artDirection: null,
+        visualStyle: "editorial_photo",
         coverImageUrl: null,
+        coverImageSource: null,
         pdfStoragePath: null,
         pdfPublicUrl: null,
         wordCount: 0,
@@ -192,6 +196,9 @@ export class LocalStore implements WorkspaceStore {
         visualSvg: chapter.visualSvg ?? null,
         featureImageUrl: chapter.featureImageUrl ?? null,
         featureCaption: chapter.featureCaption ?? null,
+        featureImageStyle: chapter.featureImageStyle ?? null,
+        featureImagePrompt: chapter.featureImagePrompt ?? null,
+        featureImageSource: chapter.featureImageSource ?? null,
       }));
   }
 
@@ -222,6 +229,9 @@ export class LocalStore implements WorkspaceStore {
         visualSvg: null,
         featureImageUrl: null,
         featureCaption: null,
+        featureImageStyle: null,
+        featureImagePrompt: null,
+        featureImageSource: null,
         status: "pending" as const,
         updatedAt: now,
       }));

@@ -86,6 +86,7 @@ export async function POST(
     const updatedProject = await store.updateProject(auth.viewer.userId, id, {
       // An empty image means the typographic cover; store null, not "".
       coverImageUrl: visuals.cover.imageUrl || null,
+      coverImageSource: visuals.cover.imageUrl ? visuals.cover.source : null,
       status,
     });
 
@@ -96,6 +97,7 @@ export async function POST(
       const chapter = await store.updateChapter(auth.viewer.userId, id, feature.chapterIndex, {
         featureImageUrl: feature.imageUrl,
         featureCaption: feature.caption,
+        featureImageSource: feature.imageUrl ? feature.source : null,
       });
       updatedChapters.push({
         ...chapter,

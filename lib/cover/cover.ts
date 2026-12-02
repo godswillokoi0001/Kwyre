@@ -75,6 +75,11 @@ export async function requestFluxImage(input: {
   const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? 25_000);
 
   try {
+    // flux-1-schnell accepts only prompt + steps over the REST API. Anything
+    // else (width, height, seed) is rejected as invalid input, and a prompt past
+    // the model window loses its trailing "no text" guard, so both are clamped
+    // here instead of being trusted from callers.
+    const prompt = input.prompt.replace(/\s+/g, " ").trim().slice(0, 2_000);
     const res = await fetchImpl(
       `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
         input.cloudflare.accountId,
@@ -85,7 +90,7 @@ export async function requestFluxImage(input: {
           Authorization: `Bearer ${input.cloudflare.apiToken}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ prompt: input.prompt, steps: 4 }),
+        body: JSON.stringify({ prompt, steps: 4 }),
         signal: controller.signal,
         cache: "no-store",
       },
@@ -95,10 +100,23 @@ export async function requestFluxImage(input: {
       return { imageUrl: null, error: `FLUX unavailable (HTTP ${res.status}).` };
     }
 
-    const data = (await res.json()) as { result?: { image?: string } };
-    const base64 = data.result?.image;
+    // Workers AI can answer 200 with { success: false, errors: [...] }: the
+    // reason used to be swallowed as "returned no image", which hid expired
+    // tokens and neuron quota errors from the Design tab.
+    const data = (await res.json().catch(() => null)) as {
+      result?: { image?: string };
+      success?: boolean;
+      errors?: { message?: string }[];
+    } | null;
+    const base64 = data?.result?.image;
     if (!base64 || typeof base64 !== "string") {
-      return { imageUrl: null, error: "FLUX returned no image." };
+      const detail = data?.errors?.find((item) => item?.message)?.message;
+      return {
+        imageUrl: null,
+        error: detail
+          ? `FLUX error: ${detail.replace(/\s+/g, " ").slice(0, 200)}`
+          : "FLUX returned no image.",
+      };
     }
     return { imageUrl: `data:image/jpeg;base64,${base64}` };
   } catch (error) {

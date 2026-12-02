@@ -20,6 +20,7 @@ import { cn } from "@/lib/cn";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
 import { apiJson, PanelHeading } from "./shared";
+import { VisualsStudio } from "./VisualsStudio";
 
 const DESIGN_STAGES: Record<"theme" | "cover" | "visuals", ProgressStage[]> = {
   theme: [
@@ -425,6 +426,16 @@ export function DesignPanel({
           ))}
         </div>
       </div>
+
+      <VisualsStudio
+        project={project}
+        chapters={chapters}
+        onProject={onProject}
+        onChapters={onChapters}
+        onRefreshPreview={() => setPreviewKey((key) => key + 1)}
+        onError={onError}
+        onNotice={onNotice}
+      />
 
       <div className="card mt-4 flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="min-w-0">

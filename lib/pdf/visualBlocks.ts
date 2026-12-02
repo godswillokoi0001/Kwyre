@@ -191,6 +191,22 @@ export function extractVisualBlocks(markdown: string): {
   return { markdown: cleaned, blocks };
 }
 
+/**
+ * Replaces (or adds) the single structured block at the end of the chapter.
+ * Existing fences and raw SVG are stripped first, so the chapter never carries
+ * two competing visuals.
+ */
+export function upsertVisualBlock(markdown: string, block: VisualBlock): string {
+  const prose = extractVisualBlocks(markdown).markdown.trimEnd();
+  const fence = `\`\`\`visual\n${JSON.stringify({ visual: block }, null, 2)}\n\`\`\``;
+  return prose ? `${prose}\n\n${fence}\n` : `${fence}\n`;
+}
+
+/** Removes the chapter's chart/diagram fence and any raw SVG, keeping prose. */
+export function removeVisualBlocks(markdown: string): string {
+  return extractVisualBlocks(markdown).markdown;
+}
+
 function barChart(block: BarChartBlock): string {
   const max = Math.max(...block.series.map((item) => item.value), 1);
   const rows = block.series

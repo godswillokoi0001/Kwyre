@@ -1,6 +1,7 @@
 import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
 import { buildArtDirection, parseArtDirectionInput } from "@/lib/pdf/artDirection";
 import { getStore } from "@/lib/store";
+import { isVisualStyleId } from "@/lib/visuals/styles";
 import { isThemeId } from "@/lib/types";
 import type { ProjectPatch } from "@/lib/store/types";
 
@@ -11,6 +12,7 @@ interface PatchBody {
   ideaId?: unknown;
   designTheme?: unknown;
   artDirection?: unknown;
+  visualStyle?: unknown;
   selectedTopic?: unknown;
 }
 
@@ -48,6 +50,13 @@ export async function PATCH(
   if (body.designTheme !== undefined) {
     if (!isThemeId(body.designTheme)) return errorResponse("Unknown design theme.", 400);
     patch.designTheme = body.designTheme;
+  }
+
+  if (body.visualStyle !== undefined) {
+    if (!isVisualStyleId(body.visualStyle)) {
+      return errorResponse("Unknown visual style.", 400);
+    }
+    patch.visualStyle = body.visualStyle;
   }
 
   if (body.artDirection !== undefined) {

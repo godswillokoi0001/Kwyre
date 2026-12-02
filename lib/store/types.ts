@@ -22,6 +22,8 @@ import type {
   SideHustleProject,
   SideHustleStatus,
   ThemeId,
+  VisualAssetSource,
+  VisualStyleId,
   WhopListing,
 } from "@/lib/types";
 
@@ -41,7 +43,9 @@ export interface ProjectPatch {
   outline?: EbookOutline | null;
   designTheme?: ThemeId;
   artDirection?: ArtDirection | null;
+  visualStyle?: VisualStyleId;
   coverImageUrl?: string | null;
+  coverImageSource?: VisualAssetSource | null;
   pdfStoragePath?: string | null;
   pdfPublicUrl?: string | null;
   wordCount?: number;
@@ -65,6 +69,9 @@ export interface ChapterPatch {
   visualSvg?: string | null;
   featureImageUrl?: string | null;
   featureCaption?: string | null;
+  featureImageStyle?: VisualStyleId | null;
+  featureImagePrompt?: string | null;
+  featureImageSource?: VisualAssetSource | null;
   status?: EbookChapter["status"];
 }
 

@@ -9,6 +9,10 @@ export type EbookStatus =
 
 export type ThemeId = "editorial_serif" | "modern_minimal" | "bold_playbook";
 
+export type VisualStyleId = "editorial_illustration" | "editorial_photo" | "minimal_object";
+
+export type VisualAssetSource = "flux" | "pexels" | "upload" | "typographic";
+
 export type ArtTopic = "food" | "finance" | "fitness" | "wellness" | "creator" | "general";
 
 export interface ArtPalette {
@@ -148,6 +152,9 @@ export interface EbookChapter {
   visualSvg: string | null;
   featureImageUrl: string | null;
   featureCaption: string | null;
+  featureImageStyle: VisualStyleId | null;
+  featureImagePrompt: string | null;
+  featureImageSource: VisualAssetSource | null;
   status: ChapterStatus;
   updatedAt: string;
 }
@@ -166,7 +173,9 @@ export interface EbookProject {
   outline: EbookOutline | null;
   designTheme: ThemeId;
   artDirection: ArtDirection | null;
+  visualStyle: VisualStyleId;
   coverImageUrl: string | null;
+  coverImageSource: VisualAssetSource | null;
   pdfStoragePath: string | null;
   pdfPublicUrl: string | null;
   wordCount: number;
