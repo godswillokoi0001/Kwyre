@@ -1,6 +1,7 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
 import { getGatewayKeys, getSearchKeys } from "@/lib/settings";
 import { getStore } from "@/lib/store";
+import { logResearchFailure } from "@/lib/search/researchErrors";
 import type { ResearchIdea, ResearchPayload } from "@/lib/types";
 import {
   auditCandidates,
@@ -40,7 +41,13 @@ export async function POST(request: Request) {
   }
 
   const store = getStore();
-  const project = await store.getProject(auth.viewer.userId, body.projectId);
+  let project;
+  try {
+    project = await store.getProject(auth.viewer.userId, body.projectId);
+  } catch (error) {
+    logResearchFailure("auto-pick", "load ebook project", error);
+    return errorResponse(messageOf(error) || "Could not load ebook project.", 500);
+  }
   if (!project) return errorResponse("Project not found.", 404);
 
   const minScore =
@@ -62,14 +69,19 @@ export async function POST(request: Request) {
     const gate = evaluateBlueOceanWinner(existingIdeas, minScore, seed);
     let updatedProject = project;
     if (gate.passedGate && gate.winner && lockWinner) {
-      updatedProject = await store.updateProject(auth.viewer.userId, project.id, {
-        selectedTopic: gate.winner.topic,
-        targetBuyer: gate.winner.target_buyer,
-        corePromise: gate.winner.core_promise,
-        beforeState: gate.winner.before_state,
-        afterState: gate.winner.after_state,
-        status: "researching",
-      });
+      try {
+        updatedProject = await store.updateProject(auth.viewer.userId, project.id, {
+          selectedTopic: gate.winner.topic,
+          targetBuyer: gate.winner.target_buyer,
+          corePromise: gate.winner.core_promise,
+          beforeState: gate.winner.before_state,
+          afterState: gate.winner.after_state,
+          status: "researching",
+        });
+      } catch (error) {
+        logResearchFailure("auto-pick", "lock existing winner", error);
+        return errorResponse(messageOf(error) || "Could not save the selected topic.", 500);
+      }
     }
     return okResponse({
       project: updatedProject,
@@ -79,8 +91,10 @@ export async function POST(request: Request) {
     });
   }
 
+  let step = "load search credentials";
   try {
     const searchKeys = await getSearchKeys(auth.viewer.userId);
+    step = "scan recent pain";
     const scan = await scanRecentPain(seed, searchKeys, fetch, { round });
     const acceptance = scanAcceptance(scan.clusters.length);
     if (!acceptance.ok) {
@@ -91,6 +105,7 @@ export async function POST(request: Request) {
       });
     }
 
+    step = "audit marketplace candidates";
     const audits = await auditCandidates(scan, searchKeys);
     if (audits.length < MIN_ACCEPTED_CLUSTERS) {
       return errorResponse("Marketplace audit could not verify two separate candidates.", 422, {
@@ -98,9 +113,11 @@ export async function POST(request: Request) {
       });
     }
 
+    step = "load AI credentials";
     const gatewayKeys = await getGatewayKeys(auth.viewer.userId);
     let newIdeas: ResearchIdea[];
     try {
+      step = "synthesize research";
       newIdeas = await synthesizeAuditedCandidates(
         audits,
         gatewayKeys,
@@ -146,6 +163,7 @@ export async function POST(request: Request) {
     };
 
     const gate = evaluateBlueOceanWinner(combinedIdeas, minScore, seed);
+    step = "save research to ebook_projects";
     const updatedProject = await store.updateProject(auth.viewer.userId, project.id, {
       research: { ideas: combinedIdeas, meta },
       nicheQuery: seed || project.nicheQuery || "Live trending pain discovery",
@@ -169,6 +187,7 @@ export async function POST(request: Request) {
       ...gate,
     });
   } catch (error) {
+    logResearchFailure("auto-pick", step, error);
     return errorResponse(messageOf(error) || "Auto-pick research round failed.", 500);
   }
 }

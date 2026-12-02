@@ -1,7 +1,8 @@
-import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
 import { getGatewayKeys, getSearchKeys } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import type { ResearchIdea } from "@/lib/types";
+import { logResearchFailure } from "@/lib/search/researchErrors";
 import {
   auditCandidates,
   MIN_ACCEPTED_CLUSTERS,
@@ -87,10 +88,16 @@ export async function POST(request: Request) {
         : []),
     ],
   };
-  const updated = await store.updateProject(auth.viewer.userId, savedProject.id, {
-    research: { ideas, meta },
-    nicheQuery: seed || savedProject.nicheQuery || "Live trending pain discovery",
-    status: "researching",
-  });
+  let updated;
+  try {
+    updated = await store.updateProject(auth.viewer.userId, savedProject.id, {
+      research: { ideas, meta },
+      nicheQuery: seed || savedProject.nicheQuery || "Live trending pain discovery",
+      status: "researching",
+    });
+  } catch (error) {
+    logResearchFailure("research", "save research to ebook_projects", error);
+    return errorResponse(messageOf(error) || "Could not save synthesized research.", 500);
+  }
   return okResponse({ project: updated, projectId: updated.id, ideas, meta, synthesis: "ai" });
 }

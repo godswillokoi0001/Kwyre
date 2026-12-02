@@ -132,6 +132,73 @@ interface SupabaseErrorLike {
   hint?: string;
 }
 
+export class SupabaseStoreError extends Error {
+  readonly code?: string;
+  readonly details?: string;
+  readonly hint?: string;
+  readonly table: string;
+  readonly operation: string;
+
+  constructor(error: SupabaseErrorLike | null, table: string, operation: string) {
+    super(error?.message ?? "Supabase request failed.");
+    this.name = "SupabaseStoreError";
+    this.code = error?.code;
+    this.details = error?.details;
+    this.hint = error?.hint;
+    this.table = table;
+    this.operation = operation;
+  }
+}
+
+function assertJsonSerializable(value: unknown, path: string, ancestors = new Set<object>()): void {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error(`Research payload has a non-finite number at ${path}.`);
+    return;
+  }
+  if (typeof value !== "object") {
+    throw new Error(`Research payload contains a non-JSON value at ${path}.`);
+  }
+  if (ancestors.has(value)) throw new Error(`Research payload contains a circular value at ${path}.`);
+  if (
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) !== Object.prototype &&
+    Object.getPrototypeOf(value) !== null
+  ) {
+    throw new Error(`Research payload contains a non-plain object at ${path}.`);
+  }
+
+  ancestors.add(value);
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => assertJsonSerializable(item, `${path}[${index}]`, ancestors));
+  } else {
+    for (const [key, item] of Object.entries(value)) {
+      if (item !== undefined) assertJsonSerializable(item, `${path}.${key}`, ancestors);
+    }
+  }
+  ancestors.delete(value);
+}
+
+export function sanitizeResearchPayload(value: ResearchPayload | null): ResearchPayload | null {
+  if (value === null) return null;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !Array.isArray(value.ideas) ||
+    value.ideas.length < 2 ||
+    !value.meta ||
+    typeof value.meta !== "object" ||
+    Array.isArray(value.meta)
+  ) {
+    throw new Error("Research payload must contain at least two ideas and metadata.");
+  }
+
+  assertJsonSerializable(value, "research");
+  const serialized = JSON.stringify(value);
+  if (!serialized) throw new Error("Research payload could not be serialized as JSON.");
+  return JSON.parse(serialized) as ResearchPayload;
+}
+
 export function extractMissingSchemaColumn(error: SupabaseErrorLike | null | undefined): string | null {
   if (!error) return null;
   const code = error.code ?? "";
@@ -453,7 +520,7 @@ function projectPatchToRow(patch: ProjectPatch): Row {
   if (patch.corePromise !== undefined) row.core_promise = patch.corePromise;
   if (patch.beforeState !== undefined) row.before_state = patch.beforeState;
   if (patch.afterState !== undefined) row.after_state = patch.afterState;
-  if (patch.research !== undefined) row.research_json = patch.research;
+  if (patch.research !== undefined) row.research_json = sanitizeResearchPayload(patch.research);
   if (patch.outline !== undefined) row.outline_json = patch.outline;
   if (patch.designTheme !== undefined) row.design_theme = patch.designTheme;
   if (patch.designArchetype !== undefined) row.design_archetype = patch.designArchetype;
@@ -497,8 +564,19 @@ export class SupabaseStore implements WorkspaceStore {
 
   constructor(private readonly client: SupabaseClient) {}
 
-  private fail(error: { message: string } | null): never {
-    throw new Error(error?.message ?? "Supabase request failed.");
+  private fail(
+    error: SupabaseErrorLike | null,
+    table = "unknown",
+    operation = "unknown",
+  ): never {
+    const failure = new SupabaseStoreError(error, table, operation);
+    console.error(`[SupabaseStore] ${operation} on ${table} failed`, {
+      code: failure.code,
+      details: failure.details,
+      hint: failure.hint,
+      message: failure.message,
+    });
+    throw failure;
   }
 
   async listProjects(userId: string): Promise<EbookProject[]> {
@@ -534,7 +612,7 @@ export class SupabaseStore implements WorkspaceStore {
       .insert({ user_id: userId, niche_query: input.nicheQuery?.trim() || null })
       .select("*")
       .single();
-    if (error || !data) this.fail(error);
+    if (error || !data) this.fail(error, "ebook_projects", "insert");
     return rowToProject(data as Row);
   }
 
@@ -545,7 +623,7 @@ export class SupabaseStore implements WorkspaceStore {
       .eq("id", id)
       .eq("user_id", userId)
       .maybeSingle();
-    if (error) this.fail(error);
+    if (error) this.fail(error, "ebook_projects", "select");
     return data ? rowToProject(data as Row) : null;
   }
 
@@ -570,7 +648,7 @@ export class SupabaseStore implements WorkspaceStore {
         delete row[missingCol];
         continue;
       }
-      this.fail(error);
+      this.fail(error, "ebook_projects", "update");
     }
     throw new Error("Project update failed after exhausting optional column fallbacks.");
   }
@@ -603,7 +681,7 @@ export class SupabaseStore implements WorkspaceStore {
       .eq("id", id)
       .eq("user_id", userId)
       .select("id");
-    if (error) this.fail(error);
+    if (error) this.fail(error, "ebook_projects", "delete");
     return Array.isArray(data) && data.length > 0;
   }
 
@@ -693,7 +771,7 @@ export class SupabaseStore implements WorkspaceStore {
       .select("*")
       .eq("user_id", userId)
       .order("provider", { ascending: true });
-    if (error) this.fail(error);
+    if (error) this.fail(error, "workspace_provider_keys", "select");
     return (data ?? []).map((row) => rowToKey(row as Row));
   }
 
@@ -758,7 +836,7 @@ export class SupabaseStore implements WorkspaceStore {
       status: entry.status,
       error_message: entry.errorMessage ?? null,
     });
-    if (error) this.fail(error);
+    if (error) this.fail(error, "ai_execution_logs", "insert");
   }
 
   async listExecutionLogs(userId: string, limit = 50): Promise<ExecutionLog[]> {

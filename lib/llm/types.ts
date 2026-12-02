@@ -33,15 +33,15 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
     keyPrefix: "AIza",
     models: [
       {
-        id: "gemini-3.8-flash",
-        displayName: "Gemini 3.8 Flash",
-        seats: ["balanced", "smart"],
-        supportsJson: true,
-      },
-      {
         id: "gemini-3.5-flash-lite",
         displayName: "Gemini 3.5 Flash Lite",
         seats: ["fast", "balanced", "smart"],
+        supportsJson: true,
+      },
+      {
+        id: "gemini-3.8-flash",
+        displayName: "Gemini 3.8 Flash",
+        seats: ["balanced", "smart"],
         supportsJson: true,
       },
       {

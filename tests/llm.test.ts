@@ -253,7 +253,7 @@ describe("gateway candidate routing", () => {
     );
 
     const state = getGatewayRuntimeState();
-    expect(state.quarantinedModels).toContain("google:gemini-3.8-flash");
+    expect(state.quarantinedModels).toContain("google:gemini-3.5-flash-lite");
   });
 
   it("returns the successful provider and logs a receipt", async () => {
@@ -304,6 +304,7 @@ describe("gateway candidate routing", () => {
     const gateway = new LLMGateway({
       keys: [GOOGLE, CEREBRAS],
       fetchImpl,
+      enableLiveDiscovery: false,
       log: (entry) => {
         receipts.push(entry);
       },
