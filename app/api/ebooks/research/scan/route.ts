@@ -1,7 +1,7 @@
 import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
 import { getSearchKeys } from "@/lib/settings";
 import { getStore } from "@/lib/store";
-import { scanAcceptance, scanRecentPain } from "@/lib/search/trendPipeline";
+import { scanAcceptance, scanFailureMessage, scanRecentPain } from "@/lib/search/trendPipeline";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,11 +29,15 @@ export async function POST(request: Request) {
   const scan = await scanRecentPain(seed, await getSearchKeys(auth.viewer.userId));
   const acceptance = scanAcceptance(scan.clusters.length);
   if (!acceptance.ok) {
-    return errorResponse(
-      "Live search found fewer than two distinct pain clusters. Add a Tavily or Exa key in Settings, broaden the niche, or retry in a few minutes.",
-      422,
-      { scan },
-    );
+    return errorResponse(scanFailureMessage(scan.diagnostics ?? []), 422, {
+      scan,
+      diagnostics: scan.diagnostics ?? [],
+    });
   }
-  return okResponse({ scan, projectId: project?.id ?? null, warning: acceptance.warning });
+  return okResponse({
+    scan,
+    projectId: project?.id ?? null,
+    warning: acceptance.warning,
+    diagnostics: scan.diagnostics ?? [],
+  });
 }

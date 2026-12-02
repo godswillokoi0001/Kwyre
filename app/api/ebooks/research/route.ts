@@ -6,6 +6,7 @@ import {
   auditCandidates,
   MIN_ACCEPTED_CLUSTERS,
   scanAcceptance,
+  scanFailureMessage,
   scanRecentPain,
   synthesizeAuditedCandidates,
 } from "@/lib/search/trendPipeline";
@@ -43,11 +44,10 @@ export async function POST(request: Request) {
   const scan = await scanRecentPain(seed, await getSearchKeys(auth.viewer.userId));
   const acceptance = scanAcceptance(scan.clusters.length);
   if (!acceptance.ok) {
-    return errorResponse(
-      "Live search found fewer than two distinct pain clusters. Add a Tavily or Exa key in Settings, broaden the niche, or retry in a few minutes.",
-      422,
-      { scan },
-    );
+    return errorResponse(scanFailureMessage(scan.diagnostics ?? []), 422, {
+      scan,
+      diagnostics: scan.diagnostics ?? [],
+    });
   }
   const audits = await auditCandidates(scan, await getSearchKeys(auth.viewer.userId));
   if (audits.length < MIN_ACCEPTED_CLUSTERS) {

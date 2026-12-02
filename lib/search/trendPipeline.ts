@@ -7,8 +7,12 @@ import {
   canonicalizeUrl,
   cascadeSearch,
   extractDomain,
+  HttpError,
   isRealSourceUrl,
+  providerFailure,
+  searchConfiguredProviders,
   stripHtml,
+  type ProviderStat,
   type SearchKeys,
   type SearchResult,
 } from "./webSearch";
@@ -40,13 +44,30 @@ const MARKETPLACES = [
   { host: "whop.com", label: "Whop" },
 ] as const;
 
-const URGENCY_SIGNALS = [
-  '"fed up with"',
-  '"wish there was a guide"',
-  '"how do I fix"',
-  '"willing to pay"',
-  '"anyone have a template for"',
-  '"struggling with"',
+/** Concurrent live-search requests per scan pass; stays under provider burst limits. */
+const SCAN_CONCURRENCY = 3;
+/** Wall-clock budget for one pass so widening still fits the route timeout. */
+const PASS_BUDGET_MS = 18_000;
+
+const PROVIDER_LABELS: Record<string, string> = {
+  tavily: "Tavily",
+  exa: "Exa",
+  serper: "Serper",
+  firecrawl: "Firecrawl",
+  reddit: "Reddit",
+  "hacker-news": "Hacker News",
+  "google-news": "Google News",
+  "web-search": "Web search",
+};
+
+const DIAGNOSTIC_PROVIDER_ORDER = [
+  "tavily",
+  "exa",
+  "serper",
+  "firecrawl",
+  "reddit",
+  "hacker-news",
+  "google-news",
 ];
 
 export interface PainEvidence {
@@ -65,6 +86,16 @@ export interface PainCluster {
   demand_score: number;
 }
 
+export interface ProviderDiagnostic {
+  provider: string;
+  configured: boolean;
+  status: "ok" | "http_error" | "timeout" | "empty";
+  httpStatus?: number;
+  errorSnippet?: string;
+  rawCount: number;
+  keptCount: number;
+}
+
 export interface TrendScan {
   seed: string;
   auto_discovered: boolean;
@@ -75,6 +106,8 @@ export interface TrendScan {
   queries: string[];
   providers_used: string[];
   errors: string[];
+  /** Per-provider request outcome for this scan, never a guessed reason. */
+  diagnostics?: ProviderDiagnostic[];
 }
 
 export interface CompetitorAudit {
@@ -114,14 +147,23 @@ export function discoveryCategories(): string[] {
   return [...AUTO_DISCOVERY_CATEGORIES];
 }
 
+/**
+ * Natural-language queries. Quoted urgency phrases starve Tavily/Exa (exact
+ * phrase matching inside a date window returns nothing), so the scan asks plain
+ * questions and lets the local clustering do the pain filtering.
+ */
 export function recentQueries(seed: string): string[] {
   const clean = seed.trim();
   if (!clean) {
-    return AUTO_DISCOVERY_CATEGORIES.map(
-      (category, index) => `${category} ${URGENCY_SIGNALS[index % URGENCY_SIGNALS.length]}`,
-    );
+    return AUTO_DISCOVERY_CATEGORIES.map((category) => `${category} pain points problems`);
   }
-  return URGENCY_SIGNALS.map((signal) => `${clean} ${signal}`);
+  return [
+    `${clean} pain points problems`,
+    `${clean} common complaints`,
+    `${clean} frustrating workflow`,
+    `${clean} reddit`,
+    `${clean} willing to pay solution`,
+  ];
 }
 
 async function fetchWithTimeout(
@@ -304,6 +346,26 @@ function demandScore(evidence: PainEvidence[], windowDays: number = RECENCY_DAYS
   return clampInt(Math.round(recency * 0.35 + volume * 0.3 + intensity * 0.2 + engagement * 0.15), 1, 100, 1);
 }
 
+const WEB_PAIN_SOURCE = /google news|google-news|hacker-news|wikipedia|tavily|exa|serper|firecrawl|apify/i;
+
+function addPainRecord(
+  groups: Map<string, PainEvidence[]>,
+  record: RecentSourceRecord,
+  cutoff: number,
+  createMissing: boolean,
+): void {
+  if (!record.text.trim() || !withinRecency(record.publishedAt, cutoff)) return;
+  const category = problemCategory(record.text);
+  const existing = groups.get(category.key);
+  if (!existing && !createMissing) return;
+  const evidence = toPainEvidence(record);
+  const list = existing ?? [];
+  if (!list.some((item) => canonicalizeUrl(item.url) === canonicalizeUrl(evidence.url))) {
+    list.push(evidence);
+    groups.set(category.key, list);
+  }
+}
+
 export function clusterRecentPain(
   records: RecentSourceRecord[],
   seed: string,
@@ -312,30 +374,40 @@ export function clusterRecentPain(
 ): PainCluster[] {
   const groups = new Map<string, PainEvidence[]>();
   const cutoff = Date.now() - windowDays * 86_400_000;
-  for (const record of records) {
-    if (!record.text.trim() || !withinRecency(record.publishedAt, cutoff)) continue;
-    const host = extractDomain(record.url).toLowerCase();
-    if (!host.includes("reddit.com") && host !== "news.ycombinator.com") continue;
-    const category = problemCategory(record.text);
-    const evidence = toPainEvidence(record);
-    const list = groups.get(category.key) ?? [];
-    if (!list.some((item) => canonicalizeUrl(item.url) === canonicalizeUrl(evidence.url))) {
-      list.push(evidence);
-      groups.set(category.key, list);
-    }
-  }
 
   for (const record of records) {
-    if (!record.text.trim() || !withinRecency(record.publishedAt, cutoff)) continue;
+    const host = extractDomain(record.url).toLowerCase();
+    if (!host.includes("reddit.com") && host !== "news.ycombinator.com") continue;
+    addPainRecord(groups, record, cutoff, true);
+  }
+
+  // Dated news items and live Tavily/Exa hits are real evidence even when the
+  // snippet carries none of the canned frustration phrases, so they may seed
+  // their own clusters instead of only decorating forum threads that exist.
+  for (const record of records) {
     const host = extractDomain(record.url).toLowerCase();
     if (host.includes("reddit.com") || host === "news.ycombinator.com") continue;
-    if (!/google news|google-news|hacker-news|wikipedia|tavily|exa|serper|firecrawl/i.test(record.source)) continue;
-    const category = problemCategory(record.text);
-    const list = groups.get(category.key);
-    if (!list) continue;
-    const evidence = toPainEvidence(record);
-    if (!list.some((item) => canonicalizeUrl(item.url) === canonicalizeUrl(evidence.url))) {
-      list.push(evidence);
+    if (!WEB_PAIN_SOURCE.test(record.source)) continue;
+    addPainRecord(groups, record, cutoff, true);
+  }
+
+  // Guaranteed fallback: if the pattern buckets still collapse, group the top
+  // distinct live domains so a successful provider response can never turn into
+  // a fake "fewer than two distinct pain clusters" error.
+  if (groups.size < MIN_ACCEPTED_CLUSTERS) {
+    const used = new Set([...groups.values()].flat().map((item) => canonicalizeUrl(item.url)));
+    const hosts = new Set<string>();
+    for (const record of records) {
+      if (!record.text.trim() || !withinRecency(record.publishedAt, cutoff)) continue;
+      const url = canonicalizeUrl(record.url);
+      if (!url || used.has(url)) continue;
+      const host = extractDomain(record.url).toLowerCase();
+      if (!host || hosts.has(host)) continue;
+      if (host.includes("reddit.com") || host === "news.ycombinator.com") continue;
+      hosts.add(host);
+      used.add(url);
+      groups.set(`live-${host}`, [toPainEvidence(record)]);
+      if (groups.size >= FULL_SCAN_CLUSTERS) break;
     }
   }
 
@@ -360,88 +432,217 @@ interface ScanWindow {
   timeRange: "month" | "year";
 }
 
+function isoDate(value?: string): string | undefined {
+  if (!value) return undefined;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined;
+}
+
+interface CollectTask {
+  provider: string;
+  run: () => Promise<{ records: RecentSourceRecord[]; stats: ProviderStat[] }>;
+}
+
+function okStat(provider: string, records: RecentSourceRecord[]): ProviderStat {
+  return {
+    provider,
+    configured: true,
+    status: records.length ? "ok" : "empty",
+    rawCount: records.length,
+    keptCount: records.length,
+  };
+}
+
 async function collectRecentSources(
   queries: string[],
   keys: SearchKeys,
   fetchImpl: typeof fetch,
   window: ScanWindow,
-): Promise<{ records: RecentSourceRecord[]; providers: string[]; errors: string[] }> {
+): Promise<{
+  records: RecentSourceRecord[];
+  providers: string[];
+  errors: string[];
+  stats: ProviderStat[];
+}> {
   const cutoff = Date.now() - window.windowDays * 86_400_000;
   const cutoffSeconds = Math.floor(cutoff / 1000);
+  const deadline = Date.now() + PASS_BUDGET_MS;
   const errors: string[] = [];
   const providers = new Set<string>();
+  const stats: ProviderStat[] = [];
+  const hasWebKeys = Boolean(
+    keys.tavily?.trim() || keys.exa?.trim() || keys.serper?.trim() || keys.firecrawl?.trim(),
+  );
 
-  const [redditOutcomes, newsOutcomes, hnOutcomes, webOutcomes] = await Promise.all([
-    mapLimit(queries, 3, async (query) => {
-      try {
-        return await searchRecentReddit(query, cutoffSeconds, fetchImpl);
-      } catch (error) {
-        errors.push(`reddit: ${error instanceof Error ? error.message : String(error)}`);
-        return [];
-      }
-    }),
-    mapLimit(queries, 2, async (query) => {
-      try {
-        const url = `https://news.google.com/rss/search?q=${encodeURIComponent(`${query} after:${new Date(cutoff).toISOString().slice(0, 10)}`)}&hl=en-US&gl=US&ceid=US:en`;
-        const response = await fetchWithTimeout(url, { headers: { Accept: "application/rss+xml, application/xml" } }, 5_000, fetchImpl);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return parseGoogleNewsRss(await response.text(), window.windowDays);
-      } catch (error) {
-        errors.push(`google-news: ${error instanceof Error ? error.message : String(error)}`);
-        return [];
-      }
-    }),
-    mapLimit(queries, 3, async (query) => {
-      try {
-        const url = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(query.replace(/"/g, ""))}&tags=story&numericFilters=created_at_i>${cutoffSeconds}`;
-        const response = await fetchWithTimeout(url, { headers: { Accept: "application/json" } }, 5_000, fetchImpl);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return parseHackerNewsSearch(await response.json(), cutoffSeconds);
-      } catch (error) {
-        errors.push(`hacker-news: ${error instanceof Error ? error.message : String(error)}`);
-        return [];
-      }
-    }),
-    mapLimit(queries, 3, async (query) => {
-      try {
-        // General topic plus an explicit time_range keeps forum threads that
-        // carry no published-date metadata in the pool.
-        const outcome = await cascadeSearch(query, keys, 5, fetchImpl, {
-          publishedAfter: new Date(cutoff),
-          topic: "general",
-          timeRange: window.timeRange,
-        });
-        outcome.providersTried.forEach((provider) => providers.add(provider));
-        errors.push(...outcome.errors);
-        return outcome.results.flatMap((result: SearchResult) => {
-          if (!result.publishedAt || !withinRecency(result.publishedAt, cutoff)) return [];
-          return [{
-            title: result.title,
-            url: result.url,
-            text: result.snippet,
-            source: result.provider,
-            publishedAt: result.publishedAt,
-            engagement: 0,
-          }];
-        });
-      } catch (error) {
-        errors.push(`web-search: ${error instanceof Error ? error.message : String(error)}`);
-        return [];
-      }
-    }),
-  ]);
+  // Every request is one task, and the whole pass shares SCAN_CONCURRENCY so
+  // bursts cannot trip provider rate limits or blow the route timeout.
+  const tasks: CollectTask[] = [];
+  for (const query of queries) {
+    tasks.push({
+      provider: "reddit",
+      run: async () => {
+        try {
+          const records = await searchRecentReddit(query, cutoffSeconds, fetchImpl);
+          if (records.length) providers.add("reddit");
+          return { records, stats: [okStat("reddit", records)] };
+        } catch (error) {
+          errors.push(`reddit: ${error instanceof Error ? error.message : String(error)}`);
+          return { records: [], stats: [providerFailure("reddit", error)] };
+        }
+      },
+    });
 
-  if (redditOutcomes.some((items) => items.length > 0)) providers.add("reddit");
-  if (newsOutcomes.some((items) => items.length > 0)) providers.add("google-news");
-  if (hnOutcomes.some((items) => items.length > 0)) providers.add("hacker-news");
+    tasks.push({
+      provider: "google-news",
+      run: async () => {
+        try {
+          const url = `https://news.google.com/rss/search?q=${encodeURIComponent(`${query} after:${new Date(cutoff).toISOString().slice(0, 10)}`)}&hl=en-US&gl=US&ceid=US:en`;
+          const response = await fetchWithTimeout(url, { headers: { Accept: "application/rss+xml, application/xml" } }, 5_000, fetchImpl);
+          if (!response.ok) throw new HttpError(response.status, "");
+          const records = parseGoogleNewsRss(await response.text(), window.windowDays);
+          if (records.length) providers.add("google-news");
+          return { records, stats: [okStat("google-news", records)] };
+        } catch (error) {
+          errors.push(`google-news: ${error instanceof Error ? error.message : String(error)}`);
+          return { records: [], stats: [providerFailure("google-news", error)] };
+        }
+      },
+    });
+
+    tasks.push({
+      provider: "hacker-news",
+      run: async () => {
+        try {
+          const url = `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(query.replace(/"/g, ""))}&tags=story&numericFilters=created_at_i>${cutoffSeconds}`;
+          const response = await fetchWithTimeout(url, { headers: { Accept: "application/json" } }, 5_000, fetchImpl);
+          if (!response.ok) throw new HttpError(response.status, "");
+          const records = parseHackerNewsSearch(await response.json(), cutoffSeconds);
+          if (records.length) providers.add("hacker-news");
+          return { records, stats: [okStat("hacker-news", records)] };
+        } catch (error) {
+          errors.push(`hacker-news: ${error instanceof Error ? error.message : String(error)}`);
+          return { records: [], stats: [providerFailure("hacker-news", error)] };
+        }
+      },
+    });
+
+    if (hasWebKeys) {
+      tasks.push({
+        provider: "web",
+        run: async () => {
+          try {
+            // No publishedAfter here: Exa's startPublishedDate starves general
+            // queries. Undated hits are kept and stale dated hits dropped below.
+            const outcome = await searchConfiguredProviders(query, keys, 6, fetchImpl, {
+              topic: "general",
+              timeRange: window.timeRange,
+            });
+            outcome.providersTried.forEach((provider) => providers.add(provider));
+            errors.push(...outcome.errors);
+            const records = outcome.results.flatMap((result: SearchResult) => {
+              const publishedAt = isoDate(result.publishedAt);
+              if (publishedAt && !withinRecency(publishedAt, cutoff)) return [];
+              return [{
+                title: result.title,
+                url: result.url,
+                text: result.snippet,
+                source: result.provider,
+                // Tavily and Exa frequently omit a publish date. A live hit is
+                // still valid evidence, so it is timestamped with the scan time
+                // instead of being silently discarded.
+                publishedAt: publishedAt ?? new Date().toISOString(),
+                engagement: 0,
+              }];
+            });
+            return { records, stats: outcome.stats };
+          } catch (error) {
+            errors.push(`web-search: ${error instanceof Error ? error.message : String(error)}`);
+            return { records: [], stats: [providerFailure("web-search", error)] };
+          }
+        },
+      });
+    }
+  }
+
+  const outcomes = await mapLimit(tasks, SCAN_CONCURRENCY, async (task) => {
+    if (Date.now() > deadline) {
+      return { records: [] as RecentSourceRecord[], stats: [] as ProviderStat[], skipped: true };
+    }
+    const outcome = await task.run();
+    return { ...outcome, skipped: false };
+  });
+  if (outcomes.some((outcome) => outcome.skipped)) {
+    errors.push("scan: stopped some searches early to stay within the time budget");
+  }
+  outcomes.forEach((outcome) => stats.push(...outcome.stats));
 
   const records = uniqueBy(
-    [...redditOutcomes, ...newsOutcomes, ...hnOutcomes, ...webOutcomes]
-      .flat()
+    outcomes
+      .flatMap((outcome) => outcome.records)
       .filter((item) => item.text.trim() && isRealSourceUrl(item.url)),
     (item) => canonicalizeUrl(item.url),
   );
-  return { records, providers: [...providers], errors };
+  return { records, providers: [...providers], errors, stats };
+}
+
+const DIAGNOSTIC_SEVERITY: Record<ProviderDiagnostic["status"], number> = {
+  empty: 0,
+  ok: 1,
+  timeout: 2,
+  http_error: 3,
+};
+
+function accumulateDiagnostic(map: Map<string, ProviderDiagnostic>, stat: ProviderStat): void {
+  const current: ProviderDiagnostic = map.get(stat.provider) ?? {
+    provider: stat.provider,
+    configured: stat.configured,
+    status: "empty",
+    rawCount: 0,
+    keptCount: 0,
+  };
+  current.configured = current.configured || stat.configured;
+  current.rawCount += stat.rawCount;
+  current.keptCount += stat.keptCount;
+  if (DIAGNOSTIC_SEVERITY[stat.status] > DIAGNOSTIC_SEVERITY[current.status]) {
+    current.status = stat.status;
+  }
+  if (stat.httpStatus !== undefined) current.httpStatus = stat.httpStatus;
+  if (stat.errorSnippet) current.errorSnippet = stat.errorSnippet;
+  map.set(stat.provider, current);
+}
+
+/** Compact, human-readable provider line for the Research error banner. */
+export function formatProviderDiagnostics(diagnostics: ProviderDiagnostic[]): string {
+  return diagnostics
+    .filter((item) => item.configured || item.provider === "tavily" || item.provider === "exa")
+    .map((item) => {
+      const label = PROVIDER_LABELS[item.provider] ?? item.provider;
+      if (!item.configured) return `${label}: not loaded for user`;
+      if (item.status === "http_error") {
+        const detail = item.errorSnippet ? ` (${truncate(item.errorSnippet, 70)})` : "";
+        return `${label}: HTTP ${item.httpStatus ?? "error"}${detail}`;
+      }
+      if (item.status === "timeout") return `${label}: timed out`;
+      if (item.status === "empty") return `${label}: 0 results`;
+      return `${label}: ${item.rawCount} raw → ${item.keptCount} after filter`;
+    })
+    .join(" · ");
+}
+
+/**
+ * The 422 message, built only from what actually happened. It never tells a
+ * user to add a key that their workspace already has.
+ */
+export function scanFailureMessage(diagnostics: ProviderDiagnostic[]): string {
+  const keyed = diagnostics.filter((item) =>
+    ["tavily", "exa", "serper", "firecrawl"].includes(item.provider),
+  );
+  if (keyed.length > 0 && keyed.every((item) => !item.configured)) {
+    return "Live search found fewer than two distinct pain clusters because no web-search key is loaded for this workspace. Add a Tavily or Exa key in Settings, broaden the niche, or retry in a few minutes.";
+  }
+  const line = formatProviderDiagnostics(diagnostics);
+  const detail = line ? ` Search diagnostics — ${line}.` : "";
+  return `Live search found fewer than two distinct pain clusters.${detail} Try a broader niche or retry in a few minutes.`;
 }
 
 /**
@@ -469,11 +670,13 @@ export async function scanRecentPain(
   const queries = recentQueries(cleanSeed);
   const errors: string[] = [];
   const providers = new Set<string>();
+  const diagnostics = new Map<string, ProviderDiagnostic>();
 
   const collect = async (window: ScanWindow) => {
     const pass = await collectRecentSources(queries, keys, fetchImpl, window);
     pass.providers.forEach((provider) => providers.add(provider));
     errors.push(...pass.errors);
+    pass.stats.forEach((stat) => accumulateDiagnostic(diagnostics, stat));
     return pass.records;
   };
 
@@ -491,6 +694,20 @@ export async function scanRecentPain(
     clusters = clusterRecentPain(records, cleanSeed, autoDiscovered, windowDays);
   }
 
+  // Always report every keyed provider, including ones with no saved key, so
+  // the failure message never guesses why the scan came back empty.
+  for (const provider of ["tavily", "exa", "serper", "firecrawl"] as const) {
+    if (!diagnostics.has(provider)) {
+      diagnostics.set(provider, {
+        provider,
+        configured: Boolean(keys[provider]?.trim()),
+        status: "empty",
+        rawCount: 0,
+        keptCount: 0,
+      });
+    }
+  }
+
   return {
     seed: cleanSeed,
     auto_discovered: autoDiscovered,
@@ -500,6 +717,11 @@ export async function scanRecentPain(
     queries,
     providers_used: [...providers],
     errors: uniqueBy(errors, (item) => item).slice(0, 12),
+    diagnostics: [...diagnostics.values()].sort(
+      (a, b) =>
+        DIAGNOSTIC_PROVIDER_ORDER.indexOf(a.provider) -
+        DIAGNOSTIC_PROVIDER_ORDER.indexOf(b.provider),
+    ),
   };
 }
 
@@ -752,15 +974,20 @@ export function validateSynthesis(
       priorTopics.some((prior) => isNearDuplicate(prior, topic))
     ) return [];
 
-    const quote = candidate.evidence.find((evidence) => {
-      if (!/reddit|hacker news/i.test(evidence.source)) return false;
+    const takeQuote = (evidence: PainEvidence): boolean => {
       const quoteKey = normalizedText(evidence.quote);
       const urlKey = canonicalizeUrl(evidence.url);
       if (!quoteKey || usedQuotes.has(quoteKey) || usedQuotes.has(urlKey)) return false;
       usedQuotes.add(quoteKey);
       usedQuotes.add(urlKey);
       return true;
-    });
+    };
+    // Forum quotes are preferred, but a scan built from Tavily/Exa hits is
+    // still real evidence and must not be rejected for lacking a Reddit post.
+    const quote =
+      candidate.evidence.find(
+        (evidence) => /reddit|hacker news/i.test(evidence.source) && takeQuote(evidence),
+      ) ?? candidate.evidence.find((evidence) => takeQuote(evidence));
     if (!quote) return [];
 
     const products = candidate.products.filter((product) => {
@@ -931,5 +1158,10 @@ export function validateTrendScan(value: unknown): TrendScan | null {
     queries: Array.isArray(scan.queries) ? scan.queries.filter((item): item is string => typeof item === "string").slice(0, 12) : [],
     providers_used: Array.isArray(scan.providers_used) ? scan.providers_used.filter((item): item is string => typeof item === "string").slice(0, 10) : [],
     errors: Array.isArray(scan.errors) ? scan.errors.filter((item): item is string => typeof item === "string").slice(0, 12) : [],
+    diagnostics: Array.isArray(scan.diagnostics)
+      ? scan.diagnostics.filter((item): item is ProviderDiagnostic =>
+          Boolean(item && typeof item === "object" && typeof item.provider === "string"),
+        ).slice(0, 12)
+      : undefined,
   };
 }

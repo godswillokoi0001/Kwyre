@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   blueOceanScore,
   clusterRecentPain,
+  formatProviderDiagnostics,
   parseGoogleNewsRss,
   recentQueries,
   scanAcceptance,
+  scanFailureMessage,
   scanRecentPain,
   validateAudits,
   validateSynthesis,
@@ -183,14 +185,20 @@ describe("search-provider recency parameters", () => {
     expect(general.topic).toBe("general");
     expect(general.time_range).toBe("year");
     expect(general.days).toBeUndefined();
-    expect(general.filter_by_published_date).toBe(false);
+    expect(general.filter_by_published_date).toBeUndefined();
 
     expect(tavilyRequest("freelance cash flow", "key", 8).time_range).toBe("month");
 
     const news = tavilyRequest("freelance cash flow", "key", 8, { topic: "news", days: 30 });
     expect(news.days).toBe(30);
     expect(news.time_range).toBeUndefined();
-    expect(news.filter_by_published_date).toBe(false);
+    expect(news.filter_by_published_date).toBeUndefined();
+  });
+
+  it("sends Exa an auto-type request with bounded page text", () => {
+    const body = exaRequest("freelancers cash flow problems", 6);
+    expect(body.type).toBe("auto");
+    expect(body.contents).toEqual({ text: { maxCharacters: 1200 } });
   });
 
   it("moves site: operators out of Exa queries into includeDomains", () => {
@@ -370,5 +378,186 @@ describe("blank auto-discovery", () => {
 
     expect(validateSynthesis(distinct(candidates), candidates)).toHaveLength(3);
     expect(validateSynthesis(distinct(candidates.slice(0, 1)), candidates)).toEqual([]);
+  });
+});
+
+describe("provider failure recovery and scan diagnostics", () => {
+  const jsonResponse = (payload: unknown, status = 200) =>
+    new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } });
+
+  it("retries Tavily once with the minimal payload after a 400", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://api.tavily.com/search") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        bodies.push(body);
+        if (bodies.length === 1) return jsonResponse({ detail: { error: "Invalid topic" } }, 400);
+        return jsonResponse({
+          results: [{
+            title: "Clients keep paying late",
+            url: "https://www.reddit.com/r/freelance/comments/late/thread/",
+            content: "Late invoices wreck my cash flow every quarter.",
+          }],
+        });
+      }
+      if (url.includes("hn.algolia.com")) return jsonResponse({ hits: [] });
+      if (url.includes("news.google.com")) return new Response("<rss><channel></channel></rss>");
+      if (url.includes("reddit.com")) return jsonResponse({ data: { children: [] } });
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+
+    const outcome = await cascadeSearch(
+      "freelancer cash flow pain points problems",
+      { tavily: "tvly-live-key" },
+      8,
+      fetchImpl,
+    );
+
+    expect(bodies).toHaveLength(2);
+    expect(Object.keys(bodies[1]).sort()).toEqual(["api_key", "max_results", "query"]);
+    expect(bodies[1].max_results).toBe(8);
+    expect(outcome.results).toHaveLength(1);
+    expect(outcome.errors).toEqual([]);
+  });
+
+  it("retries Exa once with the bare payload after a 400", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://api.exa.ai/search") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        bodies.push(body);
+        if (bodies.length === 1) return jsonResponse({ error: "Invalid type value" }, 400);
+        return jsonResponse({
+          results: [{
+            title: "Receipt chaos every month",
+            url: "https://www.reddit.com/r/smallbusiness/comments/receipts/thread/",
+            text: "Receipt capture across two accounting tools eats hours.",
+          }],
+        });
+      }
+      if (url.includes("hn.algolia.com")) return jsonResponse({ hits: [] });
+      if (url.includes("news.google.com")) return new Response("<rss><channel></channel></rss>");
+      if (url.includes("reddit.com")) return jsonResponse({ data: { children: [] } });
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+
+    await cascadeSearch("freelancers cash flow problems", { exa: "exa-live-key" }, 8, fetchImpl);
+
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toEqual({
+      query: "freelancers cash flow problems",
+      numResults: 8,
+      contents: { text: { maxCharacters: 1000 } },
+    });
+  });
+
+  it("keeps undated Tavily hits and clusters them without canned frustration quotes", async () => {
+    const tavilyResults = [
+      {
+        title: "Freelance cash flow",
+        url: "https://www.investopedia.com/articles/cash-flow",
+        content: "Managing irregular income and late invoices is the hardest part of freelance work.",
+      },
+      {
+        title: "Receipt tracking",
+        url: "https://www.forbes.com/advisor/receipts",
+        content: "Receipt capture and expense reconciliation consume hours every month.",
+      },
+      {
+        title: "Quarterly taxes",
+        url: "https://www.nerdwallet.com/article/taxes",
+        content: "Quarterly estimated tax payments surprise new business owners.",
+      },
+      {
+        title: "Inventory planning",
+        url: "https://www.shopify.com/blog/inventory",
+        content: "Inventory reorder points break when demand is volatile.",
+      },
+    ];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "https://api.tavily.com/search") return jsonResponse({ results: tavilyResults });
+      if (url.includes("hn.algolia.com")) return jsonResponse({ hits: [] });
+      if (url.includes("news.google.com")) return new Response("<rss><channel></channel></rss>");
+      if (url.includes("reddit.com")) return jsonResponse({ data: { children: [] } });
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+
+    const scan = await scanRecentPain("", { tavily: "tvly-live-key" }, fetchImpl);
+
+    expect(scan.clusters.length).toBeGreaterThanOrEqual(2);
+    expect(scan.clusters[0].evidence[0].quote.length).toBeGreaterThan(0);
+    expect(Date.now() - Date.parse(scan.clusters[0].evidence[0].publishedAt)).toBeLessThan(60_000);
+    expect(scan.diagnostics?.find((item) => item.provider === "tavily")).toMatchObject({
+      configured: true,
+      status: "ok",
+      rawCount: 20,
+      keptCount: 20,
+    });
+  });
+
+  it("falls back to distinct live domains when snippet patterns collapse", () => {
+    const records: RecentSourceRecord[] = ["a.com", "b.com", "c.com", "d.com"].map((host, index) => ({
+      title: `Late payment discussion ${index + 1}`,
+      url: `https://www.${host}/late-payments`,
+      text: "Late payments keep breaking cash flow for small teams.",
+      source: "duckduckgo",
+      publishedAt: recentDate,
+      engagement: 0,
+    }));
+
+    const clusters = clusterRecentPain(records, "freelancers", true);
+    expect(clusters.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(clusters.flatMap((cluster) => cluster.evidence.map((item) => item.url))).size).toBe(4);
+  });
+
+  it("reports configured providers and real HTTP failures when a scan cannot cluster", async () => {
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "https://api.tavily.com/search") {
+        return jsonResponse({ detail: { error: "Unauthorized: missing or invalid API key" } }, 400);
+      }
+      if (url === "https://api.exa.ai/search") return jsonResponse({ error: "Invalid API key" }, 400);
+      if (url.includes("hn.algolia.com")) return jsonResponse({ hits: [] });
+      if (url.includes("news.google.com")) return new Response("<rss><channel></channel></rss>");
+      if (url.includes("reddit.com")) return jsonResponse({ data: { children: [] } });
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+
+    const scan = await scanRecentPain("", { tavily: "tvly-live-key", exa: "exa-live-key" }, fetchImpl);
+
+    expect(scan.clusters).toEqual([]);
+    expect(scan.diagnostics?.find((item) => item.provider === "tavily")).toMatchObject({
+      configured: true,
+      status: "http_error",
+      httpStatus: 400,
+      rawCount: 0,
+      keptCount: 0,
+    });
+    const line = formatProviderDiagnostics(scan.diagnostics ?? []);
+    expect(line).toContain("Tavily: HTTP 400");
+    expect(line).toContain("Exa: HTTP 400");
+    expect(scanFailureMessage(scan.diagnostics ?? [])).not.toMatch(/Add a Tavily or Exa key/i);
+  });
+
+  it("only suggests adding a key when no search key is actually loaded", () => {
+    expect(
+      formatProviderDiagnostics([
+        { provider: "tavily", configured: false, status: "empty", rawCount: 0, keptCount: 0 },
+      ]),
+    ).toBe("Tavily: not loaded for user");
+    expect(
+      formatProviderDiagnostics([
+        { provider: "exa", configured: true, status: "ok", rawCount: 12, keptCount: 0 },
+      ]),
+    ).toBe("Exa: 12 raw → 0 after filter");
+    expect(
+      scanFailureMessage([
+        { provider: "tavily", configured: false, status: "empty", rawCount: 0, keptCount: 0 },
+        { provider: "exa", configured: false, status: "empty", rawCount: 0, keptCount: 0 },
+      ]),
+    ).toContain("Add a Tavily or Exa key");
   });
 });

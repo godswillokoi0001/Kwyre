@@ -35,10 +35,34 @@ export interface SearchKeys {
   apify?: string;
 }
 
+export interface ProviderStat {
+  provider: string;
+  configured: boolean;
+  status: "ok" | "http_error" | "timeout" | "empty";
+  httpStatus?: number;
+  errorSnippet?: string;
+  rawCount: number;
+  keptCount: number;
+}
+
 export interface CascadeOutcome {
   results: SearchResult[];
   providersTried: string[];
   errors: string[];
+  stats: ProviderStat[];
+}
+
+/** HTTP failure that keeps the provider status and body for retries/diagnostics. */
+export class HttpError extends Error {
+  status: number;
+  bodySnippet: string;
+
+  constructor(status: number, bodySnippet: string) {
+    super(`HTTP ${status}${bodySnippet ? `: ${bodySnippet}` : ""}`);
+    this.name = "HttpError";
+    this.status = status;
+    this.bodySnippet = bodySnippet;
+  }
 }
 
 const HTML_ENTITIES: Record<string, string> = {
@@ -160,7 +184,13 @@ async function fetchText(
       cache: "no-store",
       headers,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      const snippet = (await res.text().catch(() => ""))
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 180);
+      throw new HttpError(res.status, snippet);
+    }
     return await res.text();
   } finally {
     clearTimeout(timer);
@@ -382,9 +412,8 @@ async function searchWikipedia(
 }
 
 /**
- * Tavily rejects `days` outside the news topic and over-filters discussion
- * threads when `filter_by_published_date` is on, so general searches send a
- * `time_range` window instead and never ask Tavily to drop undated pages.
+ * Tavily payload kept minimal: `days` only for the news topic, `time_range`
+ * for general results, and no beta/extra flags that older plans reject.
  */
 export function tavilyRequest(
   query: string,
@@ -399,12 +428,19 @@ export function tavilyRequest(
     max_results: limit,
     search_depth: "basic",
     topic,
-    filter_by_published_date: false,
     ...(topic === "news"
       ? { days: options.days ?? 30 }
       : { time_range: options.timeRange ?? "month" }),
     ...(options.includeDomains?.length ? { include_domains: options.includeDomains } : {}),
   };
+}
+
+/** The retry shape: nothing a Tavily plan can reject. */
+export function tavilyMinimalRequest(
+  query: string,
+  apiKey: string,
+): Record<string, unknown> {
+  return { api_key: apiKey, query, max_results: 8 };
 }
 
 /** Moves `site:` operators out of the query text so Exa can apply includeDomains. */
@@ -439,9 +475,10 @@ export function exaRequest(
     new Set([...(options.includeDomains ?? []), ...split.domains]),
   );
   return {
+    type: "auto",
     query: split.query || query,
     numResults: limit,
-    contents: { text: { maxCharacters: 600 } },
+    contents: { text: { maxCharacters: 1200 } },
     ...(includeDomains.length ? { includeDomains } : {}),
     ...(options.publishedAfter
       ? { startPublishedDate: options.publishedAfter.toISOString() }
@@ -449,21 +486,27 @@ export function exaRequest(
   };
 }
 
+/** The retry shape when Exa rejects a field for this account or plan. */
+export function exaMinimalRequest(query: string): Record<string, unknown> {
+  return {
+    query,
+    numResults: 8,
+    contents: { text: { maxCharacters: 1000 } },
+  };
+}
+
 const EXA_DATE_RETRY_THRESHOLD = 6;
 
-async function searchTavily(
-  query: string,
-  apiKey: string,
-  limit: number,
+async function runTavilyRequest(
+  body: Record<string, unknown>,
   fetchImpl: typeof fetch,
-  options: SearchOptions = {},
 ): Promise<SearchResult[]> {
   const raw = await fetchText(
     "https://api.tavily.com/search",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(tavilyRequest(query, apiKey, limit, options)),
+      body: JSON.stringify(body),
     },
     10_000,
     fetchImpl,
@@ -485,6 +528,25 @@ async function searchTavily(
     provider: "tavily" as const,
     publishedAt: item.published_date ?? item.publishedDate,
   }));
+}
+
+async function searchTavily(
+  query: string,
+  apiKey: string,
+  limit: number,
+  fetchImpl: typeof fetch,
+  options: SearchOptions = {},
+): Promise<SearchResult[]> {
+  try {
+    return await runTavilyRequest(tavilyRequest(query, apiKey, limit, options), fetchImpl);
+  } catch (error) {
+    // A rejected extra field must not disable an otherwise valid key: one
+    // retry with the bare search shape is always attempted.
+    if (error instanceof HttpError && (error.status === 400 || error.status === 422)) {
+      return runTavilyRequest(tavilyMinimalRequest(query, apiKey), fetchImpl);
+    }
+    throw error;
+  }
 }
 
 async function runExaRequest(
@@ -528,7 +590,16 @@ async function searchExa(
   // set, so the first pass of a quoted query runs without the date filter.
   if (countQuotedPhrases(query) > 1) delete first.startPublishedDate;
 
-  let combined = await runExaRequest(first, apiKey, fetchImpl);
+  let combined: SearchResult[];
+  try {
+    combined = await runExaRequest(first, apiKey, fetchImpl);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 400) {
+      combined = await runExaRequest(exaMinimalRequest(String(base.query)), apiKey, fetchImpl);
+    } else {
+      throw error;
+    }
+  }
   if (
     combined.length < EXA_DATE_RETRY_THRESHOLD &&
     typeof first.startPublishedDate === "string"
@@ -628,24 +699,39 @@ function sanitizeResults(results: SearchResult[], limit: number): SearchResult[]
   return out;
 }
 
-/**
- * Tavily → Exa → Serper → Firecrawl → DuckDuckGo → Hacker News Algolia →
- * Google News RSS → Wikipedia. Configured keys are tried first; the parallel
- * keyless layer keeps search working at $0 from cloud hosts that Reddit and
- * DuckDuckGo often block.
- */
-export async function cascadeSearch(
+export function providerFailure(provider: string, error: unknown): ProviderStat {
+  if (error instanceof HttpError) {
+    return {
+      provider,
+      configured: true,
+      status: "http_error",
+      httpStatus: error.status,
+      errorSnippet: error.bodySnippet.slice(0, 160),
+      rawCount: 0,
+      keptCount: 0,
+    };
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const timedOut =
+    (error instanceof Error && error.name === "AbortError") || /timed out|aborted|timeout/i.test(message);
+  return {
+    provider,
+    configured: true,
+    status: timedOut ? "timeout" : "http_error",
+    errorSnippet: message.slice(0, 160),
+    rawCount: 0,
+    keptCount: 0,
+  };
+}
+
+function paidAttempts(
   query: string,
   keys: SearchKeys,
-  limit = 8,
-  fetchImpl: typeof fetch = fetch,
-  options: SearchOptions = {},
-): Promise<CascadeOutcome> {
-  const providersTried: string[] = [];
-  const errors: string[] = [];
-  const collected: SearchResult[] = [];
-
-  const attempts: { id: SearchProviderId; key?: string; run: () => Promise<SearchResult[]> }[] = [
+  limit: number,
+  fetchImpl: typeof fetch,
+  options: SearchOptions,
+): { id: SearchProviderId; key?: string; run: () => Promise<SearchResult[]> }[] {
+  return [
     {
       id: "tavily",
       key: keys.tavily,
@@ -667,24 +753,90 @@ export async function cascadeSearch(
       run: () => searchFirecrawl(query, keys.firecrawl ?? "", limit, fetchImpl),
     },
   ];
+}
 
-  for (const attempt of attempts) {
+/**
+ * Keyed providers only (Tavily → Exa → Serper → Firecrawl), with per-provider
+ * stats. The trend scan calls this directly so it can bound concurrency and
+ * report diagnostics without also firing the free fallbacks.
+ */
+export async function searchConfiguredProviders(
+  query: string,
+  keys: SearchKeys,
+  limit = 8,
+  fetchImpl: typeof fetch = fetch,
+  options: SearchOptions = {},
+  settings: { stopWhenFull?: boolean } = {},
+): Promise<CascadeOutcome> {
+  const providersTried: string[] = [];
+  const errors: string[] = [];
+  const stats: ProviderStat[] = [];
+  const collected: SearchResult[] = [];
+
+  for (const attempt of paidAttempts(query, keys, limit, fetchImpl, options)) {
     if (!attempt.key?.trim()) continue;
     providersTried.push(attempt.id);
     try {
-      collected.push(...(await attempt.run()));
+      const raw = await attempt.run();
+      collected.push(...raw);
+      stats.push({
+        provider: attempt.id,
+        configured: true,
+        status: raw.length ? "ok" : "empty",
+        rawCount: raw.length,
+        keptCount: sanitizeResults(raw, limit).length,
+      });
     } catch (error) {
       errors.push(`${attempt.id}: ${error instanceof Error ? error.message : String(error)}`);
+      stats.push(providerFailure(attempt.id, error));
     }
-    if (sanitizeResults(collected, limit).length >= limit) break;
+    if (settings.stopWhenFull && sanitizeResults(collected, limit).length >= limit) break;
   }
+
+  return { results: sanitizeResults(collected, limit), providersTried, errors, stats };
+}
+
+/**
+ * Tavily → Exa → Serper → Firecrawl → DuckDuckGo → Hacker News Algolia →
+ * Google News RSS → Wikipedia. Configured keys are tried first; the parallel
+ * keyless layer keeps search working at $0 from cloud hosts that Reddit and
+ * DuckDuckGo often block.
+ */
+export async function cascadeSearch(
+  query: string,
+  keys: SearchKeys,
+  limit = 8,
+  fetchImpl: typeof fetch = fetch,
+  options: SearchOptions = {},
+): Promise<CascadeOutcome> {
+  const providersTried: string[] = [];
+  const errors: string[] = [];
+  const collected: SearchResult[] = [];
+  const stats: ProviderStat[] = [];
+
+  const paid = await searchConfiguredProviders(query, keys, limit, fetchImpl, options, {
+    stopWhenFull: true,
+  });
+  collected.push(...paid.results);
+  providersTried.push(...paid.providersTried);
+  errors.push(...paid.errors);
+  stats.push(...paid.stats);
 
   if (sanitizeResults(collected, limit).length < Math.min(4, limit)) {
     providersTried.push("duckduckgo");
     try {
-      collected.push(...(await searchDuckDuckGo(query, limit, fetchImpl)));
+      const raw = await searchDuckDuckGo(query, limit, fetchImpl);
+      collected.push(...raw);
+      stats.push({
+        provider: "duckduckgo",
+        configured: true,
+        status: raw.length ? "ok" : "empty",
+        rawCount: raw.length,
+        keptCount: sanitizeResults(raw, limit).length,
+      });
     } catch (error) {
       errors.push(`duckduckgo: ${error instanceof Error ? error.message : String(error)}`);
+      stats.push(providerFailure("duckduckgo", error));
     }
   }
 
@@ -702,15 +854,23 @@ export async function cascadeSearch(
       providersTried.push(entry.id);
       if (outcome.status === "fulfilled") {
         collected.push(...outcome.value);
+        stats.push({
+          provider: entry.id,
+          configured: true,
+          status: outcome.value.length ? "ok" : "empty",
+          rawCount: outcome.value.length,
+          keptCount: sanitizeResults(outcome.value, limit).length,
+        });
       } else {
         errors.push(
           `${entry.id}: ${
             outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason)
           }`,
         );
+        stats.push(providerFailure(entry.id, outcome.reason));
       }
     });
   }
 
-  return { results: sanitizeResults(collected, limit), providersTried, errors };
+  return { results: sanitizeResults(collected, limit), providersTried, errors, stats };
 }
