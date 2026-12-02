@@ -62,11 +62,10 @@ export async function POST(
 
     let fallbackNote: string | null = null;
     let pool = {
-      nvidia: null as string | null,
       cloudflare: null as { accountId: string; apiToken: string } | null,
-      huggingface: null as string | null,
-      pollinations: null as string | null,
+      pixabay: null as string | null,
       unsplash: null as string | null,
+      pollinations: null as string | null,
     };
     try {
       pool = await getImagePoolCredentials(auth.viewer.userId);
@@ -78,9 +77,9 @@ export async function POST(
     try {
       visuals = await generateMagazineVisuals({
         ...input,
-        nvidia: pool.nvidia,
         cloudflare: pool.cloudflare,
-        huggingface: pool.huggingface,
+        pixabay: pool.pixabay,
+        unsplash: pool.unsplash,
         pollinations: pool.pollinations,
       });
     } catch (error) {
@@ -115,20 +114,20 @@ export async function POST(
 
     const allSources = [visuals.cover.source, ...visuals.features.map((f) => f.source)];
     const counts = {
-      nvidia: allSources.filter((s) => s === "nvidia").length,
       flux: allSources.filter((s) => s === "flux").length,
-      huggingface: allSources.filter((s) => s === "huggingface").length,
+      pixabay: allSources.filter((s) => s === "pixabay").length,
+      unsplash: allSources.filter((s) => s === "unsplash").length,
       pollinations: allSources.filter((s) => s === "pollinations").length,
       typographic: visuals.features.filter((f) => f.source === "typographic").length,
     };
 
     const engine =
-      counts.nvidia > 0
-        ? "nvidia-nim"
-        : counts.flux > 0
-          ? "cloudflare-flux"
-          : counts.huggingface > 0
-            ? "huggingface"
+      counts.flux > 0
+        ? "cloudflare-flux"
+        : counts.pixabay > 0
+          ? "pixabay"
+          : counts.unsplash > 0
+            ? "unsplash"
             : counts.pollinations > 0
               ? "pollinations"
               : "typographic";

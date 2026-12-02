@@ -20,7 +20,7 @@ export const PROVIDER_IDS: ProviderId[] = [
   "whop",
   "youtube",
   "pollinations",
-  "huggingface",
+  "pixabay",
   "unsplash",
 ];
 
@@ -105,6 +105,15 @@ export const PROVIDER_UI: ProviderUiMeta[] = [
     freeTier: "$5 free monthly usage",
   },
   {
+    id: "pixabay",
+    label: "Pixabay",
+    group: "media",
+    blurb: "Commercial-free stock photos, editorial illustrations, and vectors — downloaded and embedded as base64 in PDFs.",
+    docsUrl: "https://pixabay.com/api/docs/",
+    keyPlaceholder: "Pixabay API key",
+    freeTier: "100 requests/minute (Commercial-free)",
+  },
+  {
     id: "pollinations",
     label: "Pollinations.ai",
     group: "media",
@@ -114,19 +123,10 @@ export const PROVIDER_UI: ProviderUiMeta[] = [
     freeTier: "Keyless or free key",
   },
   {
-    id: "huggingface",
-    label: "Hugging Face Inference",
-    group: "media",
-    blurb: "Free monthly Inference Providers credits for FLUX.1-schnell. Enable 'Inference Providers' permission on your token.",
-    docsUrl: "https://huggingface.co/settings/tokens",
-    keyPlaceholder: "hf_… (enable Inference Providers)",
-    freeTier: "Free monthly credits",
-  },
-  {
     id: "unsplash",
     label: "Unsplash",
     group: "media",
-    blurb: "Optional real editorial stock photography search alongside AI illustrations.",
+    blurb: "Real editorial stock photography search alongside Pixabay and Cloudflare FLUX.",
     docsUrl: "https://unsplash.com/developers",
     keyPlaceholder: "Unsplash Access Key",
     freeTier: "50 requests/hour (Demo)",
@@ -170,7 +170,7 @@ const ENV_CREDENTIALS: Record<ProviderId, { key: string[]; account?: string }> =
   whop: { key: ["WHOP_API_KEY"] },
   youtube: { key: ["YOUTUBE_API_KEY"] },
   pollinations: { key: ["POLLINATIONS_API_KEY"] },
-  huggingface: { key: ["HUGGINGFACE_API_KEY", "HF_TOKEN"] },
+  pixabay: { key: ["PIXABAY_API_KEY"] },
   unsplash: { key: ["UNSPLASH_ACCESS_KEY"] },
 };
 
@@ -352,25 +352,22 @@ export async function getCloudflareCredential(
 }
 
 export async function getImagePoolCredentials(userId: string): Promise<{
-  nvidia: string | null;
   cloudflare: { accountId: string; apiToken: string } | null;
-  huggingface: string | null;
-  pollinations: string | null;
+  pixabay: string | null;
   unsplash: string | null;
+  pollinations: string | null;
 }> {
-  const [nvidia, cloudflare, huggingface, pollinations, unsplash] = await Promise.all([
-    resolveCredential(userId, "nvidia"),
+  const [cloudflare, pixabay, unsplash, pollinations] = await Promise.all([
     getCloudflareCredential(userId),
-    resolveCredential(userId, "huggingface"),
-    resolveCredential(userId, "pollinations"),
+    resolveCredential(userId, "pixabay"),
     resolveCredential(userId, "unsplash"),
+    resolveCredential(userId, "pollinations"),
   ]);
   return {
-    nvidia: nvidia?.apiKey ?? null,
     cloudflare,
-    huggingface: huggingface?.apiKey ?? null,
-    pollinations: pollinations?.apiKey ?? null,
+    pixabay: pixabay?.apiKey ?? null,
     unsplash: unsplash?.apiKey ?? null,
+    pollinations: pollinations?.apiKey ?? null,
   };
 }
 

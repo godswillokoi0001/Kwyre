@@ -36,15 +36,14 @@ export async function POST(
       targetBuyer: project.targetBuyer ?? undefined,
       niche: project.selectedTopic || project.nicheQuery || project.outline.title,
       layout: isCoverLayoutId(requestedLayout) ? requestedLayout : undefined,
-      nvidia: pool.nvidia,
       cloudflare: pool.cloudflare,
-      huggingface: pool.huggingface,
+      pixabay: pool.pixabay,
+      unsplash: pool.unsplash,
       pollinations: pool.pollinations,
     });
 
     const status = project.status === "ready" ? "ready" : "designed";
     const updated = await store.updateProject(auth.viewer.userId, id, {
-      // An empty image means the typographic cover; store null, not "".
       coverImageUrl: cover.imageUrl || null,
       coverImageSource: cover.imageUrl ? cover.source : null,
       status,

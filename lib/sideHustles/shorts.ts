@@ -17,7 +17,7 @@ export interface ShortScene {
   caption: string;
   visualPrompt: string;
   imageUrl?: string | null;
-  imageSource?: "nvidia" | "flux" | "huggingface" | "pollinations" | "unsplash" | "storyboard" | null;
+  imageSource?: "flux" | "pixabay" | "unsplash" | "pollinations" | "storyboard" | null;
 }
 
 export interface ShortsScript {

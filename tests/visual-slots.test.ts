@@ -121,10 +121,9 @@ describe("slot prompts and badges", () => {
     for (const style of VISUAL_STYLES) {
       expect(slotSourceBadge("flux", style.id)).toBe(style.badge);
     }
-    expect(slotSourceBadge("nvidia", "editorial_photo")).toBe("NVIDIA NIM");
-    expect(slotSourceBadge("huggingface", "editorial_photo")).toBe("Hugging Face");
-    expect(slotSourceBadge("pollinations", "editorial_photo")).toBe("Pollinations");
+    expect(slotSourceBadge("pixabay", "editorial_photo")).toBe("Pixabay");
     expect(slotSourceBadge("unsplash", "editorial_photo")).toBe("Unsplash");
+    expect(slotSourceBadge("pollinations", "editorial_photo")).toBe("Pollinations");
     expect(slotSourceBadge("upload", "minimal_object")).toBe("Uploaded");
     expect(slotSourceBadge("typographic", "minimal_object")).toBe("Typographic Only");
   });

@@ -1,17 +1,24 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
 import { autoArtDirection } from "@/lib/pdf/artDirection";
-import { isImageProviderId, type ImageProviderId } from "@/lib/media/imagePool";
+import {
+  isImageProviderId,
+  isPixabayImageType,
+  type ImageProviderId,
+  type PixabayImageType,
+} from "@/lib/media/imagePool";
 import { getImagePoolCredentials } from "@/lib/settings";
 import { getStore } from "@/lib/store";
-import type { EbookChapter, EbookProject } from "@/lib/types";
+import type { EbookChapter, EbookProject, VisualStyleId } from "@/lib/types";
 import { truncate } from "@/lib/text";
 import {
   buildVisualPrompt,
+  downloadPixabayImage,
   downloadUnsplashImage,
   generateSlotArtwork,
   normalizeUploadedImage,
   parseSlotTarget,
   persistSlotArtwork,
+  searchPixabayChoices,
   searchUnsplashChoices,
   slotSourceBadge,
   type SlotArtwork,
@@ -25,6 +32,9 @@ export const maxDuration = 60;
 
 const ACTIONS = [
   "regenerate",
+  "search_pixabay",
+  "select_pixabay",
+  "pick_pixabay",
   "search_unsplash",
   "select_unsplash",
   "pick_unsplash",
@@ -41,9 +51,12 @@ interface SlotBody {
   style?: unknown;
   customPrompt?: unknown;
   providerOverride?: unknown;
+  pixabayQuery?: unknown;
+  pixabayImageType?: unknown;
+  pixabayPhotoUrl?: unknown;
   unsplashQuery?: unknown;
-  imageDataUrl?: unknown;
   unsplashPhotoUrl?: unknown;
+  imageDataUrl?: unknown;
   imageUrl?: unknown;
   caption?: unknown;
 }
@@ -60,21 +73,24 @@ function cleanQuery(value: unknown, fallback: string): string {
           .replace(/\s+/g, " ")
           .trim()
       : "";
-  return (text || fallback).slice(0, 110);
+  return (text || fallback).slice(0, 100);
 }
 
-function defaultUnsplashQuery(
+function defaultStockQuery(
   target: SlotTarget,
   chapter: EbookChapter | null,
   niche: string,
 ): string {
   if (target.target === "cover") {
-    return cleanQuery("", `${niche} editorial still life natural light`);
+    return cleanQuery("", `${niche} editorial still life`);
   }
-  return cleanQuery(
-    "",
-    `${chapter?.title ?? niche} ${niche} editorial photography natural light`,
-  );
+  return cleanQuery("", `${chapter?.title ?? niche} ${niche}`);
+}
+
+function defaultPixabayType(style: VisualStyleId, requested: unknown): PixabayImageType {
+  if (isPixabayImageType(requested)) return requested;
+  if (style === "editorial_illustration") return "illustration";
+  return "all";
 }
 
 function defaultCaption(
@@ -97,7 +113,7 @@ function parseProviderOverride(value: unknown): ImageProviderId | "auto" {
   return "auto";
 }
 
-/** Reports live configured status for the 4-provider image pool + Unsplash. */
+/** Reports live configured status for Cloudflare FLUX, Pixabay, Unsplash & Pollinations. */
 export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
@@ -109,11 +125,10 @@ export async function GET(
     const pool = await getImagePoolCredentials(auth.viewer.userId);
     return okResponse({
       providers: [
-        { id: "nvidia", label: "NVIDIA NIM", configured: Boolean(pool.nvidia), keyless: false },
         { id: "cloudflare", label: "Cloudflare FLUX", configured: Boolean(pool.cloudflare), keyless: false },
-        { id: "huggingface", label: "Hugging Face", configured: Boolean(pool.huggingface), keyless: false },
-        { id: "pollinations", label: "Pollinations", configured: true, keyless: !pool.pollinations },
+        { id: "pixabay", label: "Pixabay", configured: Boolean(pool.pixabay), keyless: false },
         { id: "unsplash", label: "Unsplash", configured: Boolean(pool.unsplash), keyless: false },
+        { id: "pollinations", label: "Pollinations", configured: true, keyless: !pool.pollinations },
       ],
     });
   } catch (error) {
@@ -173,12 +188,42 @@ export async function POST(
       : chapter?.featureImageStyle ?? project.visualStyle ?? DEFAULT_VISUAL_STYLE;
     const caption = defaultCaption(target, chapter, project, body.caption);
     const pool = await getImagePoolCredentials(auth.viewer.userId);
+    const stockQuery = defaultStockQuery(target, chapter, niche);
 
-    if (action === "search_unsplash" || (action === "pick_unsplash" && !body.unsplashPhotoUrl && !body.imageUrl)) {
-      const query = cleanQuery(
-        body.unsplashQuery,
-        defaultUnsplashQuery(target, chapter, niche),
-      );
+    if (
+      action === "search_pixabay" ||
+      (action === "pick_pixabay" && !body.pixabayPhotoUrl && !body.imageUrl)
+    ) {
+      const query = cleanQuery(body.pixabayQuery, stockQuery);
+      const imageType = defaultPixabayType(style, body.pixabayImageType);
+      const result = await searchPixabayChoices({
+        apiKey: pool.pixabay,
+        query,
+        imageType,
+        orientation: target.target === "cover" ? "vertical" : "horizontal",
+      });
+      if (!result.configured) {
+        return errorResponse(
+          result.error ?? "Add a Pixabay API key in Settings → Media & PDF to browse photos & illustrations.",
+          400,
+          { configured: false, query, imageType, photos: [] },
+        );
+      }
+      return okResponse({
+        target,
+        query,
+        imageType,
+        configured: true,
+        photos: result.photos,
+        note: result.error ?? null,
+      });
+    }
+
+    if (
+      action === "search_unsplash" ||
+      (action === "pick_unsplash" && !body.unsplashPhotoUrl && !body.imageUrl)
+    ) {
+      const query = cleanQuery(body.unsplashQuery, stockQuery);
       const result = await searchUnsplashChoices({
         apiKey: pool.unsplash,
         query,
@@ -211,6 +256,17 @@ export async function POST(
         caption,
         errors: [],
       };
+    } else if (action === "select_pixabay" || action === "pick_pixabay") {
+      const chosen = body.pixabayPhotoUrl ?? body.imageUrl;
+      const imageUrl = await downloadPixabayImage(chosen);
+      artwork = {
+        imageUrl,
+        source: "pixabay",
+        model: "pixabay-embedded",
+        caption,
+        note: "Pixabay commercial-free image, downloaded and embedded as base64 for print.",
+        errors: [],
+      };
     } else if (action === "select_unsplash" || action === "pick_unsplash") {
       const chosen = body.unsplashPhotoUrl ?? body.imageUrl;
       const imageUrl = await downloadUnsplashImage(chosen);
@@ -219,7 +275,7 @@ export async function POST(
         source: "unsplash",
         model: "unsplash-editorial-photo",
         caption,
-        note: "Unsplash editorial photo, converted for crisp print.",
+        note: "Unsplash editorial photo, downloaded and embedded as base64 for print.",
         errors: [],
       };
     } else if (action === "remove") {
@@ -252,12 +308,13 @@ export async function POST(
       savedPrompt = prompt;
       artwork = await generateSlotArtwork({
         prompt,
+        stockQuery: cleanQuery(body.pixabayQuery ?? body.unsplashQuery, stockQuery),
         caption,
         style,
         credentials: {
-          nvidia: pool.nvidia,
           cloudflare: pool.cloudflare,
-          huggingface: pool.huggingface,
+          pixabay: pool.pixabay,
+          unsplash: pool.unsplash,
           pollinations: pool.pollinations,
         },
         providerOverride: parseProviderOverride(body.providerOverride),

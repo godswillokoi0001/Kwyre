@@ -3,11 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  downloadPixabayImage,
   generateImageFromPool,
   requestCloudflareFluxImage,
-  requestHuggingFaceImage,
-  requestNvidiaImage,
+  requestPixabayImage,
   requestPollinationsImage,
+  searchPixabayChoices,
 } from "@/lib/media/imagePool";
 import { probeProvider } from "@/lib/settings/probe";
 import { generateSlotArtwork, persistSlotArtwork } from "@/lib/visuals/slots";
@@ -33,28 +34,29 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe("4-provider free image generation cascade", () => {
-  it("cascades NVIDIA NIM -> Cloudflare FLUX -> Hugging Face -> Pollinations on failover", async () => {
+describe("free image generation & stock pool (Cloudflare FLUX, Pixabay, Unsplash, Pollinations)", () => {
+  it("cascades Cloudflare FLUX -> Pixabay -> Unsplash -> Pollinations on failover", async () => {
     const calls: string[] = [];
     const largeImageBytes = new Uint8Array(6_500).fill(7);
 
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       calls.push(url);
-      if (url.includes("ai.api.nvidia.com")) {
-        return new Response(JSON.stringify({ detail: "NVIDIA rate limited" }), { status: 429 });
-      }
       if (url.includes("api.cloudflare.com")) {
         const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
         expect(Object.keys(body).sort()).toEqual(["prompt", "steps"]);
+        expect(body.steps).toBe(4);
         return new Response(JSON.stringify({ success: false, errors: [{ message: "Quota hit" }] }), {
           status: 403,
         });
       }
-      if (url.includes("router.huggingface.co")) {
-        return new Response(JSON.stringify({ error: "Model loading" }), { status: 503 });
+      if (url.includes("pixabay.com/api/")) {
+        return new Response(JSON.stringify({ hits: [] }), { status: 200 });
       }
-      if (url.includes("gen.pollinations.ai")) {
+      if (url.includes("api.unsplash.com/search/photos")) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      if (url.includes("image.pollinations.ai")) {
         return new Response(largeImageBytes, {
           status: 200,
           headers: { "content-type": "image/jpeg" },
@@ -65,13 +67,13 @@ describe("4-provider free image generation cascade", () => {
 
     const result = await generateImageFromPool({
       prompt: "Quiet desk in soft morning light",
+      stockQuery: "quiet desk",
       width: 1024,
       height: 1024,
       credentials: {
-        nvidia: "nvapi-key",
         cloudflare: { accountId: "acct_1", apiToken: "cf-tok" },
-        huggingface: "hf_tok",
-        pollinations: "pol-key",
+        pixabay: "pix-key",
+        unsplash: "uns-key",
       },
       fetchImpl,
     });
@@ -80,31 +82,77 @@ describe("4-provider free image generation cascade", () => {
     expect(result.source).toBe("pollinations");
     expect(result.imageUrl?.startsWith("data:image/jpeg;base64,")).toBe(true);
     expect(result.errors).toHaveLength(3);
-    expect(calls[0]).toContain("ai.api.nvidia.com");
-    expect(calls.some((u) => u.includes("api.cloudflare.com"))).toBe(true);
-    expect(calls.some((u) => u.includes("router.huggingface.co"))).toBe(true);
-    expect(calls[calls.length - 1]).toContain("gen.pollinations.ai");
+    expect(calls[0]).toContain("api.cloudflare.com");
+    expect(calls[1]).toContain("pixabay.com/api/");
+    expect(calls[2]).toContain("api.unsplash.com");
+    expect(calls[3]).toContain("image.pollinations.ai");
   });
 
-  it("supports NVIDIA flux.1-dev fallback, Cloudflare binary images, HF bytes, and Pollinations > 5KB guard", async () => {
-    const nvidiaCalls: string[] = [];
-    const nvidiaRes = await requestNvidiaImage({
-      prompt: "Studio table",
-      apiKey: "nvapi-key",
-      fetchImpl: (async (url: RequestInfo | URL) => {
-        nvidiaCalls.push(String(url));
-        if (String(url).includes("flux.1-schnell")) {
-          return new Response("not found", { status: 404 });
-        }
-        return new Response(JSON.stringify({ artifacts: [{ base64: "ZGV2" }] }), {
+  it("queries Pixabay with image_type=photo|illustration|vector, orientation, safesearch=true and embeds base64", async () => {
+    const requestedUrls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.startsWith("https://pixabay.com/api/")) {
+        const hits = Array.from({ length: 7 }, (_, i) => ({
+          id: i + 1,
+          type: "illustration",
+          user: `Artist ${i + 1}`,
+          tags: "desk, notebook",
+          webformatURL: `https://cdn.pixabay.com/photo/${i + 1}_640.png`,
+          largeImageURL: `https://pixabay.com/get/${i + 1}_1280.png`,
+        }));
+        hits.push({
+          id: 99,
+          type: "illustration",
+          user: "Blocked",
+          tags: "bad",
+          webformatURL: "https://evil.test/1.png",
+          largeImageURL: "https://evil.test/1.png",
+        });
+        return new Response(JSON.stringify({ hits }), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
-      }) as unknown as typeof fetch,
-    });
-    expect(nvidiaCalls).toHaveLength(2);
-    expect(nvidiaRes.imageUrl).toBe("data:image/jpeg;base64,ZGV2");
+      }
+      if (url.startsWith("https://pixabay.com/get/")) {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as unknown as typeof fetch;
 
+    const choices = await searchPixabayChoices({
+      apiKey: "pix_key",
+      query: "editorial desk",
+      imageType: "illustration",
+      orientation: "horizontal",
+      fetchImpl,
+    });
+    expect(choices.configured).toBe(true);
+    expect(choices.photos).toHaveLength(6);
+    expect(requestedUrls[0]).toContain("image_type=illustration");
+    expect(requestedUrls[0]).toContain("orientation=horizontal");
+    expect(requestedUrls[0]).toContain("safesearch=true");
+
+    const embedded = await downloadPixabayImage(choices.photos[0].imageUrl, fetchImpl);
+    expect(embedded.startsWith("data:image/")).toBe(true);
+
+    const auto = await requestPixabayImage({
+      apiKey: "pix_key",
+      query: "workflow diagram",
+      imageType: "vector",
+      orientation: "vertical",
+      fetchImpl,
+    });
+    expect(auto.imageUrl?.startsWith("data:image/")).toBe(true);
+    expect(requestedUrls[2]).toContain("image_type=vector");
+    expect(requestedUrls[2]).toContain("orientation=vertical");
+  });
+
+  it("supports Cloudflare binary responses and Pollinations > 5KB guard", async () => {
     const cfBinary = await requestCloudflareFluxImage({
       prompt: "Studio table",
       cloudflare: { accountId: "acct", apiToken: "tok" },
@@ -115,17 +163,6 @@ describe("4-provider free image generation cascade", () => {
         })) as unknown as typeof fetch,
     });
     expect(cfBinary.imageUrl).toMatch(/^data:image\/png;base64,/);
-
-    const hfRes = await requestHuggingFaceImage({
-      prompt: "Studio table",
-      apiKey: "hf_123",
-      fetchImpl: (async () =>
-        new Response(new Uint8Array([9, 8, 7, 6]), {
-          status: 200,
-          headers: { "content-type": "image/jpeg" },
-        })) as unknown as typeof fetch,
-    });
-    expect(hfRes.imageUrl).toMatch(/^data:image\/jpeg;base64,/);
 
     const tinyPoll = await requestPollinationsImage({
       prompt: "Studio table",
@@ -139,8 +176,16 @@ describe("4-provider free image generation cascade", () => {
     expect(tinyPoll.error).toContain("invalid image size");
   });
 
-  it("returns actionable Cloudflare 401/403 permission diagnostics in Settings probe", async () => {
-    const res = await probeProvider({
+  it("probes Pixabay cleanly and returns actionable Cloudflare 401/403 permission diagnostics", async () => {
+    const pixabayProbe = await probeProvider({
+      provider: "pixabay",
+      apiKey: "pix-live",
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ hits: [] }), { status: 200 })) as unknown as typeof fetch,
+    });
+    expect(pixabayProbe.ok).toBe(true);
+
+    const cfProbe = await probeProvider({
       provider: "cloudflare",
       apiKey: "cfut_bad",
       accountId: "acct_xyz",
@@ -150,16 +195,16 @@ describe("4-provider free image generation cascade", () => {
         })) as unknown as typeof fetch,
     });
 
-    expect(res.ok).toBe(false);
-    expect(res.detail).toContain("Workers AI: Edit");
-    expect(res.detail).toContain("Browser Rendering: Edit");
-    expect(res.detail).toContain("acct_xyz");
-    expect(res.detail).toContain("no IP address filter");
+    expect(cfProbe.ok).toBe(false);
+    expect(cfProbe.detail).toContain("Workers AI: Edit");
+    expect(cfProbe.detail).toContain("Browser Rendering: Edit");
+    expect(cfProbe.detail).toContain("acct_xyz");
+    expect(cfProbe.detail).toContain("no IP address filter");
   });
 });
 
 describe("per-slot regeneration and single visual block editing", () => {
-  it("regenerates one slot with providerOverride without altering neighbouring chapters or charts", async () => {
+  it("regenerates one slot with providerOverride=pixabay without altering neighbouring chapters or charts", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "slot-override-"));
     tempDirs.push(dir);
     const store = new LocalStore(path.join(dir, "store.json"));
@@ -171,16 +216,35 @@ describe("per-slot regeneration and single visual block editing", () => {
 
     const artwork = await generateSlotArtwork({
       prompt: "Clean studio desk",
+      stockQuery: "clean studio desk",
       caption: "Chapter 1 banner",
       style: "editorial_illustration",
       credentials: {
-        nvidia: "nvapi-1",
-        huggingface: "hf_1",
+        cloudflare: { accountId: "acct", apiToken: "tok" },
+        pixabay: "pix-key",
       },
-      providerOverride: "huggingface",
+      providerOverride: "pixabay",
       includePollinations: false,
       fetchImpl: (async (url: RequestInfo | URL) => {
-        if (String(url).includes("router.huggingface.co")) {
+        const target = String(url);
+        if (target.startsWith("https://pixabay.com/api/")) {
+          return new Response(
+            JSON.stringify({
+              hits: [
+                {
+                  id: 7,
+                  type: "illustration",
+                  user: "PixArtist",
+                  tags: "desk",
+                  webformatURL: "https://pixabay.com/get/7_640.jpg",
+                  largeImageURL: "https://pixabay.com/get/7_1280.jpg",
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (target === "https://pixabay.com/get/7_1280.jpg") {
           return new Response(new Uint8Array(128).fill(3), {
             status: 200,
             headers: { "content-type": "image/jpeg" },
@@ -190,7 +254,8 @@ describe("per-slot regeneration and single visual block editing", () => {
       }) as unknown as typeof fetch,
     });
 
-    expect(artwork.source).toBe("huggingface");
+    expect(artwork.source).toBe("pixabay");
+    expect(artwork.imageUrl.startsWith("data:image/jpeg;base64,")).toBe(true);
 
     const saved = await persistSlotArtwork({
       store,
@@ -202,7 +267,7 @@ describe("per-slot regeneration and single visual block editing", () => {
       prompt: "Custom scene",
     });
 
-    expect(saved.chapters[0].featureImageSource).toBe("huggingface");
+    expect(saved.chapters[0].featureImageSource).toBe("pixabay");
     expect(saved.chapters[1].featureImageUrl).toBeNull();
 
     const editedMd = upsertVisualBlock(saved.chapters[0].contentMarkdown, {

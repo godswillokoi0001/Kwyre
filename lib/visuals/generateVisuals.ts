@@ -6,6 +6,7 @@ import {
 } from "@/lib/cover/cover";
 import type { CoverLayoutId } from "@/lib/cover/layouts";
 import {
+  cleanStockQuery,
   generateImageFromPool,
   type ImagePoolCredentials,
 } from "@/lib/media/imagePool";
@@ -97,6 +98,9 @@ async function generateFeature(input: {
 
   const result = await generateImageFromPool({
     prompt: buildFeatureArtPrompt(input.chapter, input.theme, input.niche, input.artDirection),
+    stockQuery: cleanStockQuery(`${input.chapter.title} ${input.niche}`),
+    imageType: "all",
+    orientation: "horizontal",
     width: 1280,
     height: 720,
     credentials: input.credentials,
@@ -111,7 +115,7 @@ async function generateFeature(input: {
       caption,
       source: result.source,
       model: result.model ?? "image-pool",
-      note: result.errors.length > 0 ? result.errors.join(" ") : undefined,
+      note: result.note ?? (result.errors.length > 0 ? result.errors.join(" ") : undefined),
     };
   }
 
@@ -130,8 +134,7 @@ async function generateFeature(input: {
 
 /**
  * Full visual pass: one full-bleed cover plus 3-4 in-chapter editorial
- * banners via the 4-provider free image cascade (NVIDIA NIM -> Cloudflare FLUX
- * -> Hugging Face -> Pollinations -> typographic fallback).
+ * banners via Cloudflare FLUX -> Pixabay -> Unsplash -> Pollinations -> typographic fallback.
  */
 export async function generateMagazineVisuals(input: {
   title: string;
@@ -141,9 +144,9 @@ export async function generateMagazineVisuals(input: {
   artDirection?: ArtDirection | null;
   targetBuyer?: string;
   chapters: VisualChapterInput[];
-  nvidia?: string | null;
   cloudflare: { accountId: string; apiToken: string } | null;
-  huggingface?: string | null;
+  pixabay?: string | null;
+  unsplash?: string | null;
   pollinations?: string | null;
   includePollinations?: boolean;
   coverLayout?: CoverLayoutId;
@@ -153,9 +156,9 @@ export async function generateMagazineVisuals(input: {
     [...input.chapters].sort((a, b) => a.chapterIndex - b.chapterIndex),
   );
   const credentials: ImagePoolCredentials = {
-    nvidia: input.nvidia,
     cloudflare: input.cloudflare,
-    huggingface: input.huggingface,
+    pixabay: input.pixabay,
+    unsplash: input.unsplash,
     pollinations: input.pollinations,
   };
 
@@ -178,6 +181,9 @@ export async function generateMagazineVisuals(input: {
         input.coverLayout,
         input.targetBuyer,
       ),
+      stockQuery: cleanStockQuery(`${input.niche || input.title} editorial`),
+      imageType: "photo",
+      orientation: "vertical",
       width: 1024,
       height: 1280,
       credentials,
@@ -189,6 +195,7 @@ export async function generateMagazineVisuals(input: {
         imageUrl: result.imageUrl,
         source: result.source,
         model: result.model ?? "image-pool",
+        note: result.note,
       };
     }
     return fallbackCover(result.errors.join(" "));

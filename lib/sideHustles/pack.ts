@@ -204,7 +204,7 @@ async function shortsEntries(project: SideHustleProject): Promise<ZipEntry[]> {
 
 Included: script.md, six scene visuals, captions.srt, production-sheet.md, and the outreach script.
 
-Scene visuals may come from AI image generation (NVIDIA NIM, Cloudflare FLUX, Hugging Face, Pollinations), Unsplash stock, or clean vector storyboards. Review each frame before publishing and keep the caption safe inside the vertical safe area. No reach, income, or growth claims are included.
+Scene visuals may come from Cloudflare FLUX, Pollinations, Pixabay, Unsplash, or clean vector storyboards. Review each frame before publishing and keep the caption safe inside the vertical safe area. No reach, income, or growth claims are included.
 `,
   });
 

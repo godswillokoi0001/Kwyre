@@ -1,6 +1,7 @@
 import type { ThemeId, VisualAssetSource } from "@/lib/types";
 import {
   CLOUDFLARE_FLUX_MODEL,
+  cleanStockQuery,
   generateImageFromPool,
   requestCloudflareFluxImage,
   type ImagePoolCredentials,
@@ -15,9 +16,9 @@ export interface CoverRequest {
   targetBuyer?: string;
   niche?: string;
   layout?: CoverLayoutId;
-  nvidia?: string | null;
   cloudflare?: { accountId: string; apiToken: string } | null;
-  huggingface?: string | null;
+  pixabay?: string | null;
+  unsplash?: string | null;
   pollinations?: string | null;
   providerOverride?: ImageProviderId | "auto" | null;
   includePollinations?: boolean;
@@ -85,8 +86,8 @@ export async function requestFluxImage(input: {
 }
 
 /**
- * Cover art chain: NVIDIA NIM -> Cloudflare FLUX -> Hugging Face -> Pollinations
- * -> a deliberately typographic cover. Nothing here draws clip-art SVG.
+ * Cover art chain: Cloudflare FLUX -> Pixabay -> Unsplash -> Pollinations ->
+ * typographic cover fallback.
  */
 export async function generateCover(request: CoverRequest): Promise<CoverResult> {
   const fallback = (note?: string): CoverResult => ({
@@ -99,9 +100,9 @@ export async function generateCover(request: CoverRequest): Promise<CoverResult>
   });
 
   const credentials: ImagePoolCredentials = {
-    nvidia: request.nvidia,
     cloudflare: request.cloudflare,
-    huggingface: request.huggingface,
+    pixabay: request.pixabay,
+    unsplash: request.unsplash,
     pollinations: request.pollinations,
   };
 
@@ -113,6 +114,9 @@ export async function generateCover(request: CoverRequest): Promise<CoverResult>
       request.layout,
       request.targetBuyer,
     ),
+    stockQuery: cleanStockQuery(`${request.niche || request.title} editorial`),
+    imageType: "photo",
+    orientation: "vertical",
     width: 1024,
     height: 1280,
     credentials,
@@ -127,9 +131,10 @@ export async function generateCover(request: CoverRequest): Promise<CoverResult>
       source: result.source,
       model: result.model ?? "image-pool",
       note:
-        result.errors.length > 0
+        result.note ??
+        (result.errors.length > 0
           ? `Recovered via failover (${result.errors.join("; ")}).`
-          : undefined,
+          : undefined),
     };
   }
 

@@ -12,10 +12,9 @@ export type ThemeId = "editorial_serif" | "modern_minimal" | "bold_playbook";
 export type VisualStyleId = "editorial_illustration" | "editorial_photo" | "minimal_object";
 
 export type VisualAssetSource =
-  | "nvidia"
   | "flux"
-  | "huggingface"
   | "pollinations"
+  | "pixabay"
   | "unsplash"
   | "upload"
   | "typographic";
@@ -74,7 +73,7 @@ export type ProviderId =
   | "whop"
   | "youtube"
   | "pollinations"
-  | "huggingface"
+  | "pixabay"
   | "unsplash";
 
 export interface Citation {

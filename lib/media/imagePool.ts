@@ -1,47 +1,51 @@
+import sharp from "sharp";
 import type { VisualAssetSource } from "@/lib/types";
 
 export const runtime = "nodejs";
 
-export type ImageProviderId = "nvidia" | "cloudflare" | "huggingface" | "pollinations";
+export type ImageProviderId = "cloudflare" | "pixabay" | "unsplash" | "pollinations";
+
+export type PixabayImageType = "all" | "photo" | "illustration" | "vector";
 
 export const IMAGE_POOL_ORDER: ImageProviderId[] = [
-  "nvidia",
   "cloudflare",
-  "huggingface",
+  "pixabay",
+  "unsplash",
   "pollinations",
 ];
 
-export const NVIDIA_FLUX_SCHNELL_URL =
-  "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell";
-export const NVIDIA_FLUX_DEV_URL =
-  "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev";
 export const CLOUDFLARE_FLUX_MODEL = "@cf/black-forest-labs/flux-1-schnell";
-export const HUGGINGFACE_FLUX_URL =
-  "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell";
+export const PIXABAY_API_URL = "https://pixabay.com/api/";
 
 const MIN_POLLINATIONS_BYTES = 5 * 1024;
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 export interface ImagePoolCredentials {
-  nvidia?: string | null;
   cloudflare?: { accountId: string; apiToken: string } | null;
-  huggingface?: string | null;
+  pixabay?: string | null;
+  unsplash?: string | null;
   pollinations?: string | null;
 }
 
 export interface ProviderAttemptResult {
   imageUrl: string | null;
   model?: string;
+  note?: string;
   error?: string;
 }
 
 export interface ImagePoolRequest {
   prompt: string;
+  /** Short keyword query for Pixabay / Unsplash stock fallback. */
+  stockQuery?: string;
+  /** Pixabay image_type: photo | illustration | vector | all. */
+  imageType?: PixabayImageType;
+  orientation?: "horizontal" | "vertical";
   width?: number;
   height?: number;
   credentials?: ImagePoolCredentials;
   providerOverride?: ImageProviderId | "auto" | null;
-  /** Default true in production; set false only in unit tests simulating zero-network fallback. */
+  /** Default true in production; set false in unit tests simulating offline fallback. */
   includePollinations?: boolean;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -52,6 +56,7 @@ export interface ImagePoolResult {
   source: VisualAssetSource | null;
   provider: ImageProviderId | null;
   model: string | null;
+  note?: string;
   errors: string[];
 }
 
@@ -69,17 +74,15 @@ export function sourceForImageProvider(provider: ImageProviderId): VisualAssetSo
 
 export function imageProviderLabel(source: VisualAssetSource | ImageProviderId): string {
   switch (source) {
-    case "nvidia":
-      return "NVIDIA NIM";
     case "flux":
     case "cloudflare":
       return "Cloudflare FLUX";
-    case "huggingface":
-      return "Hugging Face";
-    case "pollinations":
-      return "Pollinations";
+    case "pixabay":
+      return "Pixabay";
     case "unsplash":
       return "Unsplash";
+    case "pollinations":
+      return "Pollinations";
     case "upload":
       return "Uploaded";
     default:
@@ -89,6 +92,14 @@ export function imageProviderLabel(source: VisualAssetSource | ImageProviderId):
 
 export function cleanImagePrompt(prompt: string, maxChars = 2_000): string {
   return (prompt ?? "").replace(/\s+/g, " ").trim().slice(0, maxChars);
+}
+
+export function cleanStockQuery(raw: string, maxChars = 100): string {
+  const words = (raw ?? "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return (words || "editorial workspace natural light").slice(0, maxChars);
 }
 
 function clampDim(value: number | undefined, fallback: number): number {
@@ -102,6 +113,19 @@ function normalizeImageMime(header: string | null): string | null {
   if (clean === "image/jpg") return "image/jpeg";
   if (clean === "image/svg+xml") return null;
   return clean;
+}
+
+async function toEmbeddedImageDataUri(bytes: Buffer, fallbackMime = "image/jpeg"): Promise<string> {
+  try {
+    const out = await sharp(bytes, { failOn: "none" })
+      .rotate()
+      .resize({ width: 1_800, height: 1_800, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 84, mozjpeg: true })
+      .toBuffer();
+    return `data:image/jpeg;base64,${out.toString("base64")}`;
+  } catch {
+    return `data:${fallbackMime};base64,${bytes.toString("base64")}`;
+  }
 }
 
 async function readErrorSnippet(res: Response): Promise<string> {
@@ -137,100 +161,8 @@ function withTimeout(timeoutMs: number): { signal: AbortSignal; clear: () => voi
   };
 }
 
-/** Provider 1: NVIDIA NIM Image Gen (uses existing NVIDIA_API_KEY). */
-export async function requestNvidiaImage(input: {
-  prompt: string;
-  apiKey: string;
-  width?: number;
-  height?: number;
-  fetchImpl?: typeof fetch;
-  timeoutMs?: number;
-}): Promise<ProviderAttemptResult> {
-  const apiKey = (input.apiKey ?? "").trim();
-  if (!apiKey) return { imageUrl: null, error: "NVIDIA NIM key is not configured." };
-  const fetchImpl = input.fetchImpl ?? fetch;
-  const prompt = cleanImagePrompt(input.prompt, 2_000);
-  const width = clampDim(input.width, 1024);
-  const height = clampDim(input.height, 1024);
-
-  const attempts = [
-    {
-      url: NVIDIA_FLUX_SCHNELL_URL,
-      model: "black-forest-labs/flux.1-schnell",
-      body: { prompt, width, height, seed: 0, steps: 4, cfg_scale: 0 },
-    },
-    {
-      url: NVIDIA_FLUX_DEV_URL,
-      model: "black-forest-labs/flux.1-dev",
-      body: { prompt, width, height, seed: 0, steps: 25, cfg_scale: 3.5 },
-    },
-  ];
-
-  let lastError = "NVIDIA NIM returned no image.";
-  for (const attempt of attempts) {
-    const timer = withTimeout(input.timeoutMs ?? 28_000);
-    try {
-      const res = await fetchImpl(attempt.url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(attempt.body),
-        signal: timer.signal,
-        cache: "no-store",
-      });
-
-      if (!res.ok) {
-        const snippet = await readErrorSnippet(res);
-        lastError = `NVIDIA NIM unavailable (HTTP ${res.status}): ${snippet}`;
-        continue;
-      }
-
-      const contentType = normalizeImageMime(res.headers.get("content-type"));
-      if (contentType) {
-        const bytes = Buffer.from(await res.arrayBuffer());
-        if (bytes.byteLength > 0 && bytes.byteLength <= MAX_IMAGE_BYTES) {
-          return {
-            imageUrl: `data:${contentType};base64,${bytes.toString("base64")}`,
-            model: attempt.model,
-          };
-        }
-      }
-
-      const data = (await res.json().catch(() => null)) as {
-        artifacts?: { base64?: string }[];
-        data?: { b64_json?: string }[];
-        image?: string;
-      } | null;
-      const base64 =
-        data?.artifacts?.[0]?.base64 ??
-        data?.data?.[0]?.b64_json ??
-        data?.image ??
-        null;
-      if (base64 && typeof base64 === "string") {
-        const cleanB64 = base64.replace(/^data:image\/[^;]+;base64,/i, "").trim();
-        if (cleanB64) {
-          return {
-            imageUrl: `data:image/jpeg;base64,${cleanB64}`,
-            model: attempt.model,
-          };
-        }
-      }
-      lastError = "NVIDIA NIM returned an empty image payload.";
-    } catch (error) {
-      lastError = `NVIDIA NIM failed: ${error instanceof Error ? error.message : String(error)}`;
-    } finally {
-      timer.clear();
-    }
-  }
-
-  return { imageUrl: null, error: lastError };
-}
-
 /**
- * Provider 2: Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell).
+ * Provider 1: Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell).
  * Strict body: ONLY { prompt, steps: 4 } (never unsupported width/height/seed).
  */
 export async function requestCloudflareFluxImage(input: {
@@ -318,7 +250,279 @@ export async function requestCloudflareFluxImage(input: {
   }
 }
 
-/** Provider 3: Pollinations.ai (works keyless or with free enter.pollinations.ai key). */
+export function isPixabayImageUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value.trim());
+    return (
+      url.protocol === "https:" &&
+      (url.hostname === "pixabay.com" || url.hostname.endsWith(".pixabay.com"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isPixabayImageType(value: unknown): value is PixabayImageType {
+  return (
+    value === "all" ||
+    value === "photo" ||
+    value === "illustration" ||
+    value === "vector"
+  );
+}
+
+export interface PixabayChoice {
+  id: string;
+  thumbUrl: string;
+  imageUrl: string;
+  photographer: string | null;
+  alt: string;
+  imageType: string;
+}
+
+interface PixabayApiHit {
+  id?: number | string;
+  type?: string;
+  tags?: string;
+  user?: string;
+  previewURL?: string;
+  webformatURL?: string;
+  largeImageURL?: string;
+}
+
+/** Searches Pixabay (photos, illustrations, vectors) and returns up to 6 choices. */
+export async function searchPixabayChoices(input: {
+  apiKey: string | null;
+  query: string;
+  imageType?: PixabayImageType;
+  orientation?: "horizontal" | "vertical";
+  limit?: number;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<{ configured: boolean; photos: PixabayChoice[]; error?: string }> {
+  const apiKey = (input.apiKey ?? "").trim();
+  if (!apiKey) {
+    return {
+      configured: false,
+      photos: [],
+      error: "Add a Pixabay API key in Settings → Media & PDF to browse commercial-free photos & illustrations.",
+    };
+  }
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const timer = withTimeout(input.timeoutMs ?? 10_000);
+  try {
+    const params = new URLSearchParams({
+      key: apiKey,
+      q: cleanStockQuery(input.query, 100),
+      image_type: input.imageType ?? "all",
+      orientation: input.orientation ?? "horizontal",
+      safesearch: "true",
+      per_page: String(Math.min(10, Math.max(3, input.limit ?? 6))),
+    });
+    const res = await fetchImpl(`${PIXABAY_API_URL}?${params.toString()}`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: timer.signal,
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      return {
+        configured: true,
+        photos: [],
+        error: `Pixabay search failed (HTTP ${res.status}). Check your Pixabay API key.`,
+      };
+    }
+    const data = (await res.json()) as { hits?: PixabayApiHit[] };
+    const photos: PixabayChoice[] = [];
+    for (const hit of data.hits ?? []) {
+      const full = hit.largeImageURL ?? hit.webformatURL ?? "";
+      const thumb = hit.webformatURL ?? hit.previewURL ?? full;
+      if (!isPixabayImageUrl(full) || !isPixabayImageUrl(thumb)) continue;
+      photos.push({
+        id: String(hit.id ?? photos.length),
+        thumbUrl: thumb,
+        imageUrl: full,
+        photographer: hit.user?.trim().slice(0, 80) || null,
+        alt: hit.tags?.trim().slice(0, 140) || "Pixabay editorial artwork",
+        imageType: hit.type?.trim() || (input.imageType ?? "photo"),
+      });
+      if (photos.length >= 6) break;
+    }
+    if (photos.length === 0) {
+      return {
+        configured: true,
+        photos,
+        error: "Pixabay returned no usable images for that search. Try a broader query.",
+      };
+    }
+    return { configured: true, photos };
+  } catch (error) {
+    return {
+      configured: true,
+      photos: [],
+      error: `Pixabay search failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  } finally {
+    timer.clear();
+  }
+}
+
+/** Downloads a Pixabay asset server-side and embeds it as a base64 data URI. */
+export async function downloadPixabayImage(
+  imageUrl: unknown,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+  if (!isPixabayImageUrl(imageUrl)) {
+    throw new Error("Choose an image from the Pixabay results.");
+  }
+  const timer = withTimeout(15_000);
+  try {
+    const res = await fetchImpl(imageUrl, {
+      method: "GET",
+      headers: { Accept: "image/jpeg,image/png,image/webp,image/*" },
+      signal: timer.signal,
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`That Pixabay image could not be downloaded (HTTP ${res.status}).`);
+    const mime = normalizeImageMime(res.headers.get("content-type"));
+    if (res.headers.get("content-type") && !mime) {
+      throw new Error("That Pixabay file is not a print-ready raster image.");
+    }
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMAGE_BYTES) {
+      throw new Error("That Pixabay image is empty or too large to print cleanly.");
+    }
+    return toEmbeddedImageDataUri(bytes, mime ?? "image/jpeg");
+  } finally {
+    timer.clear();
+  }
+}
+
+/** Provider 2: Pixabay commercial-free photos, illustrations & vectors (embedded base64). */
+export async function requestPixabayImage(input: {
+  apiKey: string;
+  query: string;
+  imageType?: PixabayImageType;
+  orientation?: "horizontal" | "vertical";
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<ProviderAttemptResult> {
+  const search = await searchPixabayChoices({
+    apiKey: input.apiKey,
+    query: input.query,
+    imageType: input.imageType ?? "all",
+    orientation: input.orientation ?? "horizontal",
+    limit: 3,
+    timeoutMs: input.timeoutMs,
+    fetchImpl: input.fetchImpl,
+  });
+  if (search.photos.length === 0) {
+    return { imageUrl: null, error: search.error ?? "Pixabay returned no images." };
+  }
+  const first = search.photos[0];
+  try {
+    const dataUrl = await downloadPixabayImage(first.imageUrl, input.fetchImpl);
+    return {
+      imageUrl: dataUrl,
+      model: `pixabay-${first.imageType || input.imageType || "photo"}`,
+      note: first.photographer
+        ? `Pixabay ${first.imageType} by ${first.photographer}.`
+        : "Pixabay commercial-free image.",
+    };
+  } catch (error) {
+    return {
+      imageUrl: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function isUnsplashHost(host: string): boolean {
+  return host === "images.unsplash.com" || host === "plus.unsplash.com" || host.endsWith(".unsplash.com");
+}
+
+export function isUnsplashImageUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:" && isUnsplashHost(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Provider 3: Unsplash stock photography (downloaded and embedded as base64). */
+export async function requestUnsplashImage(input: {
+  apiKey: string;
+  query: string;
+  orientation?: "landscape" | "portrait";
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<ProviderAttemptResult> {
+  const apiKey = (input.apiKey ?? "").trim();
+  if (!apiKey) return { imageUrl: null, error: "Unsplash key is not configured." };
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const timer = withTimeout(input.timeoutMs ?? 12_000);
+  try {
+    const params = new URLSearchParams({
+      query: cleanStockQuery(input.query, 100),
+      per_page: "1",
+      orientation: input.orientation ?? "landscape",
+    });
+    const res = await fetchImpl(`https://api.unsplash.com/search/photos?${params.toString()}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Client-ID ${apiKey}`,
+        "Accept-Version": "v1",
+        Accept: "application/json",
+      },
+      signal: timer.signal,
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      return { imageUrl: null, error: `Unsplash search failed (HTTP ${res.status}).` };
+    }
+    const data = (await res.json()) as {
+      results?: { urls?: { regular?: string; full?: string }; user?: { name?: string } }[];
+    };
+    const first = data.results?.[0];
+    const imageUrl = first?.urls?.regular ?? first?.urls?.full ?? "";
+    if (!isUnsplashImageUrl(imageUrl)) {
+      return { imageUrl: null, error: "Unsplash returned no usable photo." };
+    }
+    const dlRes = await fetchImpl(imageUrl, {
+      method: "GET",
+      headers: { Accept: "image/jpeg,image/png,image/webp,image/*" },
+      signal: timer.signal,
+      cache: "no-store",
+    });
+    if (!dlRes.ok) {
+      return { imageUrl: null, error: `Unsplash photo download failed (HTTP ${dlRes.status}).` };
+    }
+    const mime = normalizeImageMime(dlRes.headers.get("content-type"));
+    const bytes = Buffer.from(await dlRes.arrayBuffer());
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMAGE_BYTES) {
+      return { imageUrl: null, error: "Unsplash photo was empty or oversized." };
+    }
+    return {
+      imageUrl: await toEmbeddedImageDataUri(bytes, mime ?? "image/jpeg"),
+      model: "unsplash-editorial-photo",
+      note: first?.user?.name
+        ? `Unsplash photo by ${first.user.name}.`
+        : "Unsplash editorial photo.",
+    };
+  } catch (error) {
+    return {
+      imageUrl: null,
+      error: `Unsplash failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  } finally {
+    timer.clear();
+  }
+}
+
+/** Provider 4: Pollinations.ai (works keyless or with free enter.pollinations.ai key). */
 export async function requestPollinationsImage(input: {
   prompt: string;
   apiKey?: string | null;
@@ -397,77 +601,13 @@ export async function requestPollinationsImage(input: {
   return { imageUrl: null, error: lastError };
 }
 
-/** Provider 4: Hugging Face Inference Providers (hf_ free monthly credits). */
-export async function requestHuggingFaceImage(input: {
-  prompt: string;
-  apiKey: string;
-  fetchImpl?: typeof fetch;
-  timeoutMs?: number;
-}): Promise<ProviderAttemptResult> {
-  const apiKey = (input.apiKey ?? "").trim();
-  if (!apiKey) return { imageUrl: null, error: "Hugging Face token is not configured." };
-  const fetchImpl = input.fetchImpl ?? fetch;
-  const prompt = cleanImagePrompt(input.prompt, 2_000);
-  const timer = withTimeout(input.timeoutMs ?? 30_000);
-
-  try {
-    const res = await fetchImpl(HUGGINGFACE_FLUX_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        Accept: "image/jpeg, image/png, image/*",
-      },
-      body: JSON.stringify({ inputs: prompt }),
-      signal: timer.signal,
-      cache: "no-store",
-    });
-
-    if (!res.ok) {
-      const snippet = await readErrorSnippet(res);
-      return {
-        imageUrl: null,
-        error: `Hugging Face unavailable (HTTP ${res.status}): ${snippet}`,
-      };
-    }
-
-    const mime = normalizeImageMime(res.headers.get("content-type"));
-    if (!mime) {
-      const snippet = await readErrorSnippet(res);
-      return {
-        imageUrl: null,
-        error: `Hugging Face returned non-image response: ${snippet}`,
-      };
-    }
-
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMAGE_BYTES) {
-      return { imageUrl: null, error: "Hugging Face returned an empty or oversized image." };
-    }
-
-    return {
-      imageUrl: `data:${mime};base64,${bytes.toString("base64")}`,
-      model: "black-forest-labs/FLUX.1-schnell",
-    };
-  } catch (error) {
-    return {
-      imageUrl: null,
-      error: `Hugging Face failed: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  } finally {
-    timer.clear();
-  }
-}
-
 /**
- * 4-Provider Free Image Generation Cascade:
- * NVIDIA NIM -> Cloudflare FLUX -> Hugging Face -> Pollinations.
- * When `providerOverride` is set to a specific provider, that provider is tried
- * first (and exclusively if it is the only one requested; or we try it first).
- * Wait: when the user explicitly selects a provider override in the Studio,
- * trying that provider first and falling back through the remaining healthy
- * providers (or reporting the exact provider error) gives the cleanest UX;
- * let's try the overridden provider first and then the remaining cascade if it fails!
+ * Free Media & AI Image Cascade:
+ * 1. Cloudflare Workers AI (flux-1-schnell)
+ * 2. Keyed Pollinations (if saved)
+ * 3. Pixabay (photos + illustrations + vectors, embedded base64)
+ * 4. Unsplash (stock photos, embedded base64)
+ * 5. Keyless Pollinations fallback
  */
 export async function generateImageFromPool(
   input: ImagePoolRequest,
@@ -475,6 +615,8 @@ export async function generateImageFromPool(
   const credentials = input.credentials ?? {};
   const errors: string[] = [];
   const includePollinations = input.includePollinations !== false;
+  const stockQuery = input.stockQuery || input.prompt;
+  const orientation = input.orientation ?? "horizontal";
 
   const order: ImageProviderId[] =
     input.providerOverride && input.providerOverride !== "auto" && isImageProviderId(input.providerOverride)
@@ -482,33 +624,11 @@ export async function generateImageFromPool(
           input.providerOverride,
           ...IMAGE_POOL_ORDER.filter((id) => id !== input.providerOverride),
         ]
-      : [...IMAGE_POOL_ORDER];
+      : credentials.pollinations?.trim()
+        ? ["cloudflare", "pollinations", "pixabay", "unsplash"]
+        : ["cloudflare", "pixabay", "unsplash", "pollinations"];
 
   for (const provider of order) {
-    if (provider === "nvidia") {
-      const key = credentials.nvidia?.trim();
-      if (!key) continue;
-      const result = await requestNvidiaImage({
-        prompt: input.prompt,
-        apiKey: key,
-        width: input.width,
-        height: input.height,
-        fetchImpl: input.fetchImpl,
-        timeoutMs: input.timeoutMs,
-      });
-      if (result.imageUrl) {
-        return {
-          imageUrl: result.imageUrl,
-          source: sourceForImageProvider("nvidia"),
-          provider: "nvidia",
-          model: result.model ?? "black-forest-labs/flux.1-schnell",
-          errors,
-        };
-      }
-      if (result.error) errors.push(result.error);
-      continue;
-    }
-
     if (provider === "cloudflare") {
       const cf = credentials.cloudflare;
       if (!cf?.accountId?.trim() || !cf?.apiToken?.trim()) continue;
@@ -531,21 +651,48 @@ export async function generateImageFromPool(
       continue;
     }
 
-    if (provider === "huggingface") {
-      const key = credentials.huggingface?.trim();
+    if (provider === "pixabay") {
+      const key = credentials.pixabay?.trim();
       if (!key) continue;
-      const result = await requestHuggingFaceImage({
-        prompt: input.prompt,
+      const result = await requestPixabayImage({
         apiKey: key,
+        query: stockQuery,
+        imageType: input.imageType ?? "all",
+        orientation,
         fetchImpl: input.fetchImpl,
         timeoutMs: input.timeoutMs,
       });
       if (result.imageUrl) {
         return {
           imageUrl: result.imageUrl,
-          source: sourceForImageProvider("huggingface"),
-          provider: "huggingface",
-          model: result.model ?? "black-forest-labs/FLUX.1-schnell",
+          source: sourceForImageProvider("pixabay"),
+          provider: "pixabay",
+          model: result.model ?? "pixabay",
+          note: result.note,
+          errors,
+        };
+      }
+      if (result.error) errors.push(result.error);
+      continue;
+    }
+
+    if (provider === "unsplash") {
+      const key = credentials.unsplash?.trim();
+      if (!key) continue;
+      const result = await requestUnsplashImage({
+        apiKey: key,
+        query: stockQuery,
+        orientation: orientation === "vertical" ? "portrait" : "landscape",
+        fetchImpl: input.fetchImpl,
+        timeoutMs: input.timeoutMs,
+      });
+      if (result.imageUrl) {
+        return {
+          imageUrl: result.imageUrl,
+          source: sourceForImageProvider("unsplash"),
+          provider: "unsplash",
+          model: result.model ?? "unsplash-editorial-photo",
+          note: result.note,
           errors,
         };
       }

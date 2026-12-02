@@ -1,11 +1,10 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
-import { generateImageFromPool } from "@/lib/media/imagePool";
+import { cleanStockQuery, generateImageFromPool } from "@/lib/media/imagePool";
 import {
   buildProductionSheet,
   buildSrt,
   buildStoryboardSvg,
   normalizeShortsScript,
-  searchUnsplash,
   type ShortsScript,
 } from "@/lib/sideHustles/shorts";
 import { getImagePoolCredentials } from "@/lib/settings";
@@ -54,44 +53,34 @@ export async function POST(request: Request) {
   const pool = await getImagePoolCredentials(auth.viewer.userId);
 
   try {
-    const counts = { ai: 0, unsplash: 0, storyboard: 0 };
+    const counts = { ai: 0, pixabay: 0, unsplash: 0, storyboard: 0 };
     const scenes = await Promise.all(
       script.scenes.map(async (scene) => {
         const generated = await generateImageFromPool({
           prompt: `${scene.visualPrompt}. Vertical 9:16 composition, cinematic natural light, absolutely no text, no letters, no logos, no watermark, no recognizable faces.`,
+          stockQuery: cleanStockQuery(scene.visualPrompt, 100),
+          imageType: "photo",
+          orientation: "vertical",
           width: 720,
           height: 1280,
           credentials: {
-            nvidia: pool.nvidia,
             cloudflare: pool.cloudflare,
-            huggingface: pool.huggingface,
+            pixabay: pool.pixabay,
+            unsplash: pool.unsplash,
             pollinations: pool.pollinations,
           },
           timeoutMs: 9_000,
         });
         if (generated.imageUrl && generated.source) {
-          counts.ai += 1;
+          if (generated.source === "pixabay") counts.pixabay += 1;
+          else if (generated.source === "unsplash") counts.unsplash += 1;
+          else counts.ai += 1;
           return {
             ...scene,
             imageUrl: generated.imageUrl,
-            imageSource: generated.source as "nvidia" | "flux" | "huggingface" | "pollinations",
+            imageSource: generated.source as "flux" | "pixabay" | "unsplash" | "pollinations",
+            ...(generated.note ? { imageCredit: generated.note } : {}),
           };
-        }
-        if (pool.unsplash) {
-          const photo = await searchUnsplash({
-            apiKey: pool.unsplash,
-            query: scene.visualPrompt.slice(0, 120),
-            timeoutMs: 7_000,
-          });
-          if (photo) {
-            counts.unsplash += 1;
-            return {
-              ...scene,
-              imageUrl: photo.url,
-              imageSource: "unsplash" as const,
-              imageCredit: `Photo by ${photo.photographer || "an Unsplash contributor"} on Unsplash`,
-            };
-          }
         }
         counts.storyboard += 1;
         return {

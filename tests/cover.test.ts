@@ -25,16 +25,33 @@ describe("cover generation", () => {
     expect(result.note).toContain("typography");
   });
 
-  it("uses NVIDIA NIM before Cloudflare FLUX and Pollinations in the cover pool", async () => {
+  it("uses Pixabay commercial-free images between Cloudflare FLUX and the typographic fallback", async () => {
     const calls: string[] = [];
     const fetchImpl = (async (url: string | URL | Request) => {
       const target = String(url);
       calls.push(target);
-      if (target.includes("ai.api.nvidia.com")) {
+      if (target.startsWith("https://pixabay.com/api/")) {
         return new Response(
-          JSON.stringify({ artifacts: [{ base64: "nvidia-cover-b64" }] }),
+          JSON.stringify({
+            hits: [
+              {
+                id: 101,
+                type: "photo",
+                user: "StudioPix",
+                tags: "pottery, studio",
+                webformatURL: "https://pixabay.com/get/thumb.jpg",
+                largeImageURL: "https://pixabay.com/get/large.jpg",
+              },
+            ],
+          }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
+      }
+      if (target === "https://pixabay.com/get/large.jpg") {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { "content-type": "image/jpeg" },
+        });
       }
       return new Response("no", { status: 404 });
     }) as unknown as typeof fetch;
@@ -44,14 +61,16 @@ describe("cover generation", () => {
       subtitle: "A maker's field guide",
       theme: "editorial_serif",
       niche: "small-batch pottery",
-      nvidia: "nvapi-test",
-      cloudflare: { accountId: "acct_123", apiToken: "token_123" },
+      cloudflare: null,
+      pixabay: "pixabay-key",
+      includePollinations: false,
       fetchImpl,
     });
 
-    expect(result.source).toBe("nvidia");
-    expect(result.imageUrl).toBe("data:image/jpeg;base64,nvidia-cover-b64");
-    expect(calls[0]).toContain("ai.api.nvidia.com");
+    expect(result.source).toBe("pixabay");
+    expect(result.imageUrl.startsWith("data:image/jpeg;base64,")).toBe(true);
+    expect(result.note).toContain("StudioPix");
+    expect(calls[0]).toContain("pixabay.com/api/");
   });
 
   it("returns a FLUX image when Workers AI responds", async () => {

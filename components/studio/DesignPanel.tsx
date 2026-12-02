@@ -67,7 +67,7 @@ const DESIGN_STAGES: Record<"theme" | "cover" | "visuals", ProgressStage[]> = {
     {
       key: "visual-art",
       label: "Generating editorial artwork…",
-      detail: "Cascading NVIDIA NIM → Cloudflare FLUX → Hugging Face → Pollinations → typographic fallback.",
+      detail: "Cascading Cloudflare FLUX → Pixabay → Unsplash → Pollinations → typographic fallback.",
       expectedSeconds: 22,
     },
     {
@@ -105,9 +105,9 @@ interface VisualResponse {
   chapters: EbookChapter[];
   engine: string;
   counts?: {
-    nvidia?: number;
     flux?: number;
-    huggingface?: number;
+    pixabay?: number;
+    unsplash?: number;
     pollinations?: number;
     typographic?: number;
   };
@@ -244,16 +244,16 @@ export function DesignPanel({
         );
       }
       const counts = data.counts ?? {
-        nvidia: data.features.filter((feature) => feature.source === "nvidia").length,
         flux: data.features.filter((feature) => feature.source === "flux").length,
-        huggingface: data.features.filter((feature) => feature.source === "huggingface").length,
+        pixabay: data.features.filter((feature) => feature.source === "pixabay").length,
+        unsplash: data.features.filter((feature) => feature.source === "unsplash").length,
         pollinations: data.features.filter((feature) => feature.source === "pollinations").length,
         typographic: data.features.filter((feature) => feature.source === "typographic").length,
       };
-      const aiCount =
-        (counts.nvidia ?? 0) +
+      const imageCount =
         (counts.flux ?? 0) +
-        (counts.huggingface ?? 0) +
+        (counts.pixabay ?? 0) +
+        (counts.unsplash ?? 0) +
         (counts.pollinations ?? 0);
       setCoverNote(
         data.cover.source === "typographic"
@@ -262,7 +262,7 @@ export function DesignPanel({
       );
       const typoCount = counts.typographic ?? 0;
       onNotice(
-        `Visual set ready: ${aiCount} AI illustration${aiCount === 1 ? "" : "s"}, ${typoCount} typographic opener${
+        `Visual set ready: ${imageCount} image${imageCount === 1 ? "" : "s"}, ${typoCount} typographic opener${
           typoCount === 1 ? "" : "s"
         }.`,
       );
@@ -341,7 +341,7 @@ export function DesignPanel({
       <PanelHeading
         eyebrow="Step 4 · Design"
         title="Art-directed like a magazine, printed like a field guide."
-        description="One full-bleed cover plus 3–4 editorial chapter banners powered by the 4-provider free image pool (NVIDIA NIM → Cloudflare FLUX → Hugging Face → Pollinations) plus optional Unsplash stock — never clip-art SVG."
+        description="One full-bleed cover plus 3–4 editorial chapter banners powered by Cloudflare FLUX, commercial-free Pixabay (photos, illustrations & vectors), Unsplash, and Pollinations — never clip-art SVG."
       />
 
       <LiveActionLoader

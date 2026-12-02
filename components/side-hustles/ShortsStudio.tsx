@@ -20,7 +20,7 @@ interface ShortsOutput {
   scriptNote?: string;
   searchSignals?: { title: string; url: string; domain: string }[];
   searchProviders?: string[];
-  visualCounts?: { ai?: number; flux?: number; unsplash?: number; storyboard?: number };
+  visualCounts?: { ai?: number; flux?: number; pixabay?: number; unsplash?: number; storyboard?: number };
 }
 
 export function ShortsStudio({ initialProject }: { initialProject: SideHustleProject | null }) {
@@ -126,7 +126,7 @@ export function ShortsStudio({ initialProject }: { initialProject: SideHustlePro
     try {
       const data = await json<{
         project: SideHustleProject;
-        counts: { ai?: number; flux?: number; unsplash?: number; storyboard?: number };
+        counts: { ai?: number; flux?: number; pixabay?: number; unsplash?: number; storyboard?: number };
       }>("/api/side-hustles/shorts/assemble", {
         method: "POST",
         body: JSON.stringify({ projectId: project.id }),
@@ -135,10 +135,10 @@ export function ShortsStudio({ initialProject }: { initialProject: SideHustlePro
       setSceneIndex(0);
       setPlaying(false);
       const aiCount = data.counts.ai ?? data.counts.flux ?? 0;
-      const unsplashCount = data.counts.unsplash ?? 0;
+      const stockCount = (data.counts.pixabay ?? 0) + (data.counts.unsplash ?? 0);
       const boardCount = data.counts.storyboard ?? 0;
       setNotice(
-        `Visuals ready — ${aiCount} AI, ${unsplashCount} Unsplash, ${boardCount} storyboard frames. The .srt is generated.`,
+        `Visuals ready — ${aiCount} AI, ${stockCount} stock, ${boardCount} storyboard frames. The .srt is generated.`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -199,7 +199,7 @@ export function ShortsStudio({ initialProject }: { initialProject: SideHustlePro
         <h1 className="mt-2 font-serif text-3xl leading-tight">A 35-second Short, start to caption file.</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
           One retention script, six scenes, a production sheet, and a real .srt. Visuals come from
-          our 4-provider AI image pool, optional Unsplash stock, or clean storyboard art — never a crashed pipeline.
+          Cloudflare FLUX, Pixabay, Unsplash, Pollinations, or clean storyboard art — never a crashed pipeline.
         </p>
       </div>
 
@@ -357,7 +357,7 @@ export function ShortsStudio({ initialProject }: { initialProject: SideHustlePro
                 {output.visualCounts ? (
                   <span className="badge">
                     {output.visualCounts.ai ?? output.visualCounts.flux ?? 0} AI ·{" "}
-                    {output.visualCounts.unsplash ?? 0} Unsplash ·{" "}
+                    {(output.visualCounts.pixabay ?? 0) + (output.visualCounts.unsplash ?? 0)} stock ·{" "}
                     {output.visualCounts.storyboard ?? 0} board
                   </span>
                 ) : null}

@@ -146,6 +146,25 @@ export async function probeProvider(input: {
       return { ok: true, status: "YouTube Data API key is live (discovery uses 100 units per search)." };
     }
 
+    if (input.provider === "pixabay") {
+      const res = await fetchImpl(
+        `https://pixabay.com/api/?key=${encodeURIComponent(key)}&q=editorial+desk&image_type=photo&per_page=3&safesearch=true`,
+        {
+          headers: { Accept: "application/json" },
+          signal: timeout(),
+          cache: "no-store",
+        },
+      );
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: `Pixabay rejected the key (${res.status}).`,
+          detail: await readMessage(res),
+        };
+      }
+      return { ok: true, status: "Pixabay responded with commercial-free photos & illustrations." };
+    }
+
     if (input.provider === "pollinations") {
       const res = await fetchImpl(
         "https://gen.pollinations.ai/image/editorial%20desk%20natural%20light?model=flux&width=256&height=256&nologo=true",
@@ -167,22 +186,6 @@ export async function probeProvider(input: {
         return { ok: false, status: "Pollinations did not return an image.", detail: type || "unknown content-type" };
       }
       return { ok: true, status: "Pollinations.ai key is live (gen.pollinations.ai responded with an image)." };
-    }
-
-    if (input.provider === "huggingface") {
-      const res = await fetchImpl("https://huggingface.co/api/whoami-v2", {
-        headers: { Authorization: `Bearer ${key}` },
-        signal: timeout(),
-        cache: "no-store",
-      });
-      if (!res.ok) {
-        return {
-          ok: false,
-          status: `Hugging Face rejected the token (${res.status}).`,
-          detail: `Make sure your hf_ token has Inference Providers permission enabled. (${await readMessage(res)})`,
-        };
-      }
-      return { ok: true, status: "Hugging Face token is live. Ensure 'Inference Providers' permission is enabled for FLUX." };
     }
 
     if (input.provider === "unsplash") {

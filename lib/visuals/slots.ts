@@ -10,13 +10,31 @@ import type {
 import { decodeDataUrl } from "@/lib/sideHustles/media";
 import { truncate } from "@/lib/text";
 import {
+  cleanStockQuery,
+  downloadPixabayImage,
   generateImageFromPool,
   imageProviderLabel,
+  isPixabayImageType,
+  isPixabayImageUrl,
+  isUnsplashImageUrl,
+  searchPixabayChoices,
   type ImagePoolCredentials,
   type ImageProviderId,
+  type PixabayChoice,
+  type PixabayImageType,
 } from "@/lib/media/imagePool";
 import type { WorkspaceStore } from "@/lib/store/types";
 import { isVisualStyleId, visualStyleMeta } from "./styles";
+
+export {
+  downloadPixabayImage,
+  isPixabayImageType,
+  isPixabayImageUrl,
+  isUnsplashImageUrl,
+  searchPixabayChoices,
+  type PixabayChoice,
+  type PixabayImageType,
+};
 
 export type SlotSource = VisualAssetSource;
 
@@ -117,10 +135,9 @@ export function buildVisualPrompt(input: SlotPromptInput): string {
 
 export function slotSourceBadge(source: SlotSource, style: VisualStyleId): string {
   if (source === "flux") return visualStyleMeta(style).badge;
-  if (source === "nvidia") return "NVIDIA NIM";
-  if (source === "huggingface") return "Hugging Face";
-  if (source === "pollinations") return "Pollinations";
+  if (source === "pixabay") return "Pixabay";
   if (source === "unsplash") return "Unsplash";
+  if (source === "pollinations") return "Pollinations";
   if (source === "upload") return "Uploaded";
   return "Typographic Only";
 }
@@ -149,20 +166,6 @@ export function sanitizeSlotImageValue(value: unknown): string | null {
   if (/^data:image\/(?:png|jpeg|jpg|webp);base64,[a-z0-9+/=\s]+$/i.test(clean)) return clean;
   if (/^https?:\/\/[^\s]+$/i.test(clean)) return clean;
   return null;
-}
-
-function isUnsplashHost(host: string): boolean {
-  return host === "images.unsplash.com" || host === "plus.unsplash.com" || host.endsWith(".unsplash.com");
-}
-
-export function isUnsplashImageUrl(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  try {
-    const url = new URL(value.trim());
-    return url.protocol === "https:" && isUnsplashHost(url.hostname);
-  } catch {
-    return false;
-  }
 }
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
@@ -336,6 +339,7 @@ export async function downloadUnsplashImage(
 
 export interface SlotArtworkInput {
   prompt: string;
+  stockQuery?: string;
   caption: string;
   style: VisualStyleId;
   credentials?: ImagePoolCredentials;
@@ -348,8 +352,8 @@ export interface SlotArtworkInput {
 }
 
 /**
- * One slot's art chain: NVIDIA NIM -> Cloudflare FLUX -> Hugging Face ->
- * Pollinations -> a clean typographic divider.
+ * One slot's art chain: Cloudflare FLUX -> Pixabay -> Unsplash -> Pollinations ->
+ * clean typographic opener.
  */
 export async function generateSlotArtwork(input: SlotArtworkInput): Promise<SlotArtwork> {
   const caption = truncate(input.caption || "", 150);
@@ -359,9 +363,14 @@ export async function generateSlotArtwork(input: SlotArtworkInput): Promise<Slot
   };
   const width = input.orientation === "portrait" ? 1024 : 1280;
   const height = input.orientation === "portrait" ? 1280 : 720;
+  const imageType: PixabayImageType =
+    input.style === "editorial_illustration" ? "illustration" : "photo";
 
   const result = await generateImageFromPool({
     prompt: input.prompt,
+    stockQuery: cleanStockQuery(input.stockQuery || input.caption || input.prompt),
+    imageType,
+    orientation: input.orientation === "portrait" ? "vertical" : "horizontal",
     width,
     height,
     credentials,
@@ -377,9 +386,10 @@ export async function generateSlotArtwork(input: SlotArtworkInput): Promise<Slot
       model: result.model ?? result.provider ?? "image-pool",
       caption,
       note:
-        result.errors.length > 0
+        result.note ??
+        (result.errors.length > 0
           ? `Generated via ${imageProviderLabel(result.source)} after failover.`
-          : undefined,
+          : undefined),
       errors: result.errors,
     };
   }

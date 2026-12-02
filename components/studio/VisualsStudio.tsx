@@ -7,7 +7,7 @@ import type {
   VisualAssetSource,
   VisualStyleId,
 } from "@/lib/types";
-import type { ImageProviderId } from "@/lib/media/imagePool";
+import type { ImageProviderId, PixabayImageType } from "@/lib/media/imagePool";
 import { extractVisualBlocks, type VisualBlock } from "@/lib/pdf/visualBlocks";
 import {
   VISUAL_BLOCK_TYPES,
@@ -55,17 +55,19 @@ interface SlotResponse {
   chapter: EbookChapter | null;
 }
 
-interface UnsplashPhoto {
+interface StockPhoto {
   id: string;
   thumbUrl: string;
   imageUrl: string;
   photographer: string | null;
   alt: string;
+  imageType?: string;
 }
 
-interface UnsplashResponse {
-  photos: UnsplashPhoto[];
+interface StockSearchResponse {
+  photos: StockPhoto[];
   query: string;
+  imageType?: PixabayImageType;
   note?: string | null;
 }
 
@@ -86,11 +88,18 @@ const PILL_OK = "border-[#BFDCCF] bg-accentSoft text-accent";
 const PILL_ERROR = "border-[#E6C9C4] bg-[#FBF0EE] text-[#8C3A2B]";
 
 const PROVIDER_OPTIONS: { id: ProviderChoice; label: string }[] = [
-  { id: "auto", label: "Auto Cascade (NVIDIA → FLUX → HF → Pollinations)" },
-  { id: "nvidia", label: "NVIDIA NIM" },
+  { id: "auto", label: "Auto Cascade (FLUX → Pixabay → Unsplash → Pollinations)" },
   { id: "cloudflare", label: "Cloudflare FLUX" },
-  { id: "huggingface", label: "Hugging Face" },
-  { id: "pollinations", label: "Pollinations" },
+  { id: "pixabay", label: "Pixabay (Photos / Illustrations / Vectors)" },
+  { id: "unsplash", label: "Unsplash (Editorial Photos)" },
+  { id: "pollinations", label: "Pollinations (AI Fallback)" },
+];
+
+const PIXABAY_TYPES: { id: PixabayImageType; label: string }[] = [
+  { id: "all", label: "All Types" },
+  { id: "photo", label: "Photos" },
+  { id: "illustration", label: "Illustrations" },
+  { id: "vector", label: "Vectors" },
 ];
 
 function slotKey(target: SlotTarget): string {
@@ -99,10 +108,9 @@ function slotKey(target: SlotTarget): string {
 
 function badgeFor(source: SlotSource, style: VisualStyleId): string {
   if (source === "flux") return visualStyleMeta(style).badge;
-  if (source === "nvidia") return "NVIDIA NIM";
-  if (source === "huggingface") return "Hugging Face";
-  if (source === "pollinations") return "Pollinations";
+  if (source === "pixabay") return "Pixabay";
   if (source === "unsplash") return "Unsplash";
+  if (source === "pollinations") return "Pollinations";
   if (source === "upload") return "Uploaded";
   return "Typographic Only";
 }
@@ -149,10 +157,13 @@ export function VisualsStudio({
   const [providerDrafts, setProviderDrafts] = useState<Record<string, ProviderChoice>>({});
   const [promptDrafts, setPromptDrafts] = useState<Record<string, string>>({});
   const [queryDrafts, setQueryDrafts] = useState<Record<string, string>>({});
-  const [unsplash, setUnsplash] = useState<{
+  const [pixabayTypeDrafts, setPixabayTypeDrafts] = useState<Record<string, PixabayImageType>>({});
+  const [stockPicker, setStockPicker] = useState<{
     key: string;
+    source: "pixabay" | "unsplash";
     query: string;
-    photos: UnsplashPhoto[];
+    imageType?: PixabayImageType;
+    photos: StockPhoto[];
   } | null>(null);
   const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [run, setRun] = useState<{ total: number; done: number } | null>(null);
@@ -304,13 +315,56 @@ export function VisualsStudio({
     }
   }
 
+  async function browsePixabay(target: SlotTarget, overrideType?: PixabayImageType) {
+    const key = slotKey(target);
+    setBusyKey(key);
+    setStatusFor(key, null);
+    try {
+      const query = (queryDrafts[key] ?? "").trim();
+      const imageType = overrideType ?? pixabayTypeDrafts[key] ?? "all";
+      const data = await apiJson<StockSearchResponse>(
+        `/api/ebooks/${project.id}/visuals/slot`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            ...targetFields(target),
+            action: "search_pixabay",
+            pixabayImageType: imageType,
+            ...(query ? { pixabayQuery: query } : {}),
+          }),
+        },
+      );
+      setStockPicker({
+        key,
+        source: "pixabay",
+        query: data.query,
+        imageType: data.imageType ?? imageType,
+        photos: data.photos,
+      });
+      if (data.photos.length === 0) {
+        setStatusFor(key, {
+          tone: "error",
+          text: data.note || "Pixabay returned no matches. Try a broader query.",
+        });
+      }
+    } catch (error) {
+      setStockPicker(null);
+      setStatusFor(key, {
+        tone: "error",
+        text: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   async function browseUnsplash(target: SlotTarget) {
     const key = slotKey(target);
     setBusyKey(key);
     setStatusFor(key, null);
     try {
       const query = (queryDrafts[key] ?? "").trim();
-      const data = await apiJson<UnsplashResponse>(
+      const data = await apiJson<StockSearchResponse>(
         `/api/ebooks/${project.id}/visuals/slot`,
         {
           method: "POST",
@@ -321,7 +375,7 @@ export function VisualsStudio({
           }),
         },
       );
-      setUnsplash({ key, query: data.query, photos: data.photos });
+      setStockPicker({ key, source: "unsplash", query: data.query, photos: data.photos });
       if (data.photos.length === 0) {
         setStatusFor(key, {
           tone: "error",
@@ -329,7 +383,7 @@ export function VisualsStudio({
         });
       }
     } catch (error) {
-      setUnsplash(null);
+      setStockPicker(null);
       setStatusFor(key, {
         tone: "error",
         text: error instanceof Error ? error.message : String(error),
@@ -339,22 +393,25 @@ export function VisualsStudio({
     }
   }
 
-  async function pickUnsplash(target: SlotTarget, photo: UnsplashPhoto) {
+  async function pickStock(target: SlotTarget, source: "pixabay" | "unsplash", photo: StockPhoto) {
     const key = slotKey(target);
     setBusyKey(key);
     setStatusFor(key, null);
     try {
-      const data = await postSlot(target, {
-        action: "pick_unsplash",
-        unsplashPhotoUrl: photo.imageUrl,
-      });
+      const data = await postSlot(
+        target,
+        source === "pixabay"
+          ? { action: "pick_pixabay", pixabayPhotoUrl: photo.imageUrl }
+          : { action: "pick_unsplash", unsplashPhotoUrl: photo.imageUrl },
+      );
       applySlot(data);
-      setUnsplash(null);
+      setStockPicker(null);
+      const label = source === "pixabay" ? "Pixabay" : "Unsplash";
       setStatusFor(key, {
         tone: "ok",
         text: photo.photographer
-          ? `Unsplash photo by ${photo.photographer}, converted for print.`
-          : "Unsplash photo converted for print.",
+          ? `${label} image by ${photo.photographer}, embedded as base64 for print.`
+          : `${label} image embedded as base64 for print.`,
       });
     } catch (error) {
       setStatusFor(key, {
@@ -523,7 +580,7 @@ export function VisualsStudio({
         ? `Slot ${Math.min(run.done + 1, run.total)} of ${run.total}`
         : "Art-directing visuals",
       detail:
-        "Each slot cascades across NVIDIA NIM → Cloudflare FLUX → Hugging Face → Pollinations.",
+        "Each slot cascades across Cloudflare FLUX → Pixabay → Unsplash → Pollinations.",
       expectedSeconds: 20,
     },
   ];
@@ -610,10 +667,18 @@ export function VisualsStudio({
               <button
                 type="button"
                 className="btn-secondary btn-sm min-h-11"
+                onClick={() => void browsePixabay(target)}
+                disabled={busyKey !== null || run !== null}
+              >
+                Pick Pixabay
+              </button>
+              <button
+                type="button"
+                className="btn-secondary btn-sm min-h-11"
                 onClick={() => void browseUnsplash(target)}
                 disabled={busyKey !== null || run !== null}
               >
-                Pick Unsplash Photo
+                Pick Unsplash
               </button>
               <button
                 type="button"
@@ -715,21 +780,42 @@ export function VisualsStudio({
                 }
               />
             </label>
-            <label className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-              Unsplash search
-              <input
-                type="text"
-                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-white px-2.5 text-sm font-normal normal-case tracking-normal text-ink"
-                placeholder="pottery studio hands natural light"
-                value={queryDrafts[key] ?? ""}
-                onChange={(event) =>
-                  setQueryDrafts((current) => ({
-                    ...current,
-                    [key]: event.target.value,
-                  }))
-                }
-              />
-            </label>
+            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_160px]">
+              <label className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                Pixabay / Unsplash search query
+                <input
+                  type="text"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-line bg-white px-2.5 text-sm font-normal normal-case tracking-normal text-ink"
+                  placeholder="minimalist workspace illustration"
+                  value={queryDrafts[key] ?? ""}
+                  onChange={(event) =>
+                    setQueryDrafts((current) => ({
+                      ...current,
+                      [key]: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <label className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                Pixabay type
+                <select
+                  className="mt-1 min-h-11 w-full rounded-lg border border-line bg-white px-2.5 text-sm font-normal normal-case tracking-normal text-ink"
+                  value={pixabayTypeDrafts[key] ?? "all"}
+                  onChange={(event) =>
+                    setPixabayTypeDrafts((current) => ({
+                      ...current,
+                      [key]: event.target.value as PixabayImageType,
+                    }))
+                  }
+                >
+                  {PIXABAY_TYPES.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
           </div>
         </details>
 
@@ -744,33 +830,55 @@ export function VisualsStudio({
           </p>
         ) : null}
 
-        {unsplash?.key === key ? (
+        {stockPicker?.key === key ? (
           <div className="mt-2 rounded-lg border border-line bg-white p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="min-w-0 truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-                Unsplash · {unsplash.query}
+                {stockPicker.source === "pixabay" ? "Pixabay" : "Unsplash"} · {stockPicker.query}
               </p>
-              <button
-                type="button"
-                className="text-[11px] font-semibold text-muted"
-                onClick={() => setUnsplash(null)}
-              >
-                Close
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {stockPicker.source === "pixabay"
+                  ? PIXABAY_TYPES.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={cn(
+                          "rounded px-2 py-0.5 text-[10px] font-semibold",
+                          stockPicker.imageType === opt.id
+                            ? "bg-accentSoft text-accent"
+                            : "text-muted hover:text-ink",
+                        )}
+                        onClick={() => {
+                          setPixabayTypeDrafts((prev) => ({ ...prev, [key]: opt.id }));
+                          void browsePixabay(target, opt.id);
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))
+                  : null}
+                <button
+                  type="button"
+                  className="text-[11px] font-semibold text-muted"
+                  onClick={() => setStockPicker(null)}
+                >
+                  Close
+                </button>
+              </div>
             </div>
-            {unsplash.photos.length === 0 ? (
+            {stockPicker.photos.length === 0 ? (
               <p className="mt-2 text-[11px] text-muted">
-                No photos matched. Change the Unsplash search and try again.
+                No images matched. Adjust your search query and try again.
               </p>
             ) : (
               <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-                {unsplash.photos.map((photo) => (
+                {stockPicker.photos.map((photo) => (
                   <button
                     key={photo.id}
                     type="button"
                     className="relative aspect-square min-h-11 overflow-hidden rounded-md border border-line"
                     title={photo.photographer ?? photo.alt}
-                    onClick={() => void pickUnsplash(target, photo)}
+                    onClick={() => void pickStock(target, stockPicker.source, photo)}
                     disabled={busyKey !== null}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -780,7 +888,7 @@ export function VisualsStudio({
                       className="h-full w-full object-cover"
                     />
                     <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 py-0.5 text-[9px] text-white">
-                      {photo.photographer ?? "Unsplash"}
+                      {photo.photographer ?? stockPicker.source}
                     </span>
                   </button>
                 ))}
@@ -918,8 +1026,8 @@ export function VisualsStudio({
           <p className="text-sm font-semibold">Visuals &amp; illustrations studio</p>
           <p className="mt-1 max-w-[62ch] text-xs leading-5 text-muted">
             One cover and one banner per chapter, each editable on its own. Regenerate cascades
-            across NVIDIA NIM → Cloudflare FLUX → Hugging Face → Pollinations, or pick Unsplash
-            stock or upload your own.
+            across Cloudflare FLUX → Pixabay → Unsplash → Pollinations, or pick from 6 Pixabay
+            photos/illustrations/vectors or Unsplash thumbnails (embedded as base64 in PDFs).
           </p>
         </div>
         <button
