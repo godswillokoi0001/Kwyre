@@ -9,6 +9,7 @@ import type {
   LaunchKit,
   WhopListing,
 } from "@/lib/types";
+import { DeleteProjectButton } from "@/components/DeleteProjectButton";
 import { StatusBadge } from "@/components/StatusBadge";
 import { cn } from "@/lib/cn";
 import { ResearchPanel } from "./ResearchPanel";
@@ -84,12 +85,21 @@ export function EbookStudio({
   return (
     <div className="pb-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Link href="/" className="text-xs font-semibold text-muted hover:text-ink">
+        <Link href="/" className="inline-flex min-h-11 items-center text-xs font-semibold text-muted hover:text-ink">
           ← All projects
         </Link>
-        <span className="text-[11px] text-muted">
-          {storeMode === "local" ? "Local workspace" : "Cloud workspace"}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-muted">
+            {storeMode === "local" ? "Local workspace" : "Cloud workspace"}
+          </span>
+          <DeleteProjectButton
+            id={project.id}
+            title={title}
+            kind="ebook"
+            showLabel
+            redirectTo="/ebooks"
+          />
+        </div>
       </div>
 
       <div className="mt-4 flex flex-wrap items-start justify-between gap-3">

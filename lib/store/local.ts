@@ -190,6 +190,35 @@ export class LocalStore implements WorkspaceStore {
     });
   }
 
+  async deleteProject(userId: string, id: string): Promise<boolean> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const target = data.projects.find((project) => project.id === id && project.userId === userId);
+      if (!target) return false;
+
+      data.projects = data.projects.filter(
+        (project) => !(project.id === id && project.userId === userId),
+      );
+      data.chapters = data.chapters.filter((chapter) => chapter.projectId !== id);
+      data.voiceProfiles = data.voiceProfiles.filter(
+        (profile) => !(profile.projectId === id && profile.userId === userId),
+      );
+      data.launchKits = data.launchKits.filter(
+        (kit) => !(kit.projectId === id && kit.userId === userId),
+      );
+      data.whopListings = data.whopListings.filter(
+        (listing) => !(listing.projectId === id && listing.userId === userId),
+      );
+      data.creators = data.creators.map((creator) =>
+        creator.userId === userId && creator.projectId === id
+          ? { ...creator, projectId: null, updatedAt: new Date().toISOString() }
+          : creator,
+      );
+      await this.write(data);
+      return true;
+    });
+  }
+
   async listChapters(userId: string, projectId: string): Promise<EbookChapter[]> {
     const data = await this.read();
     const project = data.projects.find(
@@ -622,13 +651,26 @@ export class LocalStore implements WorkspaceStore {
     });
   }
 
-  async deleteSideHustle(userId: string, id: string): Promise<void> {
-    await this.serialize(async () => {
+  async deleteSideHustle(userId: string, id: string): Promise<boolean> {
+    return this.serialize(async () => {
       const data = await this.read();
+      const existing = data.sideHustles.find((item) => item.userId === userId && item.id === id);
+      if (!existing) return false;
       data.sideHustles = data.sideHustles.filter(
         (item) => !(item.userId === userId && item.id === id),
       );
+      data.whopListings = data.whopListings.filter(
+        (listing) =>
+          !(
+            listing.userId === userId &&
+            (listing.projectId === id ||
+              (existing.whopListingId &&
+                (listing.whopProductId === existing.whopListingId ||
+                  listing.id === existing.whopListingId)))
+          ),
+      );
       await this.write(data);
+      return true;
     });
   }
 }

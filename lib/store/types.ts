@@ -150,6 +150,7 @@ export interface WorkspaceStore {
   createProject(userId: string, input: CreateProjectInput): Promise<EbookProject>;
   getProject(userId: string, id: string): Promise<EbookProject | null>;
   updateProject(userId: string, id: string, patch: ProjectPatch): Promise<EbookProject>;
+  deleteProject(userId: string, id: string): Promise<boolean>;
   listChapters(userId: string, projectId: string): Promise<EbookChapter[]>;
   replaceChapters(
     userId: string,
@@ -193,5 +194,5 @@ export interface WorkspaceStore {
     id: string,
     patch: SideHustlePatch,
   ): Promise<SideHustleProject>;
-  deleteSideHustle(userId: string, id: string): Promise<void>;
+  deleteSideHustle(userId: string, id: string): Promise<boolean>;
 }

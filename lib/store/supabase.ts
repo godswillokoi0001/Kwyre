@@ -466,6 +466,38 @@ export class SupabaseStore implements WorkspaceStore {
     return rowToProject(data as Row);
   }
 
+  async deleteProject(userId: string, id: string): Promise<boolean> {
+    const existing = await this.getProject(userId, id);
+    if (!existing) return false;
+
+    const { error: leadsError } = await this.client
+      .from("creator_leads")
+      .update({ ebook_project_id: null, updated_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .eq("ebook_project_id", id);
+    if (leadsError) this.fail(leadsError);
+
+    for (const [table, userScoped] of [
+      ["whop_listings", true],
+      ["launch_kits", true],
+      ["creator_voice_profiles", true],
+      ["ebook_chapters", false],
+    ] as const) {
+      const query = this.client.from(table).delete().eq("project_id", id);
+      const { error: childError } = userScoped ? await query.eq("user_id", userId) : await query;
+      if (childError) this.fail(childError);
+    }
+
+    const { data, error } = await this.client
+      .from("ebook_projects")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", userId)
+      .select("id");
+    if (error) this.fail(error);
+    return Array.isArray(data) && data.length > 0;
+  }
+
   async listChapters(userId: string, projectId: string): Promise<EbookChapter[]> {
     const project = await this.getProject(userId, projectId);
     if (!project) return [];
@@ -896,12 +928,26 @@ export class SupabaseStore implements WorkspaceStore {
     return rowToSideHustle(data as Row);
   }
 
-  async deleteSideHustle(userId: string, id: string): Promise<void> {
-    const { error } = await this.client
+  async deleteSideHustle(userId: string, id: string): Promise<boolean> {
+    const existing = await this.getSideHustle(userId, id);
+    if (!existing) return false;
+
+    if (existing.whopListingId) {
+      const { error: whopError } = await this.client
+        .from("whop_listings")
+        .delete()
+        .eq("user_id", userId)
+        .eq("whop_product_id", existing.whopListingId);
+      if (whopError) this.fail(whopError);
+    }
+
+    const { data, error } = await this.client
       .from("side_hustle_projects")
       .delete()
       .eq("user_id", userId)
-      .eq("id", id);
+      .eq("id", id)
+      .select("id");
     if (error) this.fail(error);
+    return Array.isArray(data) && data.length > 0;
   }
 }

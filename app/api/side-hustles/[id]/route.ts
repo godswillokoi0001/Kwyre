@@ -1,4 +1,4 @@
-import { apiViewer, errorResponse, okResponse } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
 import { getStore } from "@/lib/store";
 
 export const runtime = "nodejs";
@@ -23,9 +23,11 @@ export async function DELETE(
   const auth = await apiViewer();
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
-  const store = getStore();
-  const project = await store.getSideHustle(auth.viewer.userId, id);
-  if (!project) return errorResponse("Side hustle project not found.", 404);
-  await store.deleteSideHustle(auth.viewer.userId, id);
-  return okResponse({ deleted: id });
+  try {
+    const deleted = await getStore().deleteSideHustle(auth.viewer.userId, id);
+    if (!deleted) return errorResponse("Side hustle project not found.", 404);
+    return okResponse({ deletedId: id, deleted: id });
+  } catch (error) {
+    return errorResponse(messageOf(error), 500);
+  }
 }
