@@ -1,8 +1,17 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import {
+  buildDesignSpec,
+  designSpecToArtDirection,
+  readDesignSpec,
+} from "@/lib/pdf/archetypes";
 import { buildArtDirection, parseArtDirectionInput } from "@/lib/pdf/artDirection";
 import { getStore } from "@/lib/store";
 import { isVisualStyleId } from "@/lib/visuals/styles";
-import { isThemeId } from "@/lib/types";
+import {
+  isDesignStatus,
+  isEditorialArchetypeId,
+  isThemeId,
+} from "@/lib/types";
 import type { ProjectPatch } from "@/lib/store/types";
 
 export const runtime = "nodejs";
@@ -11,6 +20,12 @@ export const dynamic = "force-dynamic";
 interface PatchBody {
   ideaId?: unknown;
   designTheme?: unknown;
+  designArchetype?: unknown;
+  designSpec?: unknown;
+  designStatus?: unknown;
+  autoLockDesign?: unknown;
+  seed?: unknown;
+  excludeArchetype?: unknown;
   authorName?: unknown;
   artDirection?: unknown;
   visualStyle?: unknown;
@@ -79,9 +94,64 @@ export async function PATCH(
     ]
       .filter(Boolean)
       .join(" ");
-    const artDirection = buildArtDirection(input, topicText || "field guide");
+    const artDirection = buildArtDirection(input, topicText || "editorial guide");
     if (!artDirection) return errorResponse("Unknown palette preset.", 400);
     patch.artDirection = artDirection;
+  }
+
+  if (body.designArchetype !== undefined) {
+    if (!isEditorialArchetypeId(body.designArchetype)) {
+      return errorResponse("Unknown editorial archetype.", 400);
+    }
+    patch.designArchetype = body.designArchetype;
+  }
+
+  if (body.designSpec !== undefined) {
+    const parsedSpec = readDesignSpec(body.designSpec);
+    if (!parsedSpec) return errorResponse("Invalid design specification.", 400);
+    patch.designSpec = parsedSpec;
+    patch.designArchetype = parsedSpec.archetype;
+  }
+
+  if (body.designStatus !== undefined) {
+    if (!isDesignStatus(body.designStatus)) {
+      return errorResponse("Invalid design status.", 400);
+    }
+    patch.designStatus = body.designStatus;
+  }
+
+  if (body.autoLockDesign === true) {
+    const title = project.outline?.title || patch.selectedTopic || project.selectedTopic || "Untitled Edition";
+    const subtitle = project.outline?.subtitle || project.corePromise || "";
+    const niche = patch.selectedTopic ?? project.selectedTopic ?? project.nicheQuery ?? title;
+    const topicText = [title, subtitle, niche].filter(Boolean).join(" ");
+    const seed =
+      typeof body.seed === "number" && Number.isFinite(body.seed)
+        ? Math.max(0, Math.floor(body.seed))
+        : 0;
+    const excludeArchetype = isEditorialArchetypeId(body.excludeArchetype)
+      ? body.excludeArchetype
+      : null;
+    const requestedArchetype = isEditorialArchetypeId(body.designArchetype)
+      ? body.designArchetype
+      : null;
+
+    const spec = buildDesignSpec({
+      topicText,
+      title,
+      subtitle,
+      niche,
+      seed,
+      archetype: requestedArchetype,
+      excludeArchetype,
+    });
+    const art = designSpecToArtDirection(spec, topicText);
+    patch.designSpec = spec;
+    patch.designArchetype = spec.archetype;
+    patch.artDirection = art;
+    if (body.designStatus === undefined) {
+      patch.designStatus = "designing";
+    }
   }
 
   if (Object.keys(patch).length === 0) {

@@ -1,85 +1,77 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type {
-  ArtDirectionInput,
   EbookChapter,
   EbookProject,
+  EditorialArchetypeId,
   VisualAssetSource,
 } from "@/lib/types";
-import { THEMES } from "@/lib/types";
 import {
-  ART_DIRECTION_PRESETS,
-  TOPIC_LABELS,
-  autoArtDirection,
-  contrastReport,
-} from "@/lib/pdf/artDirection";
+  archetypeMeta,
+  buildDesignSpec,
+  shouldAutoStartDesign,
+} from "@/lib/pdf/archetypes";
 import { extractVisualBlocks } from "@/lib/pdf/visualBlocks";
-import {
-  COVER_LAYOUTS,
-  coverLayoutStorageKey,
-  isCoverLayoutId,
-  type CoverLayoutId,
-} from "@/lib/cover/layouts";
-import { cn } from "@/lib/cn";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
 import { apiJson, PanelHeading } from "./shared";
 
-const DESIGN_STAGES: Record<"theme" | "cover" | "visuals", ProgressStage[]> = {
-  theme: [
+const DESIGN_STAGES: Record<"design" | "cover" | "export", ProgressStage[]> = {
+  design: [
     {
-      key: "theme-read",
-      label: "Reading the chosen print theme…",
-      detail: "Loading palette, type, and checklist styling.",
+      key: "lock-direction",
+      label: "Selecting bespoke editorial archetype & palette…",
+      detail: "Matching typography, contrast, and topic eyebrow to your book.",
       expectedSeconds: 3,
     },
     {
-      key: "theme-save",
-      label: "Applying the theme to the live preview…",
-      detail: "Refreshing the print view without losing your chapters.",
+      key: "generate-cover",
+      label: "Generating full-bleed Cloudflare FLUX cover artwork…",
+      detail: "Compressing to print-ready JPEG with crisp live HTML masthead.",
+      expectedSeconds: 12,
+    },
+    {
+      key: "illustrate-chapters",
+      label: "Illustrating chapters & structured visual spreads…",
+      detail: "Weaving FLUX illustrations, selective photography, and data cards.",
+      expectedSeconds: 30,
+    },
+    {
+      key: "finalize-magazine",
+      label: "Assembling multi-layout magazine PDF preview…",
+      detail: "Refreshing live cover and interior spreads.",
       expectedSeconds: 3,
     },
   ],
   cover: [
     {
-      key: "cover-read",
-      label: "Art-directing cover palette & negative space…",
-      detail: "Keeping live HTML typography crisp outside the artwork.",
-      expectedSeconds: 4,
-    },
-    {
       key: "cover-art",
-      label: "Generating bespoke Cloudflare FLUX cover art…",
-      detail: "Compressing to 800×1120 JPEG with clean typographic hardcover fallback.",
+      label: "Regenerating full-bleed cover artwork…",
+      detail: "Using Cloudflare FLUX with stock fallback and sharp compression.",
       expectedSeconds: 12,
     },
     {
-      key: "cover-save",
-      label: "Updating the live 3D cover & print template…",
-      detail: "Zero SVG artwork guaranteed.",
+      key: "cover-refresh",
+      label: "Updating live magazine cover & 3D mockup…",
+      detail: "Keeping your interior spreads and chapters intact.",
       expectedSeconds: 3,
     },
   ],
-  visuals: [
+  export: [
     {
-      key: "visual-plan",
-      label: "Planning 3–5 contextual visual beats per chapter…",
-      detail: "Mixing Cloudflare FLUX bespoke art (~75%) with selective real photos (~25%) and data blocks.",
-      expectedSeconds: 6,
-    },
-    {
-      key: "visual-art",
-      label: "Illustrating cover and chapters sequentially…",
-      detail: "Compressing every visual with sharp and weaving them across subheadings.",
-      expectedSeconds: 35,
-    },
-    {
-      key: "visual-save",
-      label: "Finalizing magazine layout & PDF rhythm…",
-      detail: "Refreshing live print preview.",
-      expectedSeconds: 4,
+      key: "export-build",
+      label: "Rendering your bespoke magazine PDF…",
+      detail: "Packaging cover, varied chapter layouts, tracker, and references.",
+      expectedSeconds: 12,
     },
   ],
 };
@@ -93,8 +85,6 @@ interface Props {
   onNotice: (message: string | null) => void;
   onDone: () => void;
 }
-
-type VisualDensity = "balanced" | "rich";
 
 interface ProviderDiagnostic {
   code: "ok" | "auth_error" | "quota_exceeded" | "no_key" | "partial";
@@ -132,39 +122,17 @@ export function DesignPanel({
   onNotice,
   onDone,
 }: Props) {
-  const [busy, setBusy] = useState<"theme" | "cover" | "visuals" | null>(null);
-  const [paletteBusy, setPaletteBusy] = useState(false);
-  const [authorBusy, setAuthorBusy] = useState(false);
-  const [authorDraft, setAuthorDraft] = useState(project.authorName ?? "");
-  const [previewKey, setPreviewKey] = useState(0);
-  const [density, setDensity] = useState<VisualDensity>("balanced");
+  const [busy, setBusy] = useState<"design" | "cover" | "export" | null>(null);
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
+  const [previewKey, setPreviewKey] = useState(0);
   const [providerDiag, setProviderDiag] = useState<ProviderDiagnostic | null>(null);
-  const [coverLayout, setCoverLayout] = useState<CoverLayoutId>("stripe_press");
   const abortRef = useRef<AbortController | null>(null);
+  const autoStartedForProjectRef = useRef<string | null>(null);
+  const projectRef = useRef(project);
+  const chaptersRef = useRef(chapters);
 
-  useEffect(() => {
-    setAuthorDraft(project.authorName ?? "");
-  }, [project.authorName]);
-
-  useEffect(() => {
-    const saved = window.localStorage.getItem(coverLayoutStorageKey(project.id));
-    if (isCoverLayoutId(saved)) setCoverLayout(saved);
-  }, [project.id]);
-
-  // Summarize autonomous visuals + legacy fallback across chapters
-  const allChapterVisuals = chapters.flatMap((chapter) => chapter.chapterVisuals ?? []);
-  const inlineImageCount =
-    allChapterVisuals.length > 0
-      ? allChapterVisuals.length
-      : chapters.filter((chapter) => chapter.featureImageUrl).length;
-  const fluxCount = allChapterVisuals.filter((item) => item.source === "flux").length;
-  const realPhotoCount = allChapterVisuals.filter((item) => item.kind === "real_photo").length;
-  const visualBlocksCount = chapters.reduce(
-    (sum, chapter) => sum + extractVisualBlocks(chapter.contentMarkdown).blocks.length,
-    0,
-  );
-  const totalBookVisuals = inlineImageCount + visualBlocksCount;
+  projectRef.current = project;
+  chaptersRef.current = chapters;
 
   const topicText = [
     project.outline?.title,
@@ -174,87 +142,226 @@ export function DesignPanel({
   ]
     .filter(Boolean)
     .join(" ");
-  const art = project.artDirection ?? autoArtDirection(topicText);
-  const report = contrastReport(art.palette);
-  const autoMatched = project.artDirection?.mode !== "preset";
 
-  async function chooseTheme(theme: EbookProject["designTheme"]) {
-    if (theme === project.designTheme) return;
-    setBusy("theme");
-    onError(null);
-    try {
-      const data = await apiJson<{ project: EbookProject }>(`/api/ebooks/${project.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ designTheme: theme }),
-      });
-      onProject((previous) => ({ ...previous, designTheme: data.project.designTheme }));
-      setPreviewKey((key) => key + 1);
-    } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(null);
-    }
-  }
+  const activeSpec =
+    project.designSpec ??
+    buildDesignSpec({
+      topicText,
+      title: project.outline?.title,
+      subtitle: project.outline?.subtitle,
+      niche: project.selectedTopic ?? project.nicheQuery,
+      seed: project.artDirection?.seed ?? 0,
+      archetype: project.designArchetype ?? null,
+    });
 
-  async function applyArtDirection(input: ArtDirectionInput) {
-    setPaletteBusy(true);
-    onError(null);
-    try {
-      const data = await apiJson<{ project: EbookProject }>(`/api/ebooks/${project.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ artDirection: input }),
-      });
-      onProject((previous) => ({ ...previous, artDirection: data.project.artDirection }));
-      setPreviewKey((key) => key + 1);
-      onNotice(data.project.artDirection?.note ?? "Palette updated for the print template.");
-    } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setPaletteBusy(false);
-    }
-  }
+  const activeArchetype: EditorialArchetypeId = activeSpec.archetype;
+  const meta = archetypeMeta(activeArchetype);
 
-  function regeneratePalette() {
-    const seed = (project.artDirection?.seed ?? 0) + 1;
-    void applyArtDirection({ mode: "auto", seed });
-  }
+  const allChapterVisuals = chapters.flatMap((chapter) => chapter.chapterVisuals ?? []);
+  const inlineImageCount =
+    allChapterVisuals.length > 0
+      ? allChapterVisuals.length
+      : chapters.filter((chapter) => chapter.featureImageUrl).length;
+  const visualBlocksCount = chapters.reduce(
+    (sum, chapter) => sum + extractVisualBlocks(chapter.contentMarkdown).blocks.length,
+    0,
+  );
+  const totalBookVisuals = (project.coverImageUrl ? 1 : 0) + inlineImageCount + visualBlocksCount;
 
-  async function saveAuthorName() {
-    setAuthorBusy(true);
-    onError(null);
-    try {
-      const data = await apiJson<{ project: EbookProject }>(`/api/ebooks/${project.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ authorName: authorDraft.trim() || null }),
-      });
-      onProject((previous) => ({ ...previous, authorName: data.project.authorName ?? null }));
-      setPreviewKey((key) => key + 1);
-      onNotice(
-        data.project.authorName
-          ? `Footer & cover attribution set to "${data.project.authorName}".`
-          : "Footer attribution reset to the book title.",
-      );
-    } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setAuthorBusy(false);
-    }
-  }
-
-  function stopIllustrationRun() {
+  const stopDesignRun = useCallback(() => {
     abortRef.current?.abort();
-  }
+  }, []);
 
-  async function illustrateCoverOnly() {
+  const runDesignPipeline = useCallback(
+    async (mode: "auto" | "regenerate") => {
+      const currentProject = projectRef.current;
+      const currentChapters = chaptersRef.current;
+      if (!currentProject.outline) return;
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setBusy("design");
+      setProviderDiag(null);
+      onError(null);
+      onNotice(null);
+
+      const orderedChapters = currentChapters
+        .filter((ch) => ch.status === "done" || Boolean(ch.contentMarkdown?.trim()))
+        .sort((a, b) => a.chapterIndex - b.chapterIndex);
+      const totalSteps = orderedChapters.length + 2;
+
+      try {
+        const nextSeed =
+          mode === "regenerate"
+            ? (currentProject.designSpec?.seed ?? currentProject.artDirection?.seed ?? 0) + 1
+            : currentProject.designSpec?.seed ?? currentProject.artDirection?.seed ?? 0;
+        const excludeArchetype =
+          mode === "regenerate"
+            ? currentProject.designSpec?.archetype ?? currentProject.designArchetype ?? null
+            : null;
+
+        // Step 1: Lock bespoke archetype, topic palette, typography & custom eyebrow
+        setProgressLabel(
+          `Step 1/${totalSteps} · Locking editorial archetype & custom palette…`,
+        );
+        const lockRes = await apiJson<{ project: EbookProject }>(
+          `/api/ebooks/${currentProject.id}`,
+          {
+            method: "PATCH",
+            signal: controller.signal,
+            body: JSON.stringify({
+              autoLockDesign: true,
+              seed: nextSeed,
+              excludeArchetype,
+              designStatus: "designing",
+            }),
+          },
+        );
+        const lockedArchetype =
+          lockRes.project.designSpec?.archetype ??
+          lockRes.project.designArchetype ??
+          activeArchetype;
+
+        onProject((previous) => ({
+          ...previous,
+          ...lockRes.project,
+        }));
+        setPreviewKey((key) => key + 1);
+
+        // Step 2: Generate full-bleed cover artwork
+        setProgressLabel(
+          `Step 2/${totalSteps} · Generating full-bleed cover artwork…`,
+        );
+        const coverRes = await apiJson<IllustrateCoverResponse>(
+          `/api/ebooks/${currentProject.id}/illustrate`,
+          {
+            method: "POST",
+            signal: controller.signal,
+            body: JSON.stringify({
+              scope: "cover",
+              archetype: lockedArchetype,
+            }),
+          },
+        );
+        onProject((previous) => ({
+          ...previous,
+          coverImageUrl: coverRes.coverImageUrl || null,
+          coverImageSource: coverRes.coverImageSource,
+          status: coverRes.project.status,
+          designArchetype: coverRes.project.designArchetype ?? lockedArchetype,
+        }));
+        setPreviewKey((key) => key + 1);
+
+        let latestDiag: ProviderDiagnostic | null =
+          coverRes.diagnostic.code === "auth_error" ||
+          coverRes.diagnostic.code === "quota_exceeded"
+            ? coverRes.diagnostic
+            : null;
+
+        // Step 3..N: Illustrate each written chapter sequentially
+        let totalImages = 0;
+        let totalBlocks = 0;
+        for (let i = 0; i < orderedChapters.length; i += 1) {
+          if (controller.signal.aborted) break;
+          const ch = orderedChapters[i];
+          setProgressLabel(
+            `Step ${i + 3}/${totalSteps} · Designing Chapter ${ch.chapterIndex}: ${ch.title}`,
+          );
+          const chRes = await apiJson<IllustrateChapterResponse>(
+            `/api/ebooks/${currentProject.id}/illustrate`,
+            {
+              method: "POST",
+              signal: controller.signal,
+              body: JSON.stringify({
+                scope: "chapter",
+                chapterIndex: ch.chapterIndex,
+                density: "balanced",
+              }),
+            },
+          );
+          totalImages += chRes.counts.images;
+          totalBlocks += chRes.counts.visualBlocks;
+          if (
+            !latestDiag &&
+            (chRes.diagnostic.code === "auth_error" ||
+              chRes.diagnostic.code === "quota_exceeded")
+          ) {
+            latestDiag = chRes.diagnostic;
+          }
+          onChapters((previous) =>
+            previous.map((item) =>
+              item.chapterIndex === ch.chapterIndex ? { ...item, ...chRes.chapter } : item,
+            ),
+          );
+          setPreviewKey((key) => key + 1);
+        }
+
+        // Mark designStatus ready cleanly
+        if (!controller.signal.aborted) {
+          const readyRes = await apiJson<{ project: EbookProject }>(
+            `/api/ebooks/${currentProject.id}`,
+            {
+              method: "PATCH",
+              body: JSON.stringify({ designStatus: "ready" }),
+            },
+          );
+          onProject((previous) => ({
+            ...previous,
+            designStatus: readyRes.project.designStatus ?? "ready",
+          }));
+        }
+
+        if (latestDiag) setProviderDiag(latestDiag);
+        setPreviewKey((key) => key + 1);
+        const lockedMeta = archetypeMeta(lockedArchetype);
+        onNotice(
+          controller.signal.aborted
+            ? "Design run paused. Completed visuals have been saved."
+            : `${lockedMeta.label} ready: cover + ${totalImages} illustrations + ${totalBlocks} visual spreads.`,
+        );
+      } catch (error) {
+        if ((error as { name?: string })?.name === "AbortError") {
+          setPreviewKey((key) => key + 1);
+          onNotice("Design run paused. Completed visuals have been saved.");
+        } else {
+          onError(error instanceof Error ? error.message : String(error));
+        }
+      } finally {
+        abortRef.current = null;
+        setBusy(null);
+        setProgressLabel(null);
+      }
+    },
+    [activeArchetype, onChapters, onError, onNotice, onProject],
+  );
+
+  // Zero-click auto-design on entering the Design tab when book isn't designed yet
+  useEffect(() => {
+    if (autoStartedForProjectRef.current === project.id) return;
+    if (!shouldAutoStartDesign(project, chapters)) return;
+    autoStartedForProjectRef.current = project.id;
+    void runDesignPipeline("auto");
+  }, [chapters, project, runDesignPipeline]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  async function regenerateCoverOnly() {
     setBusy("cover");
-    setProgressLabel("Generating bespoke book cover…");
+    setProgressLabel("Regenerating bespoke cover artwork…");
     setProviderDiag(null);
     onError(null);
     onNotice(null);
     try {
       const data = await apiJson<IllustrateCoverResponse>(`/api/ebooks/${project.id}/illustrate`, {
         method: "POST",
-        body: JSON.stringify({ scope: "cover", coverLayout }),
+        body: JSON.stringify({
+          scope: "cover",
+          archetype: activeArchetype,
+        }),
       });
       onProject((previous) => ({
         ...previous,
@@ -268,8 +375,8 @@ export function DesignPanel({
       setPreviewKey((key) => key + 1);
       onNotice(
         data.coverImageUrl
-          ? "Cover regenerated via Creative Director."
-          : "Clean typographic hardcover applied.",
+          ? `Cover regenerated for ${meta.label}.`
+          : "Clean typographic cover applied.",
       );
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
@@ -279,284 +386,116 @@ export function DesignPanel({
     }
   }
 
-  async function autoIllustrateEntireBook() {
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setBusy("visuals");
-    setProviderDiag(null);
+  async function exportMagazinePdf() {
+    setBusy("export");
+    setProgressLabel("Building your bespoke magazine PDF…");
     onError(null);
     onNotice(null);
-
-    const orderedChapters = chapters
-      .slice()
-      .sort((a, b) => a.chapterIndex - b.chapterIndex);
-
     try {
-      // Step 1: Cover
-      setProgressLabel(`Step 1/${orderedChapters.length + 1} · Illustrating full-bleed cover…`);
-      const coverRes = await apiJson<IllustrateCoverResponse>(`/api/ebooks/${project.id}/illustrate`, {
+      const res = await fetch(`/api/ebooks/${project.id}/export-pdf`, {
         method: "POST",
-        signal: controller.signal,
-        body: JSON.stringify({ scope: "cover", coverLayout }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
       });
-      onProject((previous) => ({
-        ...previous,
-        coverImageUrl: coverRes.coverImageUrl || null,
-        coverImageSource: coverRes.coverImageSource,
-        status: coverRes.project.status,
-      }));
-      let latestDiag: ProviderDiagnostic | null =
-        coverRes.diagnostic.code === "auth_error" || coverRes.diagnostic.code === "quota_exceeded"
-          ? coverRes.diagnostic
-          : null;
-
-      // Step 2..N+1: Sequential Chapter Illustration
-      let totalImages = 0;
-      let totalBlocks = 0;
-      for (let i = 0; i < orderedChapters.length; i += 1) {
-        if (controller.signal.aborted) break;
-        const ch = orderedChapters[i];
-        setProgressLabel(
-          `Step ${i + 2}/${orderedChapters.length + 1} · Illustrating Chapter ${ch.chapterIndex}: ${ch.title}`,
-        );
-        const chRes = await apiJson<IllustrateChapterResponse>(
-          `/api/ebooks/${project.id}/illustrate`,
-          {
-            method: "POST",
-            signal: controller.signal,
-            body: JSON.stringify({
-              scope: "chapter",
-              chapterIndex: ch.chapterIndex,
-              density,
-            }),
-          },
-        );
-        totalImages += chRes.counts.images;
-        totalBlocks += chRes.counts.visualBlocks;
-        if (
-          !latestDiag &&
-          (chRes.diagnostic.code === "auth_error" || chRes.diagnostic.code === "quota_exceeded")
-        ) {
-          latestDiag = chRes.diagnostic;
-        }
-        onChapters((previous) =>
-          previous.map((item) =>
-            item.chapterIndex === ch.chapterIndex ? { ...item, ...chRes.chapter } : item,
-          ),
-        );
+      const type = res.headers.get("content-type") ?? "";
+      if (type.includes("application/pdf")) {
+        const blob = await res.blob();
+        const source = res.headers.get("x-pdf-source") ?? "PDF";
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `${(project.outline?.title || "magazine")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")}.pdf`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 20_000);
+        onNotice(`Magazine PDF downloaded from ${source}.`);
+        return;
       }
 
-      if (latestDiag) setProviderDiag(latestDiag);
-      setPreviewKey((key) => key + 1);
-      onNotice(
-        controller.signal.aborted
-          ? "Illustration run stopped cleanly after completing finished chapters."
-          : `Entire book illustrated: cover + ${totalImages} chapter visuals + ${totalBlocks} structured visual blocks.`,
-      );
+      const raw = await res.text();
+      const data = raw
+        ? (JSON.parse(raw) as {
+            ok?: boolean;
+            error?: string;
+            badge?: string;
+            note?: string;
+            previewUrl?: string;
+          })
+        : {};
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error ?? `PDF export failed (${res.status}).`);
+      }
+      onNotice(`${data.badge ?? "Print view"}: ${data.note ?? "Choose Save as PDF."}`);
+      if (data.previewUrl) window.open(data.previewUrl, "_blank", "noopener,noreferrer");
     } catch (error) {
-      if ((error as { name?: string })?.name === "AbortError") {
-        setPreviewKey((key) => key + 1);
-        onNotice("Illustration run paused. Completed visuals have been saved.");
-      } else {
-        onError(error instanceof Error ? error.message : String(error));
-      }
+      onError(error instanceof Error ? error.message : String(error));
     } finally {
-      abortRef.current = null;
       setBusy(null);
       setProgressLabel(null);
     }
   }
-
-  function chooseCoverLayout(layout: CoverLayoutId) {
-    setCoverLayout(layout);
-    window.localStorage.setItem(coverLayoutStorageKey(project.id), layout);
-    setPreviewKey((key) => key + 1);
-  }
-
-  const coverPreviewUrl = `/api/ebooks/${project.id}/cover-preview?layout=${coverLayout}&v=${previewKey}`;
-  const bookPreviewUrl = `/api/ebooks/${project.id}/preview-html?layout=${coverLayout}&v=${previewKey}`;
 
   if (!project.outline) {
     return (
       <section>
         <PanelHeading
           eyebrow="Step 4 · Design"
-          title="Design comes after the blueprint."
-          description="The cover needs a title and subtitle, so generate the chapter plan first."
+          title="Design begins once your blueprint is ready."
+          description="Generate your chapter plan in Step 3 so the Autonomous Creative Director can build your magazine layout and cover."
         />
         <p className="mt-5 rounded-lg border border-dashed border-line px-4 py-5 text-sm text-muted">
-          Open Step 2 and generate the chapter blueprint.
+          Open Step 3 and generate the chapter blueprint first.
         </p>
       </section>
     );
   }
 
+  const writtenCount = chapters.filter(
+    (ch) => ch.status === "done" || Boolean(ch.contentMarkdown?.trim()),
+  ).length;
+  const coverPreviewUrl = `/api/ebooks/${project.id}/cover-preview?archetype=${activeArchetype}&v=${previewKey}`;
+  const bookPreviewUrl = `/api/ebooks/${project.id}/preview-html?archetype=${activeArchetype}&v=${previewKey}`;
+
   return (
     <section>
       <PanelHeading
-        eyebrow="Step 4 · Design"
-        title="Art-directed like a magazine, printed like a field guide."
-        description="Autonomous Creative Director places 3–5 contextual visuals per chapter (Cloudflare FLUX artwork + selective real photos + HTML/CSS data blocks) alongside clean hardcover typography — zero SVG clip-art."
+        eyebrow="Step 4 · Magazine Design Studio"
+        title="Bespoke editorial direction, built automatically."
+        description="Every book receives a topic-matched editorial archetype, full-bleed FLUX cover art, varied chapter layouts, and magazine spreads — zero manual tweaking required."
       />
 
       <LiveActionLoader
         title={
-          busy === "theme"
-            ? "Applying your print theme"
-            : busy === "visuals"
-              ? progressLabel || "Auto-illustrating entire book"
-              : "Regenerating your cover"
+          busy === "design"
+            ? progressLabel || "Designing your magazine edition"
+            : busy === "cover"
+              ? "Regenerating full-bleed cover artwork"
+              : "Exporting magazine PDF"
         }
-        stages={busy ? DESIGN_STAGES[busy] : DESIGN_STAGES.cover}
+        stages={busy ? DESIGN_STAGES[busy] : DESIGN_STAGES.design}
         isRunning={busy !== null}
+        onCancel={busy === "design" ? stopDesignRun : undefined}
       />
 
-      <div className="mt-5 grid gap-2.5 sm:grid-cols-3">
-        {THEMES.map((theme) => (
-          <button
-            key={theme.id}
-            type="button"
-            onClick={() => void chooseTheme(theme.id)}
-            disabled={busy !== null}
-            aria-pressed={project.designTheme === theme.id}
-            className={cn(
-              "card flex flex-col items-start gap-2 p-4 text-left transition-colors",
-              project.designTheme === theme.id
-                ? "border-accent/60 ring-1 ring-accent/20"
-                : "hover:border-[#C9C4BA]",
-            )}
-          >
-            <span className="flex gap-1">
-              {theme.swatch.map((color) => (
-                <span
-                  key={color}
-                  className="h-5 w-5 rounded-sm border border-black/5"
-                  style={{ backgroundColor: color }}
-                />
-              ))}
-            </span>
-            <span className="text-sm font-semibold">{theme.label}</span>
-            <span className="text-xs leading-5 text-muted">{theme.blurb}</span>
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-accent">
-              {project.designTheme === theme.id ? "Active theme" : "Use theme"}
-            </span>
-          </button>
-        ))}
-      </div>
-
-      <div className="card mt-4 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold">Color &amp; type engine</p>
-            <p className="mt-1 max-w-[62ch] text-xs leading-5 text-muted">
-              {art.note} Ink, muted, and accent text are each checked to WCAG AA (4.5:1) on paper
-              before anything reaches the PDF.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center rounded-full border border-[#BFDCCF] bg-accentSoft px-2.5 py-1 text-[11px] font-semibold text-accent">
-              {autoMatched ? "Auto-matched to topic" : "Curated preset"}
-            </span>
-            <button
-              type="button"
-              className="btn-secondary btn-sm"
-              onClick={regeneratePalette}
-              disabled={paletteBusy || busy !== null}
-            >
-              {paletteBusy ? "Regenerating…" : "Regenerate palette"}
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
-          <span className="flex gap-1" aria-hidden="true">
-            {(["paper", "ink", "accent", "soft"] as const).map((key) => (
-              <span
-                key={key}
-                className="h-6 w-6 rounded-sm border border-black/5"
-                style={{ backgroundColor: art.palette[key] }}
-              />
-            ))}
-          </span>
-          <span className="text-[11px] leading-4 text-muted">
-            {TOPIC_LABELS[art.topic]} · {art.displayFont} + {art.bodyFont} · ink {report.inkOnPaper}
-            :1 · accent {report.accentOnPaper}:1
-          </span>
-        </div>
-
-        <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-          {ART_DIRECTION_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => void applyArtDirection({ mode: "preset", presetId: preset.id })}
-              disabled={paletteBusy || busy !== null}
-              aria-pressed={art.presetId === preset.id}
-              className={cn(
-                "rounded-lg border p-3 text-left transition-colors",
-                art.presetId === preset.id
-                  ? "border-accent/60 bg-accentSoft ring-1 ring-accent/20"
-                  : "border-line hover:border-[#C9C4BA]",
-              )}
-            >
-              <span className="flex gap-1" aria-hidden="true">
-                {(["paper", "ink", "accent", "soft"] as const).map((key) => (
-                  <span
-                    key={key}
-                    className="h-4 w-4 rounded-sm border border-black/5"
-                    style={{ backgroundColor: preset.palette[key] }}
-                  />
-                ))}
-              </span>
-              <span className="mt-1.5 block text-xs font-semibold">{preset.label}</span>
-              <span className="mt-0.5 block text-[11px] leading-4 text-muted">{preset.blurb}</span>
-              <span className="mt-1 block text-[10px] font-semibold uppercase tracking-wide text-accent">
-                {art.presetId === preset.id ? "Active palette" : "Use palette"}
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="card mt-4 p-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <label className="min-w-[220px] flex-1 text-xs font-medium text-muted">
-            Author / Brand Name (cover &amp; PDF footer)
-            <input
-              type="text"
-              maxLength={80}
-              className="input mt-1"
-              value={authorDraft}
-              onChange={(event) => setAuthorDraft(event.target.value)}
-              placeholder={`Leave blank to use "${project.outline.title}"`}
-            />
-          </label>
-          <button
-            type="button"
-            className="btn-secondary btn-sm min-h-11"
-            onClick={() => void saveAuthorName()}
-            disabled={authorBusy || busy !== null}
-          >
-            {authorBusy ? "Saving…" : "Save Author / Brand"}
-          </button>
-        </div>
-      </div>
-
-      <div className="card mt-4 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+      {/* Single-focus Creative Direction bar */}
+      <div className="card mt-5 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold">Autonomous Visual Direction</p>
-            <p className="mt-1 max-w-[64ch] text-xs leading-5 text-muted">
-              Cloudflare Workers AI generates bespoke editorial illustrations matched to your palette,
-              mixed selectively with real photography and print-ready HTML/CSS data blocks across
-              every chapter.
-            </p>
-            <p className="mt-2 text-xs font-medium text-ink">
-              {project.coverImageUrl ? "Cover" : "Typographic cover"} + {totalBookVisuals} visual
-              {totalBookVisuals === 1 ? "" : "s"} ready · {fluxCount} Cloudflare FLUX illustration
-              {fluxCount === 1 ? "" : "s"} · {realPhotoCount} real photo
-              {realPhotoCount === 1 ? "" : "s"} · {visualBlocksCount} visual block
-              {visualBlocksCount === 1 ? "" : "s"}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center rounded-full border border-[#BFDCCF] bg-accentSoft px-3 py-1 text-xs font-semibold text-accent">
+                {meta.label} · Auto-Matched Palette · {totalBookVisuals} visual
+                {totalBookVisuals === 1 ? "" : "s"} ready
+              </span>
+              <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
+                {activeSpec.eyebrow}
+              </span>
+            </div>
+            <p className="mt-2 text-xs leading-5 text-muted">
+              {meta.feel} · {activeSpec.displayFont} + {activeSpec.bodyFont} · {meta.description}
             </p>
             {progressLabel ? (
               <p className="mt-1.5 text-xs font-semibold text-accent">{progressLabel}</p>
@@ -564,65 +503,31 @@ export function DesignPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-line bg-[#F7F5F1] p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setDensity("balanced")}
-                disabled={busy !== null}
-                aria-pressed={density === "balanced"}
-                className={cn(
-                  "rounded-md px-2.5 py-1 font-medium transition-colors",
-                  density === "balanced" ? "bg-white text-ink shadow-sm" : "text-muted",
-                )}
-              >
-                Balanced · 3/ch
-              </button>
-              <button
-                type="button"
-                onClick={() => setDensity("rich")}
-                disabled={busy !== null}
-                aria-pressed={density === "rich"}
-                className={cn(
-                  "rounded-md px-2.5 py-1 font-medium transition-colors",
-                  density === "rich" ? "bg-white text-ink shadow-sm" : "text-muted",
-                )}
-              >
-                Rich · 4–5/ch
-              </button>
-            </div>
             <button
               type="button"
-              className="btn-primary btn-sm"
-              onClick={() => void autoIllustrateEntireBook()}
-              disabled={busy !== null || chapters.length === 0}
+              className="btn-primary"
+              onClick={() => void runDesignPipeline("regenerate")}
+              disabled={busy !== null}
             >
-              {busy === "visuals" ? "Illustrating…" : "Auto-Illustrate Entire Book"}
+              {busy === "design" ? "Designing…" : "Regenerate Design"}
             </button>
             <button
               type="button"
               className="btn-secondary btn-sm"
-              onClick={() => void illustrateCoverOnly()}
+              onClick={() => void regenerateCoverOnly()}
               disabled={busy !== null}
             >
               {busy === "cover" ? "Regenerating…" : "Regenerate Cover Only"}
             </button>
-            {busy === "visuals" ? (
+            {busy === "design" ? (
               <button
                 type="button"
                 className="btn-secondary btn-sm"
-                onClick={stopIllustrationRun}
+                onClick={stopDesignRun}
               >
                 Stop
               </button>
             ) : null}
-            <button
-              type="button"
-              className="btn-secondary btn-sm"
-              onClick={() => setPreviewKey((key) => key + 1)}
-              disabled={busy !== null}
-            >
-              Refresh preview
-            </button>
           </div>
         </div>
 
@@ -639,127 +544,93 @@ export function DesignPanel({
         ) : null}
       </div>
 
-      <div className="card mt-4 p-4">
-        <div>
-          <p className="text-sm font-semibold">Cover Studio</p>
-          <p className="mt-1 text-xs leading-5 text-muted">
-            Choose a publication-ready composition. Artwork stays text-free; titles and supporting
-            copy remain sharp, selectable HTML.
-          </p>
-        </div>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          {COVER_LAYOUTS.map((layout) => (
-            <button
-              key={layout.id}
-              type="button"
-              onClick={() => chooseCoverLayout(layout.id)}
-              aria-pressed={coverLayout === layout.id}
-              className={cn(
-                "rounded-lg border p-3 text-left transition-colors",
-                coverLayout === layout.id
-                  ? "border-accent/60 bg-accentSoft ring-1 ring-accent/20"
-                  : "border-line hover:border-[#C9C4BA]",
-              )}
-            >
-              <span className="block text-xs font-semibold">{layout.label}</span>
-              <span className="mt-1 block text-[11px] leading-4 text-muted">
-                {layout.description}
-              </span>
-            </button>
-          ))}
-        </div>
-        <div className="mt-5 flex flex-wrap items-center gap-8">
-          <figure className="flex items-end gap-3">
-            <div className="relative w-[176px] shrink-0 [perspective:900px]">
-              <div className="h-[236px] overflow-hidden border-l-[5px] border-[#493D30] bg-[#F7F5F1] shadow-xl [transform:rotateY(-12deg)]">
-                <iframe
-                  key={`mockup-${previewKey}`}
-                  title={`${COVER_LAYOUTS.find((item) => item.id === coverLayout)?.label} 3D cover mockup`}
-                  src={coverPreviewUrl}
-                  className="h-full w-full border-0"
-                  tabIndex={-1}
-                />
+      {/* Live multi-page magazine preview (cover spread + full interior magazine spreads) */}
+      <div className="mt-5 grid gap-4 lg:grid-cols-[260px_1fr]">
+        <div className="card flex flex-col justify-between p-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
+              Cover &amp; Store Thumbnail
+            </p>
+            <div className="mt-4 flex flex-col items-center gap-4">
+              <div className="relative w-[176px] shrink-0 [perspective:900px]">
+                <div className="h-[244px] overflow-hidden border-l-[5px] border-[#26231E] bg-[#141518] shadow-xl [transform:rotateY(-10deg)]">
+                  <iframe
+                    key={`mockup-${previewKey}`}
+                    title={`${meta.label} 3D cover mockup`}
+                    src={coverPreviewUrl}
+                    className="h-full w-full border-0"
+                    tabIndex={-1}
+                  />
+                </div>
+                <span className="absolute right-[-4px] top-1 h-[240px] w-1 bg-[#D7D1C8]" />
               </div>
-              <span className="absolute right-[-4px] top-1 h-[232px] w-1 bg-[#D7D1C8]" />
+
+              <div className="flex items-center gap-3 self-start">
+                <div className="h-24 w-[70px] shrink-0 overflow-hidden rounded-sm border border-line bg-white shadow-card">
+                  <iframe
+                    key={`thumbnail-${previewKey}`}
+                    title="Store thumbnail preview"
+                    src={coverPreviewUrl}
+                    className="h-full w-full border-0"
+                    tabIndex={-1}
+                  />
+                </div>
+                <div className="text-xs leading-5 text-muted">
+                  <p className="font-semibold text-ink">{meta.label}</p>
+                  <p>Whop / Gumroad thumbnail scale check</p>
+                  <a
+                    href={coverPreviewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-1 inline-block font-semibold text-accent underline decoration-accent/40"
+                  >
+                    Open full cover ↗
+                  </a>
+                </div>
+              </div>
             </div>
-            <figcaption className="max-w-[150px] text-xs leading-5 text-muted">
-              CSS 3D book mockup
-            </figcaption>
-          </figure>
-          <figure className="flex items-end gap-3">
-            <div className="h-28 w-[84px] overflow-hidden rounded-sm border border-line bg-white shadow-card">
-              <iframe
-                key={`thumbnail-${previewKey}`}
-                title="Cover thumbnail preview"
-                src={coverPreviewUrl}
-                className="h-full w-full border-0"
-                tabIndex={-1}
-              />
-            </div>
-            <figcaption className="max-w-[140px] text-xs leading-5 text-muted">
-              Whop store thumbnail preview · {COVER_LAYOUTS.find((item) => item.id === coverLayout)?.label}
-            </figcaption>
-          </figure>
-          <a
-            href={coverPreviewUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs font-semibold text-accent underline decoration-accent/40"
-          >
-            Open full-page cover ↗
-          </a>
+          </div>
+
+          <div className="mt-5 border-t border-line pt-4">
+            <button
+              type="button"
+              className="btn-primary w-full"
+              onClick={() => void exportMagazinePdf()}
+              disabled={busy !== null || writtenCount === 0}
+            >
+              {busy === "export" ? "Building PDF…" : "Export Magazine PDF"}
+            </button>
+            <button
+              type="button"
+              className="mt-2 w-full text-center text-xs font-semibold text-muted hover:text-ink"
+              onClick={onDone}
+            >
+              Open Export &amp; Print options →
+            </button>
+          </div>
         </div>
-        <div className="mt-4 overflow-hidden rounded-lg border border-line bg-[#E8E5DF]">
+
+        <div className="overflow-hidden rounded-card border border-line bg-white">
+          <div className="flex items-center justify-between border-b border-line bg-[#F7F5F1] px-3.5 py-2.5">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+              Live Magazine Spreads · Cover + {writtenCount} Chapter{writtenCount === 1 ? "" : "s"}
+            </span>
+            <a
+              href={bookPreviewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] font-semibold text-accent underline decoration-accent/40"
+            >
+              Open full magazine ↗
+            </a>
+          </div>
           <iframe
-            key={`full-cover-${previewKey}`}
-            title="Full-page cover preview"
-            src={coverPreviewUrl}
-            className="h-[560px] w-full border-0"
+            key={`book-${previewKey}`}
+            title="Live magazine preview"
+            src={bookPreviewUrl}
+            className="h-[680px] w-full bg-white"
           />
         </div>
-      </div>
-
-      {project.coverImageUrl ? (
-        <div className="mt-4 flex items-start gap-4">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={project.coverImageUrl}
-            alt="Generated cover artwork"
-            className="w-24 rounded-md border border-line sm:w-32"
-          />
-          <p className="text-xs leading-5 text-muted">
-            The cover artwork is stored on the project. Title, subtitle, and promise are always
-            rendered as live HTML typography, so nothing is garbled inside the image.
-          </p>
-        </div>
-      ) : null}
-
-      <div className="mt-5 overflow-hidden rounded-card border border-line bg-white">
-        <div className="flex items-center justify-between border-b border-line bg-[#F7F5F1] px-3 py-2">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-            Live print preview
-          </span>
-          <a
-            href={`/api/ebooks/${project.id}/preview-html`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[11px] font-semibold text-accent underline decoration-accent/40"
-          >
-            Open full page ↗
-          </a>
-        </div>
-        <iframe
-          key={previewKey}
-          title="Ebook print preview"
-          src={bookPreviewUrl}
-          className="h-[620px] w-full bg-white"
-        />
-      </div>
-
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" className="btn-primary" onClick={onDone}>
-          Continue to export →
-        </button>
       </div>
     </section>
   );

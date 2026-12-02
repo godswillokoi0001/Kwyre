@@ -1,4 +1,4 @@
-import type { EbookChapter, EbookProject } from "@/lib/types";
+import type { EbookChapter, EbookProject, EditorialArchetypeId } from "@/lib/types";
 import { getCloudflareCredential } from "@/lib/settings";
 import { slugify } from "@/lib/text";
 import { getStore } from "@/lib/store";
@@ -6,6 +6,7 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { renderPdfWithCloudflare } from "./browserRender";
 import { renderEbookHtml, type RenderChapter } from "./ebookTemplate";
 import { autoArtDirection } from "./artDirection";
+import { buildDesignSpec, designSpecToArtDirection } from "./archetypes";
 import type { CoverLayoutId } from "@/lib/cover/layouts";
 
 export function toRenderChapters(chapters: EbookChapter[]): RenderChapter[] {
@@ -34,28 +35,53 @@ export function buildProjectHtml(
     preview?: { badge: string; note?: string } | null;
     autoPrint?: boolean;
     coverLayout?: CoverLayoutId;
+    archetype?: EditorialArchetypeId | null;
   } = {},
 ): string {
   const outline = project.outline;
-  // Default is Auto-Matched to Topic: a stored palette wins, otherwise the
-  // topic matcher picks a WCAG-checked palette and Google font pair.
+  const title = outline?.title || project.selectedTopic || "Untitled Edition";
+  const subtitle =
+    outline?.subtitle ||
+    project.corePromise ||
+    "Structured for rapid comprehension and immediate real-world execution.";
+  const niche = project.selectedTopic || project.nicheQuery || title;
+  const topicText = [title, subtitle, project.selectedTopic, project.nicheQuery]
+    .filter(Boolean)
+    .join(" ");
+
+  const effectiveArchetype =
+    options.archetype ??
+    project.designSpec?.archetype ??
+    project.designArchetype ??
+    null;
+
+  const designSpec =
+    project.designSpec && (!options.archetype || project.designSpec.archetype === options.archetype)
+      ? project.designSpec
+      : buildDesignSpec({
+          topicText,
+          title,
+          subtitle,
+          niche,
+          seed: project.artDirection?.seed ?? 0,
+          archetype: effectiveArchetype,
+        });
+
   const artDirection =
     project.artDirection ??
-    autoArtDirection(
-      [outline?.title, outline?.subtitle, project.selectedTopic, project.nicheQuery]
-        .filter(Boolean)
-        .join(" "),
-    );
+    designSpecToArtDirection(designSpec, topicText) ??
+    autoArtDirection(topicText);
+
   return renderEbookHtml({
-    title: outline?.title || project.selectedTopic || "Untitled Field Guide",
-    subtitle:
-      outline?.subtitle ||
-      project.corePromise ||
-      "A practical, step-by-step guide built for immediate execution.",
+    title,
+    subtitle,
     authorName: project.authorName ?? undefined,
     targetBuyer: project.targetBuyer ?? outline?.target_buyer ?? undefined,
     corePromise: project.corePromise ?? outline?.core_promise ?? undefined,
+    niche,
     theme: project.designTheme,
+    archetype: designSpec.archetype,
+    designSpec,
     artDirection,
     coverImageUrl: project.coverImageUrl,
     coverLayout: options.coverLayout,

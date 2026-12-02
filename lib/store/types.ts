@@ -7,10 +7,13 @@ import type {
   CreatorPitch,
   CreatorPlatform,
   CreatorVoiceProfile,
+  DesignSpec,
+  DesignStatus,
   EbookChapter,
   EbookOutline,
   EbookProject,
   EbookStatus,
+  EditorialArchetypeId,
   ExecutionLog,
   ExecutionLogInput,
   LaunchKit,
@@ -42,6 +45,9 @@ export interface ProjectPatch {
   research?: ResearchPayload | null;
   outline?: EbookOutline | null;
   designTheme?: ThemeId;
+  designArchetype?: EditorialArchetypeId | null;
+  designSpec?: DesignSpec | null;
+  designStatus?: DesignStatus;
   authorName?: string | null;
   artDirection?: ArtDirection | null;
   visualStyle?: VisualStyleId;

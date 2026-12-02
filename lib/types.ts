@@ -9,6 +9,25 @@ export type EbookStatus =
 
 export type ThemeId = "editorial_serif" | "modern_minimal" | "bold_playbook";
 
+export type EditorialArchetypeId =
+  | "glossy_magazine"
+  | "modern_playbook"
+  | "editorial_monograph"
+  | "bold_bestseller"
+  | "visual_zine";
+
+export type DesignStatus = "idle" | "designing" | "ready" | "error";
+
+export interface DesignSpec {
+  archetype: EditorialArchetypeId;
+  eyebrow: string;
+  palette: ArtPalette;
+  displayFont: string;
+  bodyFont: string;
+  seed: number;
+  note: string;
+}
+
 export type VisualStyleId = "editorial_illustration" | "editorial_photo" | "minimal_object";
 
 export type VisualAssetSource =
@@ -199,6 +218,9 @@ export interface EbookProject {
   research: ResearchPayload | null;
   outline: EbookOutline | null;
   designTheme: ThemeId;
+  designArchetype?: EditorialArchetypeId | null;
+  designSpec?: DesignSpec | null;
+  designStatus?: DesignStatus;
   authorName?: string | null;
   artDirection: ArtDirection | null;
   visualStyle: VisualStyleId;
@@ -505,4 +527,23 @@ export const THEMES: {
 
 export function isThemeId(value: unknown): value is ThemeId {
   return THEMES.some((theme) => theme.id === value);
+}
+
+export const EDITORIAL_ARCHETYPE_IDS: readonly EditorialArchetypeId[] = [
+  "glossy_magazine",
+  "modern_playbook",
+  "editorial_monograph",
+  "bold_bestseller",
+  "visual_zine",
+];
+
+export function isEditorialArchetypeId(value: unknown): value is EditorialArchetypeId {
+  return (
+    typeof value === "string" &&
+    (EDITORIAL_ARCHETYPE_IDS as readonly string[]).includes(value)
+  );
+}
+
+export function isDesignStatus(value: unknown): value is DesignStatus {
+  return value === "idle" || value === "designing" || value === "ready" || value === "error";
 }

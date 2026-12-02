@@ -4,6 +4,7 @@ import { buildProjectHtml } from "@/lib/pdf/export";
 import { getCloudflareCredential } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
+import { isEditorialArchetypeId } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,8 +24,10 @@ export async function GET(
 
     const chapters = await store.listChapters(auth.viewer.userId, id);
     const cloudflare = await getCloudflareCredential(auth.viewer.userId);
-    const autoPrint = new URL(request.url).searchParams.get("print") === "1";
-    const requestedLayout = new URL(request.url).searchParams.get("layout");
+    const url = new URL(request.url);
+    const autoPrint = url.searchParams.get("print") === "1";
+    const requestedLayout = url.searchParams.get("layout");
+    const requestedArchetype = url.searchParams.get("archetype");
 
     const html = buildProjectHtml(project, chapters, {
       preview: {
@@ -35,6 +38,7 @@ export async function GET(
       },
       autoPrint,
       coverLayout: isCoverLayoutId(requestedLayout) ? requestedLayout : undefined,
+      archetype: isEditorialArchetypeId(requestedArchetype) ? requestedArchetype : undefined,
     });
 
     return new NextResponse(html, {

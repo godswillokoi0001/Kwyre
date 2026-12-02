@@ -6,6 +6,7 @@ import {
   illustrateCover,
   type VisualDensity,
 } from "@/lib/media/creativeDirector";
+import { isEditorialArchetypeId } from "@/lib/types";
 import { getGatewayKeys, getImagePoolCredentials } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 
@@ -26,6 +27,7 @@ export async function POST(
     chapterIndex?: unknown;
     density?: unknown;
     coverLayout?: unknown;
+    archetype?: unknown;
   };
   try {
     body = (await request.json()) as typeof body;
@@ -56,6 +58,7 @@ export async function POST(
         project,
         credentials,
         layout: isCoverLayoutId(body.coverLayout) ? body.coverLayout : undefined,
+        archetype: isEditorialArchetypeId(body.archetype) ? body.archetype : undefined,
       });
 
       const status = project.status === "ready" ? "ready" : "designed";
@@ -63,6 +66,9 @@ export async function POST(
         coverImageUrl: coverResult.coverImageUrl || null,
         coverImageSource: coverResult.coverImageUrl ? coverResult.coverImageSource : null,
         coverImagePrompt: coverResult.coverImagePrompt,
+        ...(isEditorialArchetypeId(body.archetype)
+          ? { designArchetype: body.archetype }
+          : {}),
         status,
       });
 

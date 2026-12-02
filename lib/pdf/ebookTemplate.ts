@@ -1,4 +1,11 @@
-import type { ArtDirection, ChapterVisualItem, Citation, ThemeId } from "@/lib/types";
+import type {
+  ArtDirection,
+  ChapterVisualItem,
+  Citation,
+  DesignSpec,
+  EditorialArchetypeId,
+  ThemeId,
+} from "@/lib/types";
 import { countWords, truncate } from "@/lib/text";
 import { renderCoverMarkup, type CoverLayoutId } from "@/lib/cover/layouts";
 import {
@@ -6,6 +13,11 @@ import {
   sanitizeChapterProse,
 } from "@/lib/ebooks/sanitizeChapter";
 import { isRealSourceUrl } from "@/lib/search/webSearch";
+import {
+  archetypeMeta,
+  generateTopicEyebrow,
+  selectArchetypeForTopic,
+} from "./archetypes";
 import { extractVisualBlocks, renderVisualBlocks, type VisualBlock } from "./visualBlocks";
 import {
   escapeAttribute,
@@ -40,7 +52,10 @@ export interface RenderEbookInput {
   authorName?: string | null;
   targetBuyer?: string;
   corePromise?: string;
+  niche?: string;
   theme: ThemeId;
+  archetype?: EditorialArchetypeId | null;
+  designSpec?: DesignSpec | null;
   artDirection?: ArtDirection | null;
   badge?: string;
   coverImageUrl?: string | null;
@@ -66,6 +81,32 @@ function resolvePublicationYear(generatedAt?: string): number {
   return new Date().getFullYear();
 }
 
+function resolveEffectiveArchetype(input: RenderEbookInput): EditorialArchetypeId {
+  if (input.designSpec?.archetype) return input.designSpec.archetype;
+  if (input.archetype) return input.archetype;
+  const topicText = [input.title, input.subtitle, input.niche, input.targetBuyer]
+    .filter(Boolean)
+    .join(" ");
+  return selectArchetypeForTopic(topicText);
+}
+
+function resolveEyebrow(input: RenderEbookInput, archetype: EditorialArchetypeId): string {
+  const fromSpec = input.designSpec?.eyebrow?.trim();
+  if (fromSpec && !/^(independent edition|practical field guide)$/i.test(fromSpec)) {
+    return fromSpec;
+  }
+  const fromBadge = input.badge?.trim();
+  if (fromBadge && !/^(independent edition|practical field guide)$/i.test(fromBadge)) {
+    return fromBadge;
+  }
+  return generateTopicEyebrow({
+    title: input.title,
+    subtitle: input.subtitle,
+    niche: input.niche,
+    archetype,
+  });
+}
+
 function collectSources(
   chapters: RenderChapter[],
   extra: { label: string; url: string }[],
@@ -83,22 +124,29 @@ function collectSources(
 
 function renderCover(
   input: RenderEbookInput,
+  archetype: EditorialArchetypeId,
+  eyebrow: string,
   chapterCount: number,
   totalWords: number,
   year: number,
 ): string {
   const image = sanitizeImageSrc(input.coverImageUrl ?? "");
+  // Preserve explicit legacy coverLayout when caller did not ask for an archetype
+  const useArchetype = Boolean(input.designSpec?.archetype || input.archetype || !input.coverLayout);
   return renderCoverMarkup({
     title: input.title,
     subtitle: input.subtitle,
     authorName: input.authorName,
     theme: input.theme,
+    archetype: useArchetype ? archetype : undefined,
+    eyebrow,
+    niche: input.niche,
     imageUrl: image,
     targetBuyer: input.targetBuyer,
     corePromise: input.corePromise,
     chapterCount,
     totalWords,
-    badge: input.badge,
+    badge: eyebrow,
     layout: input.coverLayout,
     year,
   });
@@ -106,40 +154,42 @@ function renderCover(
 
 function renderFrontmatter(
   input: RenderEbookInput,
+  archetype: EditorialArchetypeId,
+  eyebrow: string,
   chapterCount: number,
   totalWords: number,
   sourceCount: number,
-  year: number,
 ): string {
   const footerLabel = input.authorName?.trim() || input.title;
-  return `<section class="frontmatter">
+  const meta = archetypeMeta(archetype);
+  return `<section class="frontmatter frontmatter-${archetype}">
     <span class="book-footer" aria-hidden="true">${escapeHtml(footerLabel)}</span>
-    <p class="kicker">How to Use This Guide</p>
+    <p class="kicker">${escapeHtml(eyebrow)}</p>
     <h2>${escapeHtml(input.title)}</h2>
     <p class="frontmatter-deck">${escapeHtml(
       input.corePromise ||
         input.subtitle ||
-        "A practical, step-by-step field manual built for immediate execution.",
+        "Structured for rapid comprehension and immediate real-world execution.",
     )}</p>
     <div class="howto-grid">
       <div class="howto-step">
-        <b>1. Read with a working notebook open.</b>
-        <p>Each chapter focuses on one concrete shift. Complete the action checklist before moving to the next section.</p>
+        <b>01 · Focus on one shift per chapter.</b>
+        <p>Each chapter isolates a single operating mechanism. Complete the action checklist before moving ahead.</p>
       </div>
       <div class="howto-step">
-        <b>2. Use the 14-day execution tracker.</b>
-        <p>Commit to one focused milestone per day at the back of the book to turn ideas into measurable output.</p>
+        <b>02 · Execute the 14-day sprint.</b>
+        <p>Use the printable tracker at the back of this issue to turn frameworks into daily measurable output.</p>
       </div>
       <div class="howto-step">
-        <b>3. Adapt the scripts to your own voice.</b>
-        <p>Tailor the message templates, benchmarks, and cited references to match your offer and market.</p>
+        <b>03 · Adapt to your operating reality.</b>
+        <p>Customize the templates, visual benchmarks, and cited references to match your own voice and market.</p>
       </div>
     </div>
     <div class="frontmatter-meta">
+      <span>${escapeHtml(meta.label)}</span>
       <span>${chapterCount} chapters</span>
       <span>${totalWords.toLocaleString("en-US")} words</span>
-      ${sourceCount > 0 ? `<span>${sourceCount} references</span>` : ""}
-      <span>${year} Edition</span>
+      ${sourceCount > 0 ? `<span>${sourceCount} verified references</span>` : ""}
     </div>
   </section>`;
 }
@@ -148,7 +198,7 @@ function renderToc(chapters: RenderChapter[]): string {
   return `<nav class="toc" id="contents">
     <header class="toc-header">
       <p class="kicker">Contents</p>
-      <h2>What this book covers</h2>
+      <h2>Issue Index</h2>
     </header>
     <ol class="toc-list">
       ${chapters
@@ -177,13 +227,12 @@ function renderToc(chapters: RenderChapter[]): string {
   </nav>`;
 }
 
-function renderFeatureBanner(chapter: RenderChapter): string {
+function renderFeatureBanner(chapter: RenderChapter, extraClass = ""): string {
   const image = sanitizeImageSrc(chapter.featureImageUrl ?? "");
-  // No image = no giant empty cream rectangle or duplicate chapter header.
   if (!image) return "";
 
   const caption = truncate(chapter.featureCaption || chapter.summary || chapter.title, 140);
-  return `<figure class="feature-banner">
+  return `<figure class="feature-banner ${extraClass}">
     <img class="feature-image" src="${escapeAttribute(image)}" alt="Editorial artwork for ${escapeAttribute(
       chapter.title,
     )}" />
@@ -199,6 +248,7 @@ function renderInlineVisualFigure(
   chapterIndex: number,
   item: ChapterVisualItem,
   variantIndex: number,
+  archetype: EditorialArchetypeId,
 ): string {
   const image = sanitizeImageSrc(item.dataUrl);
   if (!image) return "";
@@ -206,9 +256,15 @@ function renderInlineVisualFigure(
   const attribution = item.attribution?.trim() ? truncate(item.attribution.trim(), 70) : "";
   const label = `Fig ${chapterIndex}.${variantIndex + 1}`;
   const isSplit = variantIndex % 2 === 1;
+  const archetypeClass =
+    archetype === "editorial_monograph"
+      ? "visual-monograph-framed"
+      : archetype === "visual_zine"
+        ? "visual-zine-spotlight"
+        : "";
 
   if (isSplit) {
-    return `<figure class="chapter-inline-visual chapter-inline-split">
+    return `<figure class="chapter-inline-visual chapter-inline-split ${archetypeClass}">
       <div class="inline-split-media">
         <img src="${escapeAttribute(image)}" alt="${escapeAttribute(caption || "Chapter illustration")}" />
       </div>
@@ -220,7 +276,7 @@ function renderInlineVisualFigure(
     </figure>`;
   }
 
-  return `<figure class="chapter-inline-visual chapter-inline-wide">
+  return `<figure class="chapter-inline-visual chapter-inline-wide ${archetypeClass}">
     <div class="inline-wide-media">
       <img src="${escapeAttribute(image)}" alt="${escapeAttribute(caption || "Chapter illustration")}" />
     </div>
@@ -245,6 +301,8 @@ function interleaveChapterBody(
   chapterIndex: number,
   visuals: ChapterVisualItem[],
   blocks: VisualBlock[],
+  archetype: EditorialArchetypeId,
+  variantIdx: number,
 ): { body: string; trailingBlocksHtml: string } {
   const cleanVisuals = visuals
     .filter((v) => Boolean(sanitizeImageSrc(v.dataUrl)))
@@ -255,14 +313,13 @@ function interleaveChapterBody(
     return { body: bodyHtml, trailingBlocksHtml: "" };
   }
 
-  // Split HTML into top-level block chunks so we can insert after specific heading sections or lede
   const parts = bodyHtml
     .split(/(?=<h[2-4]\b|<p\b|<ul\b|<ol\b|<blockquote\b|<div\b|<pre\b)/i)
     .filter((part) => part.trim().length > 0);
 
   if (parts.length === 0) {
     const inline = cleanVisuals
-      .map((item, idx) => renderInlineVisualFigure(chapterIndex, item, idx))
+      .map((item, idx) => renderInlineVisualFigure(chapterIndex, item, idx, archetype))
       .join("\n");
     return {
       body: `${bodyHtml}\n${inline}`,
@@ -270,9 +327,6 @@ function interleaveChapterBody(
     };
   }
 
-  // Identify safe insertion slots:
-  // Slot 0 = right after the first paragraph (<p class="chapter-lede">...)
-  // Slot k (k >= 1) = right after the first non-heading block following heading #k (or the heading itself)
   const headingInsertAfterChunk = new Map<number, number>();
   let headingCounter = 0;
   let firstParaChunk = -1;
@@ -294,13 +348,15 @@ function interleaveChapterBody(
   const usedChunkIndices = new Set<number>();
 
   cleanVisuals.forEach((item, idx) => {
-    const html = renderInlineVisualFigure(chapterIndex, item, idx);
+    const html = renderInlineVisualFigure(chapterIndex, item, idx, archetype);
     if (!html) return;
     let targetChunk = headingInsertAfterChunk.get(item.afterHeadingIndex);
     if (targetChunk === undefined) {
-      targetChunk = Math.min(parts.length - 1, Math.max(0, Math.round(((idx + 1) / (cleanVisuals.length + 1)) * (parts.length - 1))));
+      targetChunk = Math.min(
+        parts.length - 1,
+        Math.max(0, Math.round(((idx + 1) / (cleanVisuals.length + 1)) * (parts.length - 1))),
+      );
     }
-    // Never pile multiple visuals on top of each other when other prose chunks exist
     while (usedChunkIndices.has(targetChunk) && targetChunk + 1 < parts.length) {
       targetChunk += 1;
     }
@@ -310,10 +366,15 @@ function interleaveChapterBody(
     insertionsAfterChunk.set(targetChunk, list);
   });
 
-  // If 2 visual blocks exist, place the first one mid-chapter (~55% down) and keep any second for trailing callout area
+  // For Variant C (typographic opener), wrap the opening lead paragraph in a 2-column editorial spread
+  if (variantIdx === 0 && firstParaChunk >= 0 && parts[firstParaChunk]) {
+    parts[firstParaChunk] = `<div class="chapter-lead-twocol">${parts[firstParaChunk]}</div>`;
+  }
+
+  // Spread visual blocks mid-chapter (~50-60% down) for magazine rhythm
   let trailingBlocks = blocks;
-  if (blocks.length >= 2 && parts.length >= 4) {
-    let midChunk = Math.floor(parts.length * 0.55);
+  if (blocks.length >= 1 && parts.length >= 4) {
+    let midChunk = Math.floor(parts.length * 0.52);
     while (usedChunkIndices.has(midChunk) && midChunk + 1 < parts.length) {
       midChunk += 1;
     }
@@ -342,6 +403,7 @@ function interleaveChapterBody(
 function renderChapter(
   chapter: RenderChapter,
   citationIndexMap: Map<string, number>,
+  archetype: EditorialArchetypeId,
 ): string {
   const takeaways = (chapter.keyTakeaways ?? []).filter(Boolean);
   const checklist = (chapter.actionChecklist ?? []).filter(Boolean);
@@ -350,7 +412,6 @@ function renderChapter(
     return Boolean(href && isRealSourceUrl(href));
   });
 
-  // Clean prose deterministically at render time as well as save time.
   const sanitizedMarkdown = sanitizeChapterProse(chapter.contentMarkdown ?? "");
   const { markdown, blocks } = extractVisualBlocks(sanitizedMarkdown);
   const hasCallouts = takeaways.length > 0 || checklist.length > 0;
@@ -360,24 +421,106 @@ function renderChapter(
 
   const visuals = chapter.chapterVisuals ?? [];
   const hasAutonomousVisuals = visuals.some((item) => Boolean(sanitizeImageSrc(item.dataUrl)));
+
+  // Deterministic 3-way chapter layout rotation across chapters (chapterIndex % 3)
+  const variantIdx = ((chapter.chapterIndex % 3) + 3) % 3;
+  const variantClass =
+    variantIdx === 1
+      ? "chapter-variant-banner"
+      : variantIdx === 2
+        ? "chapter-variant-split"
+        : "chapter-variant-typographic";
+
   const { body: chapterBody, trailingBlocksHtml } = interleaveChapterBody(
     rawBody,
     chapter.chapterIndex,
     visuals,
     blocks,
+    archetype,
+    variantIdx,
   );
 
-  return `<section class="chapter" id="chapter-${chapter.chapterIndex}">
-    <header class="chapter-opener">
+  const splitImage = sanitizeImageSrc(
+    chapter.heroImageUrl || chapter.featureImageUrl || visuals[0]?.dataUrl || "",
+  );
+  const chapterNum = String(chapter.chapterIndex).padStart(2, "0");
+  const readMin = readingTime(chapter.contentMarkdown);
+
+  // Build deterministic opener per variant (A: 16:9 banner opener, B: split-screen opener + pull-quote, C: dark/accent typographic opener)
+  let openerHtml = "";
+  if (variantIdx === 1) {
+    // Variant A: Full-bleed 16:9 banner opener
+    openerHtml = `<header class="chapter-opener chapter-opener-banner">
       <div class="opener-meta">
-        <span>Chapter ${String(chapter.chapterIndex).padStart(2, "0")}</span>
-        <span>${readingTime(chapter.contentMarkdown)} min read</span>
+        <span>Chapter ${chapterNum}</span>
+        <span>${readMin} min read</span>
       </div>
-      <p class="chapter-numeral" aria-hidden="true">${String(chapter.chapterIndex).padStart(2, "0")}</p>
+      <p class="chapter-numeral" aria-hidden="true">${chapterNum}</p>
       <h2 class="chapter-title">${escapeHtml(chapter.title)}</h2>
       ${chapter.summary ? `<p class="chapter-deck">${escapeHtml(chapter.summary)}</p>` : ""}
     </header>
-    ${hasAutonomousVisuals ? "" : renderFeatureBanner(chapter)}
+    ${hasAutonomousVisuals ? "" : renderFeatureBanner(chapter, "feature-banner-wide")}`;
+  } else if (variantIdx === 2) {
+    // Variant B: Split-screen opener + oversized magazine pull-quote
+    const pullQuoteSource =
+      takeaways[0] ||
+      chapter.summary ||
+      "Execution compounds when every system is small enough to repeat daily.";
+    const hasExistingQuote = /<blockquote\b/i.test(chapterBody);
+    openerHtml = `<header class="chapter-opener chapter-opener-split ${splitImage ? "has-split-media" : ""}">
+      <div class="opener-split-copy">
+        <div class="opener-meta">
+          <span>Chapter ${chapterNum}</span>
+          <span>${readMin} min read</span>
+        </div>
+        <p class="chapter-numeral" aria-hidden="true">${chapterNum}</p>
+        <h2 class="chapter-title">${escapeHtml(chapter.title)}</h2>
+        ${chapter.summary ? `<p class="chapter-deck">${escapeHtml(chapter.summary)}</p>` : ""}
+      </div>
+      ${
+        splitImage
+          ? `<div class="opener-split-media"><img src="${escapeAttribute(splitImage)}" alt="${escapeAttribute(chapter.title)}" /></div>`
+          : `<div class="opener-split-stat"><span class="split-stat-num">${chapterNum}</span><span class="split-stat-label">Playbook Section</span></div>`
+      }
+    </header>
+    ${
+      !hasExistingQuote
+        ? `<aside class="chapter-pullquote"><blockquote>${escapeHtml(sanitizeChapterProse(pullQuoteSource))}</blockquote></aside>`
+        : ""
+    }`;
+  } else {
+    // Variant C: Bold dark/accent typographic section opener + 2-column intro lead
+    openerHtml = `<header class="chapter-opener chapter-opener-typographic">
+      <div class="opener-meta">
+        <span>Section ${chapterNum}</span>
+        <span>${readMin} min read</span>
+      </div>
+      <div class="opener-typo-row">
+        <p class="chapter-numeral" aria-hidden="true">${chapterNum}</p>
+        <div class="opener-typo-copy">
+          <h2 class="chapter-title">${escapeHtml(chapter.title)}</h2>
+          ${chapter.summary ? `<p class="chapter-deck">${escapeHtml(chapter.summary)}</p>` : ""}
+        </div>
+      </div>
+    </header>
+    ${hasAutonomousVisuals ? "" : renderFeatureBanner(chapter)}`;
+  }
+
+  const takeawayHeaderHtml =
+    archetype === "bold_bestseller"
+      ? `<span class="insight-ribbon">Key Insight</span><p class="card-kicker">Key takeaways</p>`
+      : archetype === "modern_playbook"
+        ? `<span class="tactical-badge">Tactical Breakdown</span><p class="card-kicker">Key takeaways</p>`
+        : `<p class="card-kicker">Key takeaways</p>`;
+
+  const zineDivider =
+    archetype === "visual_zine"
+      ? `<div class="zine-accent-divider" aria-hidden="true"></div>`
+      : "";
+
+  return `<section class="chapter chapter-${archetype} ${variantClass}" id="chapter-${chapter.chapterIndex}">
+    ${openerHtml}
+    ${zineDivider}
     <div class="chapter-body">
       ${chapterBody}
     </div>
@@ -387,7 +530,7 @@ function renderChapter(
             ${
               takeaways.length > 0
                 ? `<aside class="callout-card takeaways">
-                    <p class="card-kicker">Key takeaways</p>
+                    ${takeawayHeaderHtml}
                     <ul>${takeaways.map((item) => `<li>${escapeHtml(sanitizeChapterProse(item))}</li>`).join("")}</ul>
                   </aside>`
                 : ""
@@ -441,7 +584,7 @@ function renderTracker(chapters: RenderChapter[]): string {
   return `<section class="tracker-page" id="tracker">
     <p class="kicker">Execution Plan</p>
     <h2>14-Day Action Tracker</h2>
-    <p class="frontmatter-deck">Print this page and work down the table one day at a time. Each milestone maps directly to the systems in this guide.</p>
+    <p class="frontmatter-deck">Print this page and work down the table one day at a time. Each milestone maps directly to the systems in this issue.</p>
     <div class="tracker-grid">
       <table class="tracker-table">
         <thead>
@@ -483,7 +626,7 @@ function renderSources(
               </li>`,
             )
             .join("")}</ol>`
-        : `<p class="frontmatter-deck">No external references were cited in this edition.</p>`
+        : `<p class="frontmatter-deck">No external references were cited in this issue.</p>`
     }
     <p class="print-colophon">${escapeHtml(colophonBrand)} · ${year} Edition</p>
   </section>`;
@@ -502,6 +645,9 @@ export function renderEbookHtml(input: RenderEbookInput): string {
     (sum, chapter) => sum + countWords(chapter.contentMarkdown ?? ""),
     0,
   );
+  const archetype = resolveEffectiveArchetype(input);
+  const eyebrow = resolveEyebrow(input, archetype);
+
   const toolbar = input.preview
     ? `<div class="dps-toolbar no-print">
         <span class="dps-badge">${escapeHtml(input.preview.badge)}</span>
@@ -520,21 +666,28 @@ if(document.fonts&&document.fonts.ready){document.fonts.ready.then(run).catch(ru
 ${input.autoPrint ? 'window.addEventListener("load",function(){setTimeout(dpsPrint,300)});' : ""}
 </script>`;
 
+  const css = magazineCss(
+    input.theme,
+    input.artDirection ?? null,
+    archetype,
+    input.designSpec ?? null,
+  );
+
   const fullDocument = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(input.title)}</title>
-<style>${magazineCss(input.theme, input.artDirection ?? null)}</style>
+<style>${css}</style>
 </head>
-<body class="theme-${input.theme}${input.preview ? " has-toolbar" : ""}">
+<body class="theme-${input.theme} archetype-${archetype}${input.preview ? " has-toolbar" : ""}">
 ${toolbar}
 <main class="book">
-  ${renderCover(input, chapters.length, totalWords, year)}
-  ${renderFrontmatter(input, chapters.length, totalWords, sources.length, year)}
+  ${renderCover(input, archetype, eyebrow, chapters.length, totalWords, year)}
+  ${renderFrontmatter(input, archetype, eyebrow, chapters.length, totalWords, sources.length)}
   ${renderToc(chapters)}
-  ${chapters.map((chapter) => renderChapter(chapter, citationIndexMap)).join("\n")}
+  ${chapters.map((chapter) => renderChapter(chapter, citationIndexMap, archetype)).join("\n")}
   ${renderTracker(chapters)}
   ${renderSources(input, sources, year)}
 </main>

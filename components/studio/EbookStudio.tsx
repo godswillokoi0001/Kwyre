@@ -42,7 +42,7 @@ const TABS: { id: StudioTab; label: string; step: string }[] = [
 function defaultStudioTab(project: EbookProject): StudioTab {
   if (!project.research || !project.selectedTopic) return "research";
   if (!project.outline) return "titles";
-  if (!project.coverImageUrl) return "design";
+  if (project.designStatus !== "ready" || !project.coverImageUrl) return "design";
   return "export";
 }
 

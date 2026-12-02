@@ -300,14 +300,15 @@ export function contrastReport(palette: ArtPalette): {
 }
 
 const GOOGLE_FONT_QUERIES: Record<string, string> = {
-  Fraunces: "Fraunces:opsz,wght@9..144,400;9..144,600",
-  "DM Sans": "DM+Sans:wght@400;500;600",
-  "Playfair Display": "Playfair+Display:wght@500;700",
-  "Plus Jakarta Sans": "Plus+Jakarta+Sans:wght@400;500;600",
+  Fraunces: "Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700",
+  "DM Sans": "DM+Sans:wght@400;500;600;700",
+  "Playfair Display": "Playfair+Display:ital,wght@0,500;0,700;1,500",
+  "Plus Jakarta Sans": "Plus+Jakarta+Sans:wght@400;500;600;700",
   "Space Grotesk": "Space+Grotesk:wght@500;700",
-  Inter: "Inter:wght@400;500;600",
-  Lora: "Lora:wght@400;600",
-  "Source Sans 3": "Source+Sans+3:wght@400;600",
+  Inter: "Inter:wght@400;500;600;700",
+  Lora: "Lora:ital,wght@0,400;0,600;1,400",
+  "Source Sans 3": "Source+Sans+3:wght@400;600;700",
+  "Cormorant Garamond": "Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500",
 };
 
 export function googleFontsUrl(displayFont: string, bodyFont: string): string {

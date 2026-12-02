@@ -15,9 +15,12 @@ import type {
   ChapterVisualItem,
   EbookChapter,
   EbookProject,
+  EditorialArchetypeId,
   ThemeId,
   VisualAssetSource,
 } from "@/lib/types";
+import { isEditorialArchetypeId } from "@/lib/types";
+import { selectArchetypeForTopic } from "@/lib/pdf/archetypes";
 import {
   cleanImagePrompt,
   CLOUDFLARE_FLUX_MODEL,
@@ -433,12 +436,26 @@ export async function illustrateCover(input: {
   project: EbookProject;
   credentials: ImagePoolCredentials;
   layout?: CoverLayoutId;
+  archetype?: EditorialArchetypeId;
   includePollinations?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<IllustrateCoverOutput> {
   const theme: ThemeId = input.project.designTheme ?? "editorial_serif";
   const layout: CoverLayoutId = isCoverLayoutId(input.layout) ? input.layout : "stripe_press";
   const title = input.project.outline?.title || input.project.selectedTopic || "Untitled Playbook";
+  const topicText = [
+    title,
+    input.project.outline?.subtitle,
+    input.project.nicheQuery,
+    input.project.selectedTopic,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const archetype: EditorialArchetypeId = isEditorialArchetypeId(input.archetype)
+    ? input.archetype
+    : input.project.designArchetype ??
+      input.project.designSpec?.archetype ??
+      selectArchetypeForTopic(topicText);
   const art =
     input.project.artDirection ??
     autoArtDirection(input.project.nicheQuery || input.project.selectedTopic || title, 0);
@@ -450,6 +467,7 @@ export async function illustrateCover(input: {
       input.project.nicheQuery || input.project.selectedTopic || undefined,
       layout,
       input.project.targetBuyer || undefined,
+      archetype,
     )}, ${artStylePromptSuffix(art)}`,
     2_000,
   );
@@ -466,6 +484,7 @@ export async function illustrateCover(input: {
       prompt,
       cloudflare: cf,
       fetchImpl: input.fetchImpl,
+      timeoutMs: 14_000,
     });
     if (flux.imageUrl) {
       const compressed = await compressImageDataUri(flux.imageUrl, "cover");
@@ -655,6 +674,7 @@ export async function illustrateChapter(input: {
           prompt: slot.prompt,
           cloudflare: input.credentials.cloudflare,
           fetchImpl: input.fetchImpl,
+          timeoutMs: 14_000,
         });
         if (cf.imageUrl) {
           dataUrl = cf.imageUrl;
@@ -672,6 +692,7 @@ export async function illustrateChapter(input: {
           prompt: slot.prompt,
           cloudflare: input.credentials.cloudflare,
           fetchImpl: input.fetchImpl,
+          timeoutMs: 14_000,
         });
         if (cf.imageUrl) {
           dataUrl = cf.imageUrl;

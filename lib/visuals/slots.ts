@@ -97,7 +97,7 @@ export interface SlotPromptInput {
  */
 export function buildVisualPrompt(input: SlotPromptInput): string {
   const meta = visualStyleMeta(input.style);
-  const subject = cleanText(input.niche || input.bookTitle, 120) || "a practical field guide";
+  const subject = cleanText(input.niche || input.bookTitle, 120) || "modern editorial workflow";
   const custom = cleanText(input.customPrompt, 600);
 
   let scene: string;

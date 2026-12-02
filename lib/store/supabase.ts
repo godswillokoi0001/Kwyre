@@ -4,9 +4,11 @@ import type {
   CreatorLead,
   CreatorPitch,
   CreatorVoiceProfile,
+  DesignStatus,
   EbookChapter,
   EbookOutline,
   EbookProject,
+  EditorialArchetypeId,
   ExecutionLog,
   LaunchAssets,
   LaunchDayPlan,
@@ -22,7 +24,8 @@ import type {
   VisualStyleId,
   WhopListing,
 } from "@/lib/types";
-import { isThemeId } from "@/lib/types";
+import { isDesignStatus, isEditorialArchetypeId, isThemeId } from "@/lib/types";
+import { readDesignSpec } from "@/lib/pdf/archetypes";
 import { readArtDirection } from "@/lib/pdf/artDirection";
 import type {
   ChapterPatch,
@@ -83,6 +86,8 @@ export const PROJECT_LIST_COLUMNS = [
   "research_json",
   "outline_json",
   "design_theme",
+  "design_archetype",
+  "design_status",
   "author_name",
   "art_direction_json",
   "visual_style",
@@ -94,8 +99,75 @@ export const PROJECT_LIST_COLUMNS = [
   "updated_at",
 ].join(", ");
 
+const OPTIONAL_PROJECT_COLUMNS = new Set([
+  "author_name",
+  "art_direction_json",
+  "visual_style",
+  "cover_image_url",
+  "cover_image_source",
+  "cover_image_prompt",
+  "design_archetype",
+  "design_spec_json",
+  "design_status",
+  "pdf_storage_path",
+  "pdf_public_url",
+]);
+
+const OPTIONAL_CHAPTER_COLUMNS = new Set([
+  "visual_svg",
+  "feature_image_url",
+  "feature_caption",
+  "feature_image_style",
+  "feature_image_prompt",
+  "feature_image_source",
+  "hero_image_url",
+  "hero_image_source",
+  "chapter_visuals_json",
+]);
+
+interface SupabaseErrorLike {
+  code?: string;
+  message?: string;
+  details?: string;
+  hint?: string;
+}
+
+export function extractMissingSchemaColumn(error: SupabaseErrorLike | null | undefined): string | null {
+  if (!error) return null;
+  const code = error.code ?? "";
+  const msg = `${error.message ?? ""} ${error.details ?? ""}`.trim();
+  const isSchemaMismatch =
+    code === "PGRST204" ||
+    code === "42703" ||
+    /schema cache|does not exist|could not find the/i.test(msg);
+  if (!isSchemaMismatch) return null;
+
+  const pgrstMatch = msg.match(/Could not find the '([a-z0-9_]+)' column/i);
+  if (pgrstMatch?.[1]) return pgrstMatch[1];
+
+  const pgQuotedMatch = msg.match(/column "([a-z0-9_]+)" (?:of relation "[^"]+" )?does not exist/i);
+  if (pgQuotedMatch?.[1]) return pgQuotedMatch[1];
+
+  const pgQualifiedMatch = msg.match(/column [a-z0-9_]+\.([a-z0-9_]+) does not exist/i);
+  if (pgQualifiedMatch?.[1]) return pgQualifiedMatch[1];
+
+  return null;
+}
+
 function rowToProject(row: Row): EbookProject {
   const theme = text(row.design_theme);
+  const archetypeRaw = text(row.design_archetype);
+  const designStatusRaw = text(row.design_status);
+  const designSpec = readDesignSpec(row.design_spec_json);
+  const designArchetype: EditorialArchetypeId | null = isEditorialArchetypeId(archetypeRaw)
+    ? archetypeRaw
+    : designSpec?.archetype ?? null;
+  const designStatus: DesignStatus = isDesignStatus(designStatusRaw)
+    ? designStatusRaw
+    : text(row.cover_image_url)
+      ? "ready"
+      : "idle";
+
   return {
     id: String(row.id),
     userId: String(row.user_id),
@@ -109,6 +181,9 @@ function rowToProject(row: Row): EbookProject {
     research: (row.research_json as ResearchPayload | null) ?? null,
     outline: (row.outline_json as EbookOutline | null) ?? null,
     designTheme: (isThemeId(theme) ? theme : "editorial_serif") as ThemeId,
+    designArchetype,
+    designSpec,
+    designStatus,
     authorName: text(row.author_name),
     artDirection: readArtDirection(row.art_direction_json),
     visualStyle: (text(row.visual_style) as VisualStyleId | null) ?? "editorial_photo",
@@ -381,6 +456,9 @@ function projectPatchToRow(patch: ProjectPatch): Row {
   if (patch.research !== undefined) row.research_json = patch.research;
   if (patch.outline !== undefined) row.outline_json = patch.outline;
   if (patch.designTheme !== undefined) row.design_theme = patch.designTheme;
+  if (patch.designArchetype !== undefined) row.design_archetype = patch.designArchetype;
+  if (patch.designSpec !== undefined) row.design_spec_json = patch.designSpec;
+  if (patch.designStatus !== undefined) row.design_status = patch.designStatus;
   if (patch.authorName !== undefined) row.author_name = patch.authorName;
   if (patch.artDirection !== undefined) row.art_direction_json = patch.artDirection;
   if (patch.visualStyle !== undefined) row.visual_style = patch.visualStyle;
@@ -424,13 +502,30 @@ export class SupabaseStore implements WorkspaceStore {
   }
 
   async listProjects(userId: string): Promise<EbookProject[]> {
-    const { data, error } = await this.client
-      .from("ebook_projects")
-      .select(PROJECT_LIST_COLUMNS)
-      .eq("user_id", userId)
-      .order("updated_at", { ascending: false });
-    if (error) this.fail(error);
-    return ((data ?? []) as unknown as Row[]).map((row) => rowToProject(row));
+    const columns = PROJECT_LIST_COLUMNS.split(",").map((c) => c.trim());
+    for (let attempt = 0; attempt <= OPTIONAL_PROJECT_COLUMNS.size; attempt += 1) {
+      const { data, error } = await this.client
+        .from("ebook_projects")
+        .select(columns.join(", "))
+        .eq("user_id", userId)
+        .order("updated_at", { ascending: false });
+      if (!error) {
+        return ((data ?? []) as unknown as Row[]).map((row) => rowToProject(row));
+      }
+      const missingCol = extractMissingSchemaColumn(error);
+      if (missingCol && OPTIONAL_PROJECT_COLUMNS.has(missingCol)) {
+        const idx = columns.indexOf(missingCol);
+        if (idx >= 0) {
+          console.warn(
+            `[SupabaseStore] Missing optional column "${missingCol}" on ebook_projects (${error.code ?? "schema_mismatch"}). Run 20261206000003_complete_visual_schema_sync.sql in Supabase SQL Editor. Retrying select without "${missingCol}".`,
+          );
+          columns.splice(idx, 1);
+          continue;
+        }
+      }
+      this.fail(error);
+    }
+    return [];
   }
 
   async createProject(userId: string, input: CreateProjectInput): Promise<EbookProject> {
@@ -455,15 +550,29 @@ export class SupabaseStore implements WorkspaceStore {
   }
 
   async updateProject(userId: string, id: string, patch: ProjectPatch): Promise<EbookProject> {
-    const { data, error } = await this.client
-      .from("ebook_projects")
-      .update({ ...projectPatchToRow(patch), updated_at: new Date().toISOString() })
-      .eq("id", id)
-      .eq("user_id", userId)
-      .select("*")
-      .single();
-    if (error || !data) this.fail(error);
-    return rowToProject(data as Row);
+    const row: Row = { ...projectPatchToRow(patch), updated_at: new Date().toISOString() };
+    for (let attempt = 0; attempt <= OPTIONAL_PROJECT_COLUMNS.size; attempt += 1) {
+      const { data, error } = await this.client
+        .from("ebook_projects")
+        .update(row)
+        .eq("id", id)
+        .eq("user_id", userId)
+        .select("*")
+        .single();
+      if (!error && data) {
+        return rowToProject(data as Row);
+      }
+      const missingCol = extractMissingSchemaColumn(error);
+      if (missingCol && OPTIONAL_PROJECT_COLUMNS.has(missingCol) && missingCol in row) {
+        console.warn(
+          `[SupabaseStore] Missing optional column "${missingCol}" on ebook_projects (${error?.code ?? "schema_mismatch"}). Run 20261206000003_complete_visual_schema_sync.sql in Supabase SQL Editor. Skipping "${missingCol}" for this write.`,
+        );
+        delete row[missingCol];
+        continue;
+      }
+      this.fail(error);
+    }
+    throw new Error("Project update failed after exhausting optional column fallbacks.");
   }
 
   async deleteProject(userId: string, id: string): Promise<boolean> {
@@ -553,15 +662,29 @@ export class SupabaseStore implements WorkspaceStore {
   ): Promise<EbookChapter> {
     const project = await this.getProject(userId, projectId);
     if (!project) throw new Error("Project not found.");
-    const { data, error } = await this.client
-      .from("ebook_chapters")
-      .update({ ...chapterPatchToRow(patch), updated_at: new Date().toISOString() })
-      .eq("project_id", projectId)
-      .eq("chapter_index", chapterIndex)
-      .select("*")
-      .single();
-    if (error || !data) this.fail(error);
-    return rowToChapter(data as Row);
+    const row: Row = { ...chapterPatchToRow(patch), updated_at: new Date().toISOString() };
+    for (let attempt = 0; attempt <= OPTIONAL_CHAPTER_COLUMNS.size; attempt += 1) {
+      const { data, error } = await this.client
+        .from("ebook_chapters")
+        .update(row)
+        .eq("project_id", projectId)
+        .eq("chapter_index", chapterIndex)
+        .select("*")
+        .single();
+      if (!error && data) {
+        return rowToChapter(data as Row);
+      }
+      const missingCol = extractMissingSchemaColumn(error);
+      if (missingCol && OPTIONAL_CHAPTER_COLUMNS.has(missingCol) && missingCol in row) {
+        console.warn(
+          `[SupabaseStore] Missing optional column "${missingCol}" on ebook_chapters (${error?.code ?? "schema_mismatch"}). Run 20261206000003_complete_visual_schema_sync.sql in Supabase SQL Editor. Skipping "${missingCol}" for this write.`,
+        );
+        delete row[missingCol];
+        continue;
+      }
+      this.fail(error);
+    }
+    throw new Error("Chapter update failed after exhausting optional column fallbacks.");
   }
 
   async listProviderKeys(userId: string): Promise<ProviderKeyRow[]> {

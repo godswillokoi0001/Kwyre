@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { EbookChapter, EbookProject } from "@/lib/types";
 import { THEMES } from "@/lib/types";
+import { archetypeMeta, selectArchetypeForTopic } from "@/lib/pdf/archetypes";
 import { coverLayoutStorageKey, isCoverLayoutId, type CoverLayoutId } from "@/lib/cover/layouts";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
@@ -50,18 +51,31 @@ interface Props {
 export function ExportPanel({ project, chapters, onError, onNotice }: Props) {
   const [busy, setBusy] = useState(false);
   const [badge, setBadge] = useState<string | null>(null);
-  const [coverLayout, setCoverLayout] = useState<CoverLayoutId>("stripe_press");
+  const [coverLayout, setCoverLayout] = useState<CoverLayoutId | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (project.designArchetype || project.designSpec) {
+      setCoverLayout(null);
+      return;
+    }
     const saved = window.localStorage.getItem(coverLayoutStorageKey(project.id));
     if (isCoverLayoutId(saved)) setCoverLayout(saved);
-  }, [project.id]);
+  }, [project.designArchetype, project.designSpec, project.id]);
 
   const done = chapters.filter((chapter) => chapter.status === "done").length;
   const idea = selectedIdea(project);
   const sources = idea?.verified_sources.length ?? 0;
-  const theme = THEMES.find((item) => item.id === project.designTheme)?.label ?? project.designTheme;
+  const activeArchetype =
+    project.designSpec?.archetype ??
+    project.designArchetype ??
+    selectArchetypeForTopic(
+      [project.outline?.title, project.selectedTopic, project.nicheQuery].filter(Boolean).join(" "),
+    );
+  const theme =
+    archetypeMeta(activeArchetype).label ??
+    THEMES.find((item) => item.id === project.designTheme)?.label ??
+    project.designTheme;
 
   async function exportPdf() {
     const controller = new AbortController();
@@ -73,7 +87,7 @@ export function ExportPanel({ project, chapters, onError, onNotice }: Props) {
       const res = await fetch(`/api/ebooks/${project.id}/export-pdf`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ coverLayout }),
+        body: JSON.stringify(coverLayout ? { coverLayout } : {}),
         signal: controller.signal,
       });
       const type = res.headers.get("content-type") ?? "";
@@ -210,7 +224,7 @@ export function ExportPanel({ project, chapters, onError, onNotice }: Props) {
             {badge ?? "Export engine: auto"}
           </span>
           <a
-            href={`/api/ebooks/${project.id}/preview-html?print=1&layout=${coverLayout}`}
+            href={`/api/ebooks/${project.id}/preview-html?print=1${coverLayout ? `&layout=${coverLayout}` : ""}`}
             target="_blank"
             rel="noopener noreferrer"
             className="btn-secondary btn-sm"
