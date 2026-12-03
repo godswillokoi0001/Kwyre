@@ -89,8 +89,41 @@ describe("research persistence payloads", () => {
     ]);
 
     expect(() => sanitizeResearchPayload(invalid)).toThrow(
-      "Research payload has a non-finite number",
+      "JSON payload has a non-finite number",
     );
+  });
+
+  it("reports safe outgoing JSON diagnostics when PostgREST rejects an update body", async () => {
+    const query = {
+      eq: () => query,
+      select: () => query,
+      single: async () => ({
+        data: null,
+        error: { code: "PGRST102", message: "Empty or invalid json" },
+      }),
+    };
+    const client = {
+      from: () => ({
+        update: (body: Record<string, unknown>) => {
+          expect(body.research_json).toEqual(payload([{ topic: "One" }, { topic: "Two" }]));
+          return query;
+        },
+      }),
+    };
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await expect(
+      new SupabaseStore(client as never).updateProject("user-1", "project-1", {
+        research: payload([{ topic: "One" }, { topic: "Two" }]),
+      }),
+    ).rejects.toMatchObject({
+      code: "PGRST102",
+      details: expect.stringMatching(
+        /^Outgoing PATCH JSON was serialized locally to \d+ bytes; fields: research_json, updated_at\.$/,
+      ),
+    });
+
+    errorSpy.mockRestore();
   });
 
   it("logs Supabase failure context including table, code, details, and hint", () => {

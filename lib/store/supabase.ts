@@ -139,11 +139,16 @@ export class SupabaseStoreError extends Error {
   readonly table: string;
   readonly operation: string;
 
-  constructor(error: SupabaseErrorLike | null, table: string, operation: string) {
+  constructor(
+    error: SupabaseErrorLike | null,
+    table: string,
+    operation: string,
+    fallbackDetails?: string,
+  ) {
     super(error?.message ?? "Supabase request failed.");
     this.name = "SupabaseStoreError";
     this.code = error?.code;
-    this.details = error?.details;
+    this.details = error?.details ?? (error?.code === "PGRST102" ? fallbackDetails : undefined);
     this.hint = error?.hint;
     this.table = table;
     this.operation = operation;
@@ -153,19 +158,19 @@ export class SupabaseStoreError extends Error {
 function assertJsonSerializable(value: unknown, path: string, ancestors = new Set<object>()): void {
   if (value === null || typeof value === "string" || typeof value === "boolean") return;
   if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new Error(`Research payload has a non-finite number at ${path}.`);
+    if (!Number.isFinite(value)) throw new Error(`JSON payload has a non-finite number at ${path}.`);
     return;
   }
   if (typeof value !== "object") {
-    throw new Error(`Research payload contains a non-JSON value at ${path}.`);
+    throw new Error(`JSON payload contains a non-JSON value at ${path}.`);
   }
-  if (ancestors.has(value)) throw new Error(`Research payload contains a circular value at ${path}.`);
+  if (ancestors.has(value)) throw new Error(`JSON payload contains a circular value at ${path}.`);
   if (
     !Array.isArray(value) &&
     Object.getPrototypeOf(value) !== Object.prototype &&
     Object.getPrototypeOf(value) !== null
   ) {
-    throw new Error(`Research payload contains a non-plain object at ${path}.`);
+    throw new Error(`JSON payload contains a non-plain object at ${path}.`);
   }
 
   ancestors.add(value);
@@ -568,8 +573,9 @@ export class SupabaseStore implements WorkspaceStore {
     error: SupabaseErrorLike | null,
     table = "unknown",
     operation = "unknown",
+    fallbackDetails?: string,
   ): never {
-    const failure = new SupabaseStoreError(error, table, operation);
+    const failure = new SupabaseStoreError(error, table, operation, fallbackDetails);
     console.error(`[SupabaseStore] ${operation} on ${table} failed`, {
       code: failure.code,
       details: failure.details,
@@ -630,9 +636,18 @@ export class SupabaseStore implements WorkspaceStore {
   async updateProject(userId: string, id: string, patch: ProjectPatch): Promise<EbookProject> {
     const row: Row = { ...projectPatchToRow(patch), updated_at: new Date().toISOString() };
     for (let attempt = 0; attempt <= OPTIONAL_PROJECT_COLUMNS.size; attempt += 1) {
+      assertJsonSerializable(row, "ebook_projects update");
+      const serializedBody = JSON.stringify(row);
+      if (!serializedBody || serializedBody === "{}") {
+        throw new Error("Project update payload must be a non-empty JSON object.");
+      }
+      const jsonBody = JSON.parse(serializedBody) as Row;
+      const bodyDetails =
+        `Outgoing PATCH JSON was serialized locally to ${new TextEncoder().encode(serializedBody).length} bytes; ` +
+        `fields: ${Object.keys(row).join(", ")}.`;
       const { data, error } = await this.client
         .from("ebook_projects")
-        .update(row)
+        .update(jsonBody)
         .eq("id", id)
         .eq("user_id", userId)
         .select("*")
@@ -648,7 +663,7 @@ export class SupabaseStore implements WorkspaceStore {
         delete row[missingCol];
         continue;
       }
-      this.fail(error, "ebook_projects", "update");
+      this.fail(error, "ebook_projects", "update", bodyDetails);
     }
     throw new Error("Project update failed after exhausting optional column fallbacks.");
   }
