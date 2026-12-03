@@ -3,85 +3,209 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { EbookProject, WhopListing } from "@/lib/types";
-import { DeleteProjectButton } from "./DeleteProjectButton";
+import { notifyToast } from "@/lib/ui/toast";
+import { projectStep, projectTitle } from "@/lib/ui/projectProgress";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { InlineEdit } from "@/components/ui/InlineEdit";
+import { MoreMenu } from "@/components/ui/MoreMenu";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusBadge } from "./StatusBadge";
 
 function formatDate(value: string): string {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toISOString().slice(0, 10);
+  return Number.isNaN(date.getTime()) ? "—" : date.toISOString().slice(0, 10);
+}
+
+function CoverPreview({ project, title }: { project: EbookProject; title: string }) {
+  return (
+    <div className="relative h-20 w-[60px] shrink-0 overflow-hidden rounded-md border border-line bg-tint">
+      {project.coverImageUrl ? (
+        <div
+          role="img"
+          aria-label={`Cover for ${title}`}
+          className="h-full w-full bg-cover bg-center"
+          style={{ backgroundImage: `url(${project.coverImageUrl})` }}
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col justify-between p-1.5">
+          <span aria-hidden="true" className="h-0.5 w-4 rounded bg-accent" />
+          <span className="line-clamp-4 font-serif text-[8px] font-semibold leading-[1.15] text-ink">
+            {title}
+          </span>
+          <span aria-hidden="true" className="text-[6px] uppercase tracking-[0.1em] text-muted">
+            {project.authorName || "Kwyre"}
+          </span>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function DashboardEbooksWorkspace({
   initialProjects,
   initialListings,
+  sideHustles,
+  creatorsCount,
+  activeProviders,
   storeMode,
 }: {
   initialProjects: EbookProject[];
   initialListings: WhopListing[];
+  sideHustles: { id: string; title: string; moduleType: string; status: string }[];
+  creatorsCount: number;
+  activeProviders: number;
   storeMode: "local" | "supabase";
 }) {
   const [projects, setProjects] = useState(initialProjects);
   const [listings, setListings] = useState(initialListings);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  function handleDeleted(deletedId: string) {
-    setProjects((prev) => prev.filter((item) => item.id !== deletedId));
-    setListings((prev) => prev.filter((item) => item.projectId !== deletedId));
-  }
-
-  const totalWords = projects.reduce((sum, project) => sum + project.wordCount, 0);
   const ready = projects.filter(
     (project) => project.status === "designed" || project.status === "ready",
   ).length;
   const liveListings = listings.filter((listing) => listing.mode === "live");
-  const storeSales = listings.reduce((sum, listing) => sum + listing.salesCount, 0);
+  const sales = listings.reduce((sum, listing) => sum + listing.salesCount, 0);
   const revenueValues = listings
     .map((listing) => listing.revenue)
     .filter((value): value is number => typeof value === "number");
-  const storeRevenue = revenueValues.length
+  const revenue = revenueValues.length
     ? revenueValues.reduce((sum, value) => sum + value, 0)
     : null;
 
+  async function renameProject(id: string, title: string) {
+    const response = await fetch(`/api/ebooks/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      project?: EbookProject;
+      error?: string;
+    };
+    if (!response.ok || !data.project) {
+      throw new Error(data.error || `Rename failed (HTTP ${response.status}).`);
+    }
+    setProjects((previous) => previous.map((item) => (item.id === id ? data.project! : item)));
+    notifyToast(`Renamed to “${title}”.`);
+  }
+
+  async function duplicateProject(project: EbookProject) {
+    try {
+      const response = await fetch(`/api/ebooks/${project.id}/duplicate`, { method: "POST" });
+      const data = (await response.json().catch(() => ({}))) as {
+        project?: EbookProject;
+        error?: string;
+      };
+      if (!response.ok || !data.project) {
+        throw new Error(data.error || `Duplicate failed (HTTP ${response.status}).`);
+      }
+      setProjects((previous) => [data.project!, ...previous]);
+      notifyToast(`Duplicated “${projectTitle(project)}”.`);
+    } catch (err) {
+      notifyToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/ebooks/${deleteTarget.id}`, { method: "DELETE" });
+      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) throw new Error(data.error || `Delete failed (HTTP ${response.status}).`);
+      setProjects((previous) => previous.filter((item) => item.id !== deleteTarget.id));
+      setListings((previous) =>
+        previous.filter((listing) => listing.projectId !== deleteTarget.id),
+      );
+      notifyToast(`Deleted “${deleteTarget.title}”.`);
+      setDeleteTarget(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <>
-      <section className="mt-7 grid grid-cols-3 gap-2.5 sm:gap-4">
-        <div className="card px-3 py-3 sm:px-5 sm:py-4">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-            Projects
-          </p>
-          <p className="mt-1 font-serif text-2xl sm:text-3xl">{projects.length}</p>
-        </div>
-        <div className="card px-3 py-3 sm:px-5 sm:py-4">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-            Words written
-          </p>
-          <p className="mt-1 font-serif text-2xl sm:text-3xl">
-            {totalWords.toLocaleString("en-US")}
-          </p>
-        </div>
-        <div className="card px-3 py-3 sm:px-5 sm:py-4">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-            Designed
-          </p>
-          <p className="mt-1 font-serif text-2xl sm:text-3xl">{ready}</p>
-        </div>
+      <PageHeader
+        title="Digital products, built from real demand."
+        subtitle={`Research live buyer pain, write a fact-checked guide, then export a magazine PDF. ${
+          storeMode === "local" ? "Local workspace." : "Cloud workspace."
+        }`}
+        primary={
+          <Link href="/ebooks/new" className="btn-primary w-full sm:w-auto">
+            + New Ebook
+          </Link>
+        }
+        secondary={
+          <Link href="/creators" className="btn-secondary w-full sm:w-auto">
+            Find Creators
+          </Link>
+        }
+        more={
+          <MoreMenu
+            items={[
+              { label: "Open library", href: "/ebooks" },
+              { label: "Open Whop store", href: "/store" },
+              { label: "Side-hustle studios", href: "/side-hustles" },
+              { label: "API keys & receipts", href: "/settings" },
+            ]}
+          />
+        }
+      />
+
+      <section className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[
+          { label: "Ebooks created", value: String(projects.length) },
+          { label: "Ready / designed", value: String(ready) },
+          { label: "Saved creators", value: String(creatorsCount), href: "/creators" },
+          {
+            label: "Connected providers",
+            value: `${activeProviders} active`,
+            href: "/settings",
+          },
+        ].map((item) => {
+          const inner = (
+            <>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                {item.label}
+              </p>
+              <p className="mt-1 font-serif text-2xl tabular-nums text-ink sm:text-3xl">
+                {item.value}
+              </p>
+            </>
+          );
+          return item.href ? (
+            <Link key={item.label} href={item.href} className="card px-4 py-3.5 hover:border-lineHover sm:px-5 sm:py-4">
+              {inner}
+            </Link>
+          ) : (
+            <div key={item.label} className="card px-4 py-3.5 sm:px-5 sm:py-4">
+              {inner}
+            </div>
+          );
+        })}
       </section>
 
       <section className="mt-9">
-        <div className="flex items-baseline justify-between">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="font-serif text-xl">Your ebooks</h2>
-          <span className="text-xs text-muted">
-            {storeMode === "local" ? "Local workspace" : "Cloud workspace"}
-          </span>
+          <Link href="/ebooks" className="inline-flex min-h-11 items-center text-xs font-semibold text-accent hover:underline">
+            Full library →
+          </Link>
         </div>
 
         {projects.length === 0 ? (
           <div className="card mt-4 flex flex-col items-start gap-4 px-5 py-8 sm:flex-row sm:items-center sm:justify-between">
-            <div>
+            <div className="min-w-0">
               <p className="font-serif text-lg">No projects yet.</p>
               <p className="mt-1 max-w-md text-sm leading-6 text-muted">
                 Start with a niche, or let the researcher pick an evergreen pain point and build
-                four angles from live Reddit and marketplace evidence.
+                four angles from live evidence.
               </p>
             </div>
             <Link href="/ebooks/new" className="btn-secondary shrink-0">
@@ -89,44 +213,77 @@ export function DashboardEbooksWorkspace({
             </Link>
           </div>
         ) : (
-          <div className="mt-4 grid gap-3 lg:grid-cols-2">
-            {projects.map((project) => {
-              const title =
-                project.outline?.title ||
-                project.selectedTopic ||
-                project.nicheQuery ||
-                "Untitled project";
-              const written = project.outline?.chapters.length ?? 0;
+          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {projects.slice(0, 6).map((project) => {
+              const title = projectTitle(project);
+              const listed = listings.some((item) => item.projectId === project.id);
+              const progress = projectStep(project, listed);
               return (
-                <article key={project.id} className="card flex flex-col gap-3 p-4 sm:p-5">
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="min-w-0 break-words font-serif text-lg leading-snug">
-                      <Link href={`/ebooks/${project.id}`} className="hover:text-accent">
-                        {title}
-                      </Link>
-                    </h3>
-                    <StatusBadge status={project.status} />
+                <article key={project.id} className="card flex min-w-0 flex-col gap-3 p-4 sm:p-5">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <CoverPreview project={project} title={title} />
+                    <div className="min-w-0 flex-1">
+                      <InlineEdit
+                        value={title}
+                        label="ebook"
+                        onSave={(next) => renameProject(project.id, next)}
+                        className="font-serif text-lg font-semibold leading-snug"
+                      />
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <StatusBadge status={project.status} />
+                        <span className="badge">
+                          Step {progress.step}/7 · {progress.label}
+                        </span>
+                      </div>
+                    </div>
+                    <MoreMenu
+                      items={[
+                        { label: "Duplicate", onSelect: () => void duplicateProject(project) },
+                        {
+                          label: "Copy title",
+                          onSelect: () => {
+                            void navigator.clipboard
+                              ?.writeText(title)
+                              .then(() => notifyToast("Title copied."))
+                              .catch(() => notifyToast("Could not copy the title.", "error"));
+                          },
+                        },
+                        {
+                          label: "Copy studio link",
+                          onSelect: () => {
+                            const url = `${window.location.origin}/ebooks/${project.id}`;
+                            void navigator.clipboard
+                              ?.writeText(url)
+                              .then(() => notifyToast("Studio link copied."))
+                              .catch(() => notifyToast("Could not copy the link.", "error"));
+                          },
+                        },
+                        {
+                          label: "Delete",
+                          tone: "danger",
+                          onSelect: () => {
+                            setError(null);
+                            setDeleteTarget({ id: project.id, title });
+                          },
+                        },
+                      ]}
+                    />
                   </div>
-                  <p className="line-clamp-2 text-sm leading-6 text-muted">
+
+                  <p className="line-clamp-2 min-w-0 text-sm leading-6 text-muted">
                     {project.corePromise ||
                       project.research?.ideas[0]?.core_pain ||
                       "Research not started yet."}
                   </p>
-                  <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-                    <span>{project.wordCount.toLocaleString("en-US")} words</span>
-                    <span>{written} chapters planned</span>
-                    <span>Updated {formatDate(project.updatedAt)}</span>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Link href={`/ebooks/${project.id}`} className="btn-secondary min-h-11 w-fit">
-                      Open studio
+
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] tabular-nums text-muted">
+                      {project.wordCount.toLocaleString("en-US")} words · Updated{" "}
+                      {formatDate(project.updatedAt)}
+                    </span>
+                    <Link href={`/ebooks/${project.id}`} className="btn-primary btn-sm shrink-0">
+                      Continue Studio →
                     </Link>
-                    <DeleteProjectButton
-                      id={project.id}
-                      title={title}
-                      kind="ebook"
-                      onDeleted={handleDeleted}
-                    />
                   </div>
                 </article>
               );
@@ -137,124 +294,86 @@ export function DashboardEbooksWorkspace({
 
       <section className="mt-10">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-serif text-xl">Whop store</h2>
-          <Link
-            href="/settings"
-            className="inline-flex min-h-11 items-center text-xs font-semibold text-accent hover:underline"
-          >
-            Whop key
+          <h2 className="font-serif text-xl">Launch &amp; studios</h2>
+          <Link href="/store" className="inline-flex min-h-11 items-center text-xs font-semibold text-accent hover:underline">
+            Open store →
           </Link>
         </div>
-        <p className="mt-1 text-sm text-muted">
-          Listings are staged locally first. Live listings and sales totals come only from real Whop
-          responses.
-        </p>
-
-        {listings.length === 0 ? (
-          <div className="card mt-4 p-5">
-            <p className="text-sm leading-6 text-muted">
-              No listings yet. Open a project, finish the outline, then use the Whop Store step to
-              stage the first one.
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <article className="card flex flex-col gap-2 p-4 sm:p-5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
+              Whop store snapshot
             </p>
-          </div>
-        ) : (
-          <>
-            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-4">
-              <div className="card px-3 py-3 sm:px-5 sm:py-4">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-                  Listings
-                </p>
-                <p className="mt-1 font-serif text-2xl">{listings.length}</p>
-              </div>
-              <div className="card px-3 py-3 sm:px-5 sm:py-4">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-                  Live
-                </p>
-                <p className="mt-1 font-serif text-2xl">{liveListings.length}</p>
-              </div>
-              <div className="card px-3 py-3 sm:px-5 sm:py-4">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-                  Sales
-                </p>
-                <p className="mt-1 font-serif text-2xl">{storeSales}</p>
-              </div>
-              <div className="card px-3 py-3 sm:px-5 sm:py-4">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-                  Revenue
-                </p>
-                <p className="mt-1 font-serif text-2xl">
-                  {storeRevenue === null ? "—" : `$${storeRevenue.toLocaleString("en-US")}`}
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-4 grid gap-3 lg:grid-cols-2">
-              {listings.map((listing) => (
-                <article key={listing.id} className="card flex flex-col gap-2 p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <h3 className="min-w-0 break-words font-serif text-lg leading-snug">
-                      {listing.title}
-                    </h3>
-                    <span
-                      className={
-                        listing.status === "published"
-                          ? "badge-accent shrink-0"
-                          : listing.status === "needs_attention"
-                            ? "shrink-0 rounded-full border border-[#E6C9C4] bg-[#FBF0EE] px-2.5 py-1 text-[11px] font-semibold text-[#8C3A2B]"
-                            : "badge shrink-0"
-                      }
-                    >
-                      {listing.status === "published"
-                        ? "Published"
-                        : listing.status === "needs_attention"
-                          ? "Needs attention"
-                          : "Staged preview"}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-2 text-[11px] text-muted">
-                    <span className="badge">
-                      {listing.price} {listing.currency.toUpperCase()}
-                    </span>
-                    <span className="badge">
-                      {listing.salesCount} sale{listing.salesCount === 1 ? "" : "s"}
-                    </span>
-                    {listing.revenue !== null ? (
-                      <span className="badge">
-                        {listing.revenue} {listing.currency.toUpperCase()}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="mt-auto flex flex-wrap gap-2">
-                    <Link href={`/ebooks/${listing.projectId}`} className="btn-secondary w-fit">
-                      Open studio
-                    </Link>
-                    {listing.storeUrl ? (
-                      <a
-                        href={listing.storeUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn-secondary w-fit"
-                      >
-                        Store
-                      </a>
-                    ) : null}
-                    {listing.checkoutUrl ? (
-                      <a
-                        href={listing.checkoutUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn-primary w-fit"
-                      >
-                        Checkout
-                      </a>
-                    ) : null}
-                  </div>
-                </article>
+            <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
+              {[
+                ["Listings", String(listings.length)],
+                ["Live", String(liveListings.length)],
+                ["Sales", String(sales)],
+                ["Revenue", revenue === null ? "—" : `$${revenue.toLocaleString("en-US")}`],
+              ].map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <p className="text-[10px] uppercase tracking-[0.1em] text-muted">{label}</p>
+                  <p className="mt-0.5 font-serif text-lg tabular-nums">{value}</p>
+                </div>
               ))}
             </div>
-          </>
-        )}
+            <p className="text-[11px] leading-5 text-muted">
+              Live totals come only from real Whop responses; staged previews work without a key.
+            </p>
+            <Link href="/store" className="btn-secondary mt-1 w-full sm:w-fit">
+              Open Store →
+            </Link>
+          </article>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
+            {[
+              { href: "/side-hustles/airbnb", title: "Airbnb Photos", body: "Real pixel pass + before/after pack." },
+              { href: "/side-hustles/ads", title: "Local Ad Remaker", body: "One offer, square + story frames." },
+              { href: "/side-hustles/shorts", title: "Faceless Shorts", body: "Script, six scenes, .srt captions." },
+            ].map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="card flex min-w-0 flex-col gap-1.5 p-4 transition-colors hover:border-accent"
+              >
+                <h3 className="break-words font-serif text-base leading-snug">{item.title}</h3>
+                <p className="text-xs leading-5 text-muted">{item.body}</p>
+                <span className="mt-auto inline-flex min-h-11 items-end text-xs font-semibold text-accent">
+                  Open →
+                </span>
+              </Link>
+            ))}
+          </div>
+        </div>
+        <p className="mt-3 text-[11px] leading-5 text-muted">
+          {sideHustles.length} saved side-hustle package
+          {sideHustles.length === 1 ? "" : "s"} ·{" "}
+          <Link href="/side-hustles" className="font-semibold text-accent hover:underline">
+            All studios
+          </Link>
+        </p>
       </section>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget ? `Delete ‘${deleteTarget.title}’?` : "Delete project?"}
+        description="This permanently removes the book, its chapters, design, voice profile, launch kit, and any linked Whop listing record."
+        confirmLabel="Delete Ebook"
+        destructive
+        loading={deleting}
+        onCancel={() => {
+          if (!deleting) {
+            setDeleteTarget(null);
+            setError(null);
+          }
+        }}
+        onConfirm={() => void confirmDelete()}
+      />
+      {error ? (
+        <p className="mt-3 rounded-lg border border-[#E6C9C4] bg-[#FBF0EE] px-3 py-2 text-xs text-[#8C3A2B]">
+          {error}
+        </p>
+      ) : null}
     </>
   );
 }

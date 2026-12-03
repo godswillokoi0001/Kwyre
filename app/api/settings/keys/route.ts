@@ -8,7 +8,7 @@ import {
   removeProviderKey,
   saveProviderKey,
 } from "@/lib/settings";
-import { getStoreMode } from "@/lib/store";
+import { getStore, getStoreMode } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,6 +49,28 @@ export async function POST(request: Request) {
   await saveProviderKey(auth.viewer.userId, body.provider, body.apiKey, accountId || null);
   const keys = await listPublicKeys(auth.viewer.userId);
   return okResponse({ keys, saved: body.provider });
+}
+
+interface PatchBody {
+  provider?: unknown;
+  isActive?: unknown;
+}
+
+export async function PATCH(request: Request) {
+  const auth = await apiViewer();
+  if ("response" in auth) return auth.response;
+
+  const body = await readJsonBody<PatchBody>(request);
+  if (!isProviderId(body?.provider)) return errorResponse("Unknown provider.", 400);
+  if (typeof body?.isActive !== "boolean") {
+    return errorResponse("Provide isActive (true or false).", 400);
+  }
+
+  await getStore().updateProviderKeyHealth(auth.viewer.userId, body.provider, {
+    isActive: body.isActive,
+  });
+  const keys = await listPublicKeys(auth.viewer.userId);
+  return okResponse({ keys, provider: body.provider, isActive: body.isActive });
 }
 
 export async function DELETE(request: Request) {

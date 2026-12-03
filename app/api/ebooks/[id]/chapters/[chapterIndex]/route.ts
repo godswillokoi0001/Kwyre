@@ -70,3 +70,21 @@ export async function PATCH(
 
   return okResponse({ chapter, wordCount });
 }
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string; chapterIndex: string }> },
+) {
+  const auth = await apiViewer();
+  if ("response" in auth) return auth.response;
+  const { id, chapterIndex } = await context.params;
+  const index = Number(chapterIndex);
+  if (!Number.isInteger(index) || index < 1) return errorResponse("Invalid chapter index.", 400);
+  try {
+    const deleted = await getStore().deleteChapter(auth.viewer.userId, id, index);
+    if (!deleted) return errorResponse("Chapter not found.", 404);
+    return okResponse({ deleted: true });
+  } catch (error) {
+    return errorResponse(error instanceof Error ? error.message : "Delete failed.", 400);
+  }
+}

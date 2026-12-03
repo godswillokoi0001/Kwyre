@@ -679,4 +679,116 @@ export class LocalStore implements WorkspaceStore {
       return true;
     });
   }
+
+  async duplicateProject(userId: string, id: string): Promise<EbookProject> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const source = data.projects.find((p) => p.id === id && p.userId === userId);
+      if (!source) throw new Error("Project not found.");
+      const now = new Date().toISOString();
+      const copy: EbookProject = {
+        ...source,
+        id: crypto.randomUUID(),
+        createdAt: now,
+        updatedAt: now,
+      } as EbookProject;
+      // ensure outline copy
+      if (source.outline) copy.outline = JSON.parse(JSON.stringify(source.outline));
+      if (source.research) copy.research = JSON.parse(JSON.stringify(source.research));
+      data.projects.push(copy);
+      const sourceChapters = data.chapters.filter((c) => c.projectId === id);
+      for (const ch of sourceChapters) {
+        data.chapters.push({
+          ...ch,
+          id: crypto.randomUUID(),
+          projectId: copy.id,
+          updatedAt: now,
+        });
+      }
+      await this.write(data);
+      return copy;
+    });
+  }
+
+  async addChapter(userId: string, projectId: string, title: string, summary = ""): Promise<EbookChapter> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const project = data.projects.find((p) => p.id === projectId && p.userId === userId);
+      if (!project) throw new Error("Project not found.");
+      const existing = data.chapters.filter((c) => c.projectId === projectId);
+      const maxIndex = existing.reduce((m, c) => Math.max(m, c.chapterIndex), 0);
+      const now = new Date().toISOString();
+      const chapter: EbookChapter = {
+        id: crypto.randomUUID(),
+        projectId,
+        chapterIndex: maxIndex + 1,
+        title: title.trim().slice(0, 140) || `Chapter ${maxIndex + 1}`,
+        summary: summary.trim().slice(0, 320),
+        contentMarkdown: "",
+        keyTakeaways: [],
+        actionChecklist: [],
+        citations: [],
+        visualSvg: null,
+        featureImageUrl: null,
+        featureCaption: null,
+        featureImageStyle: null,
+        featureImagePrompt: null,
+        featureImageSource: null,
+        heroImageUrl: null,
+        heroImageSource: null,
+        chapterVisuals: [],
+        status: "pending",
+        updatedAt: now,
+      };
+      data.chapters.push(chapter);
+      await this.write(data);
+      return chapter;
+    });
+  }
+
+  async deleteChapter(userId: string, projectId: string, chapterIndex: number): Promise<boolean> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const project = data.projects.find((p) => p.id === projectId && p.userId === userId);
+      if (!project) throw new Error("Project not found.");
+      const before = data.chapters.length;
+      data.chapters = data.chapters.filter(
+        (c) => !(c.projectId === projectId && c.chapterIndex === chapterIndex),
+      );
+      if (data.chapters.length === before) return false;
+      await this.write(data);
+      return true;
+    });
+  }
+
+  async moveChapter(
+    userId: string,
+    projectId: string,
+    chapterIndex: number,
+    direction: "up" | "down",
+  ): Promise<EbookChapter[]> {
+    return this.serialize(async () => {
+      const data = await this.read();
+      const project = data.projects.find((p) => p.id === projectId && p.userId === userId);
+      if (!project) throw new Error("Project not found.");
+      const chapters = data.chapters
+        .filter((c) => c.projectId === projectId)
+        .sort((a, b) => a.chapterIndex - b.chapterIndex);
+      const pos = chapters.findIndex((c) => c.chapterIndex === chapterIndex);
+      if (pos < 0) throw new Error("Chapter not found.");
+      const targetPos = direction === "up" ? pos - 1 : pos + 1;
+      if (targetPos < 0 || targetPos >= chapters.length) return chapters;
+      const reordered = [...chapters];
+      [reordered[pos], reordered[targetPos]] = [reordered[targetPos], reordered[pos]];
+      // reassign sequential indices
+      reordered.forEach((c, i) => {
+        const idx = data.chapters.findIndex((x) => x.id === c.id);
+        if (idx >= 0) data.chapters[idx] = { ...data.chapters[idx], chapterIndex: i + 1 };
+      });
+      await this.write(data);
+      return data.chapters
+        .filter((c) => c.projectId === projectId)
+        .sort((a, b) => a.chapterIndex - b.chapterIndex);
+    });
+  }
 }

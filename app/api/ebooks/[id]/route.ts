@@ -18,6 +18,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 interface PatchBody {
+  title?: unknown;
+  subtitle?: unknown;
   ideaId?: unknown;
   designTheme?: unknown;
   designArchetype?: unknown;
@@ -30,6 +32,7 @@ interface PatchBody {
   artDirection?: unknown;
   visualStyle?: unknown;
   selectedTopic?: unknown;
+  targetBuyer?: unknown;
 }
 
 export async function PATCH(
@@ -46,6 +49,25 @@ export async function PATCH(
   const body = (await readJsonBody<PatchBody>(request)) ?? {};
   const patch: ProjectPatch = {};
 
+  if (typeof body.title === "string" && body.title.trim()) {
+    const currentOutline = project.outline;
+    patch.outline = {
+      title: body.title.trim().slice(0, 160),
+      subtitle:
+        typeof body.subtitle === "string"
+          ? body.subtitle.trim().slice(0, 200)
+          : currentOutline?.subtitle ?? "",
+      target_buyer: currentOutline?.target_buyer ?? project.targetBuyer ?? "",
+      core_promise: currentOutline?.core_promise ?? project.corePromise ?? "",
+      chapters: currentOutline?.chapters ?? [],
+    };
+  } else if (typeof body.subtitle === "string") {
+    const currentOutline = project.outline;
+    if (currentOutline) {
+      patch.outline = { ...currentOutline, subtitle: body.subtitle.trim().slice(0, 200) };
+    }
+  }
+
   if (typeof body.ideaId === "string" && body.ideaId.trim()) {
     const idea = project.research?.ideas.find(
       (item) => item.id === body.ideaId || item.topic === body.ideaId,
@@ -61,6 +83,14 @@ export async function PATCH(
 
   if (typeof body.selectedTopic === "string" && body.selectedTopic.trim()) {
     patch.selectedTopic = body.selectedTopic.trim().slice(0, 200);
+  }
+
+  if (body.targetBuyer !== undefined) {
+    const cleanBuyer =
+      typeof body.targetBuyer === "string"
+        ? body.targetBuyer.replace(/\s+/g, " ").trim().slice(0, 200)
+        : "";
+    patch.targetBuyer = cleanBuyer || null;
   }
 
   if (body.designTheme !== undefined) {

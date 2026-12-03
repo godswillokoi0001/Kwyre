@@ -6,6 +6,9 @@ import { countWords } from "@/lib/text";
 import { ChapterBadge } from "@/components/StatusBadge";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { MoreMenu } from "@/components/ui/MoreMenu";
+import { notifyToast } from "@/lib/ui/toast";
 import { apiJson, EmptyPanel, PanelHeading } from "./shared";
 import { ChapterEditor } from "./ChapterEditor";
 
@@ -85,6 +88,12 @@ export function PlanPanel({
   const [writingIndex, setWritingIndex] = useState<number | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [busyChapter, setBusyChapter] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<number | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [deleteIndex, setDeleteIndex] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const cancelRef = useRef(false);
 
   const writingStages = useMemo<ProgressStage[]>(() => {
@@ -282,6 +291,96 @@ export function PlanPanel({
     }
   }
 
+  async function addChapter() {
+    setAdding(true);
+    onError(null);
+    try {
+      const data = await apiJson<{ chapter: EbookChapter }>(
+        `/api/ebooks/${project.id}/chapters`,
+        { method: "POST", body: JSON.stringify({ title: "New chapter" }) },
+      );
+      const next = [...chapters, data.chapter].sort(
+        (a, b) => a.chapterIndex - b.chapterIndex,
+      );
+      onChapters(next);
+      onNotice(`Chapter ${data.chapter.chapterIndex} added.`);
+      notifyToast("Chapter added.");
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  async function moveChapter(index: number, direction: "up" | "down") {
+    setBusyChapter(`move-${index}`);
+    onError(null);
+    try {
+      const data = await apiJson<{ chapters: EbookChapter[] }>(
+        `/api/ebooks/${project.id}/chapters/move`,
+        { method: "POST", body: JSON.stringify({ chapterIndex: index, direction }) },
+      );
+      onChapters(data.chapters);
+      onNotice(`Chapter moved ${direction}.`);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyChapter(null);
+    }
+  }
+
+  async function renameChapter(index: number, nextTitle: string) {
+    const clean = nextTitle.trim();
+    if (!clean) {
+      onError("A chapter title is required.");
+      return;
+    }
+    setBusyChapter(`rename-${index}`);
+    onError(null);
+    try {
+      const data = await apiJson<{ chapter: EbookChapter }>(
+        `/api/ebooks/${project.id}/chapters/${index}`,
+        { method: "PATCH", body: JSON.stringify({ title: clean }) },
+      );
+      onChapters((previous) =>
+        previous.map((chapter) =>
+          chapter.chapterIndex === data.chapter.chapterIndex ? data.chapter : chapter,
+        ),
+      );
+      setRenaming(null);
+      onNotice(`Chapter ${index} renamed.`);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyChapter(null);
+    }
+  }
+
+  async function removeChapter(index: number) {
+    setDeleting(true);
+    onError(null);
+    try {
+      const response = await fetch(`/api/ebooks/${project.id}/chapters/${index}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || `Delete failed (HTTP ${response.status}).`);
+      }
+      const data = await apiJson<{ chapters: EbookChapter[] }>(
+        `/api/ebooks/${project.id}/chapters`,
+      ).catch(() => null);
+      const next = data?.chapters ?? chapters.filter((chapter) => chapter.chapterIndex !== index);
+      onChapters(next);
+      setDeleteIndex(null);
+      notifyToast(`Chapter ${index} deleted.`);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   async function saveChapter(
     index: number,
     payload: { title: string; summary: string; contentMarkdown: string },
@@ -440,6 +539,14 @@ export function PlanPanel({
                 >
                   {planning ? "Replanning…" : "Regenerate outline"}
                 </button>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => void addChapter()}
+                  disabled={adding || writingAll || writingIndex !== null}
+                >
+                  {adding ? "Adding…" : "+ Add chapter"}
+                </button>
               </div>
             </div>
             <div className="meter mt-3">
@@ -493,7 +600,82 @@ export function PlanPanel({
                           : "Write chapter"}
                     </button>
                     <span className="text-xs text-muted">{words.toLocaleString("en-US")} words</span>
+                    <MoreMenu
+                      items={[
+                        {
+                          label: "Move up",
+                          disabled:
+                            chapter.chapterIndex === 1 || busyChapter !== null || writingAll,
+                          onSelect: () => void moveChapter(chapter.chapterIndex, "up"),
+                        },
+                        {
+                          label: "Move down",
+                          disabled:
+                            chapter.chapterIndex === chapters.length ||
+                            busyChapter !== null ||
+                            writingAll,
+                          onSelect: () => void moveChapter(chapter.chapterIndex, "down"),
+                        },
+                        {
+                          label: "Rename chapter",
+                          disabled: busyChapter !== null || writingAll,
+                          onSelect: () => {
+                            setRenaming(chapter.chapterIndex);
+                            setRenameDraft(chapter.title);
+                          },
+                        },
+                        {
+                          label: "Delete chapter",
+                          tone: "danger",
+                          disabled: busyChapter !== null || writingAll,
+                          onSelect: () => setDeleteIndex(chapter.chapterIndex),
+                        },
+                      ]}
+                    />
                   </div>
+
+                  {renaming === chapter.chapterIndex ? (
+                    <form
+                      className="mt-2 flex flex-col gap-2 sm:flex-row"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void renameChapter(chapter.chapterIndex, renameDraft);
+                      }}
+                    >
+                      <label className="min-w-0 flex-1">
+                        <span className="sr-only">Chapter title</span>
+                        <input
+                          className="input h-11"
+                          value={renameDraft}
+                          maxLength={140}
+                          autoFocus
+                          disabled={busyChapter !== null}
+                          onChange={(event) => setRenameDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                              event.preventDefault();
+                              setRenaming(null);
+                            }
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="submit"
+                        className="btn-primary btn-sm min-h-11"
+                        disabled={busyChapter !== null || !renameDraft.trim()}
+                      >
+                        {busyChapter === `rename-${chapter.chapterIndex}` ? "Saving…" : "Save title"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm min-h-11"
+                        disabled={busyChapter !== null}
+                        onClick={() => setRenaming(null)}
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : null}
 
                   {editing === chapter.chapterIndex ? (
                     <ChapterEditor
@@ -508,6 +690,21 @@ export function PlanPanel({
               );
             })}
           </div>
+
+          <ConfirmDialog
+            open={deleteIndex !== null}
+            title={`Delete chapter ${deleteIndex ?? ""}?`}
+            description="This removes the chapter and its written content. Remaining chapters are renumbered automatically."
+            confirmLabel="Delete Chapter"
+            destructive
+            loading={deleting}
+            onCancel={() => {
+              if (!deleting) setDeleteIndex(null);
+            }}
+            onConfirm={() => {
+              if (deleteIndex !== null) void removeChapter(deleteIndex);
+            }}
+          />
         </>
       )}
     </section>

@@ -1,8 +1,10 @@
-import Link from "next/link";
 import { signOut } from "@/app/login/actions";
 import type { Viewer } from "@/lib/auth";
 import { Brand } from "./Brand";
 import { NavLinks } from "./NavLinks";
+import { MobileMoreSheet } from "./ui/MobileMoreSheet";
+import { MobileHeader } from "./ui/MobileHeader";
+import { Toaster } from "./ui/Toaster";
 
 export function AppShell({
   children,
@@ -15,8 +17,9 @@ export function AppShell({
 }) {
   return (
     <div className="min-h-screen bg-canvas">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-line bg-[#F7F5F1] px-4 py-6 xl:flex">
-        <div className="px-2">
+      {/* Desktop sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-line bg-white px-4 py-5 lg:flex">
+        <div className="px-1">
           <Brand />
         </div>
         <NavLinks variant="sidebar" />
@@ -43,29 +46,22 @@ export function AppShell({
         </div>
       </aside>
 
-      <div className="xl:pl-64">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-line bg-canvas/95 px-4 backdrop-blur xl:hidden">
-          <Brand compact />
-          <Link
-            href="/settings"
-            aria-label="Settings"
-            className="flex h-11 w-11 items-center justify-center rounded-lg border border-line bg-paper text-muted"
-          >
-            <svg viewBox="0 0 20 20" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-              <path d="M3 6h14M3 10h14M3 14h14" />
-              <circle cx="7" cy="6" r="1.6" fill="currentColor" stroke="none" />
-              <circle cx="13" cy="10" r="1.6" fill="currentColor" stroke="none" />
-              <circle cx="8" cy="14" r="1.6" fill="currentColor" stroke="none" />
-            </svg>
-          </Link>
-        </header>
+      <div className="lg:pl-[248px]">
+        {/* Mobile header */}
+        <MobileHeader />
 
-        <main className="mx-auto w-full max-w-6xl px-4 pb-28 pt-5 sm:px-6 xl:pb-12">{children}</main>
+        <main className="mx-auto w-full max-w-7xl px-4 pb-28 pt-5 sm:px-6 lg:px-8 lg:pb-12 lg:pt-7">
+          {children}
+        </main>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-canvas/95 px-3 pb-[max(8px,env(safe-area-inset-bottom))] pt-1 backdrop-blur xl:hidden">
+      {/* Mobile bottom tab bar */}
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 backdrop-blur pb-[env(safe-area-inset-bottom)] lg:hidden">
         <NavLinks variant="mobile" />
       </div>
+
+      <MobileMoreSheet />
+      <Toaster />
     </div>
   );
 }

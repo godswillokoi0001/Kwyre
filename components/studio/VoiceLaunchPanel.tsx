@@ -477,7 +477,7 @@ export function VoiceLaunchPanel({
               <button
                 type="button"
                 className={cn(
-                  "rounded-md px-2.5 py-1 transition-colors",
+                  "inline-flex min-h-11 items-center rounded-md px-2.5 transition-colors sm:min-h-9",
                   creatorMode === "auto" ? "bg-paper text-ink shadow-card" : "text-muted hover:text-ink",
                 )}
                 onClick={() => setCreatorMode("auto")}
@@ -487,7 +487,7 @@ export function VoiceLaunchPanel({
               <button
                 type="button"
                 className={cn(
-                  "rounded-md px-2.5 py-1 transition-colors",
+                  "inline-flex min-h-11 items-center rounded-md px-2.5 transition-colors sm:min-h-9",
                   creatorMode === "manual" ? "bg-paper text-ink shadow-card" : "text-muted hover:text-ink",
                 )}
                 onClick={() => setCreatorMode("manual")}

@@ -11,6 +11,8 @@ interface PatchBody {
   outreachStatus?: unknown;
   projectId?: unknown;
   bioSnippet?: unknown;
+  email?: unknown;
+  website?: unknown;
 }
 
 export async function PATCH(
@@ -49,6 +51,25 @@ export async function PATCH(
   if (body.bioSnippet !== undefined) {
     if (typeof body.bioSnippet !== "string") return errorResponse("Invalid bio.", 400);
     patch.bioSnippet = truncate(body.bioSnippet, 400);
+  }
+
+  if (body.email !== undefined) {
+    const raw = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (raw && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw)) {
+      return errorResponse("That email address is not valid.", 400);
+    }
+    patch.email = raw || null;
+    patch.emailType = raw ? "direct" : null;
+    patch.mxVerified = false;
+    patch.contactStatus = raw ? "unverified" : "dm_only";
+  }
+
+  if (body.website !== undefined) {
+    const raw = typeof body.website === "string" ? body.website.trim() : "";
+    if (raw && !/^https?:\/\//i.test(raw)) {
+      return errorResponse("A website link must start with http:// or https://.", 400);
+    }
+    patch.website = raw ? raw.slice(0, 300) : null;
   }
 
   if (Object.keys(patch).length === 0) return errorResponse("Nothing to update.", 400);

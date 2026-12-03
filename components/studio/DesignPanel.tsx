@@ -613,7 +613,7 @@ export function DesignPanel({
                     href={coverPreviewUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="mt-1 inline-block font-semibold text-accent underline decoration-accent/40"
+                    className="mt-1 inline-flex min-h-11 items-center font-semibold text-accent underline decoration-accent/40"
                   >
                     Open full cover ↗
                   </a>
@@ -633,7 +633,7 @@ export function DesignPanel({
             </button>
             <button
               type="button"
-              className="mt-2 w-full text-center text-xs font-semibold text-muted hover:text-ink"
+              className="mt-2 inline-flex min-h-11 w-full items-center justify-center text-center text-xs font-semibold text-muted hover:text-ink"
               onClick={onDone}
             >
               Open Export &amp; Print options →

@@ -201,4 +201,18 @@ export interface WorkspaceStore {
     patch: SideHustlePatch,
   ): Promise<SideHustleProject>;
   deleteSideHustle(userId: string, id: string): Promise<boolean>;
+  duplicateProject(userId: string, id: string): Promise<EbookProject>;
+  addChapter(
+    userId: string,
+    projectId: string,
+    title: string,
+    summary?: string,
+  ): Promise<EbookChapter>;
+  deleteChapter(userId: string, projectId: string, chapterIndex: number): Promise<boolean>;
+  moveChapter(
+    userId: string,
+    projectId: string,
+    chapterIndex: number,
+    direction: "up" | "down",
+  ): Promise<EbookChapter[]>;
 }

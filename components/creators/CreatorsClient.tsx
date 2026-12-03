@@ -4,9 +4,16 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import { CopyButton } from "@/components/studio/shared";
+import { AdaptiveSheet } from "@/components/ui/AdaptiveSheet";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HorizontalChipTabs } from "@/components/ui/HorizontalChipTabs";
+import { MoreMenu } from "@/components/ui/MoreMenu";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { gmailComposeUrl, mailtoUrl } from "@/lib/creators/links";
 import { platformLabel } from "@/lib/creators/url";
 import { cn } from "@/lib/cn";
+import { usePersistedViewState } from "@/lib/ui/usePersistedViewState";
+import { notifyToast } from "@/lib/ui/toast";
 import {
   CREATOR_OUTREACH_STATUSES,
   CREATOR_PLATFORMS,
@@ -150,7 +157,13 @@ export function CreatorsClient({
   storeMode: "local" | "supabase";
 }) {
   const [creators, setCreators] = useState(initialCreators);
-  const [filter, setFilter] = useState<FilterId>("all");
+  const [view, setView] = usePersistedViewState("kwyre:creators:view", {
+    filter: "all" as FilterId,
+    query: "",
+  });
+  const filter = view.filter;
+  const setFilter = (next: FilterId) =>
+    setView((previous) => ({ ...previous, filter: next }));
   const [niche, setNiche] = useState("");
   const [platform, setPlatform] = useState<CreatorPlatform | "any">("any");
   const [minFollowers, setMinFollowers] = useState("");
@@ -162,6 +175,14 @@ export function CreatorsClient({
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addUrl, setAddUrl] = useState("");
+  const [addNiche, setAddNiche] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; handle: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const selected = useMemo(
     () => creators.find((lead) => lead.id === selectedId) ?? null,
@@ -190,8 +211,18 @@ export function CreatorsClient({
             : filter === "partnered"
               ? creators.filter((lead) => lead.outreachStatus === "partnered")
               : creators;
-    return [...list].sort((a, b) => b.fitScore - a.fitScore);
-  }, [creators, filter]);
+    const query = view.query.trim().toLowerCase();
+    const searched = query
+      ? list.filter((lead) =>
+          [lead.name, lead.handle, lead.niche, lead.email, lead.bioSnippet]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase()
+            .includes(query),
+        )
+      : list;
+    return [...searched].sort((a, b) => b.fitScore - a.fitScore);
+  }, [creators, filter, view.query]);
 
   function mergeLead(updated: CreatorLead) {
     setCreators((previous) => {
@@ -319,6 +350,55 @@ export function CreatorsClient({
     }
   }
 
+  async function addCreator() {
+    if (!addUrl.trim()) {
+      setAddError("Paste a public creator profile URL.");
+      return;
+    }
+    setAdding(true);
+    setAddError(null);
+    try {
+      const data = await requestJson<{ creator: CreatorLead }>("/api/creators", {
+        method: "POST",
+        body: JSON.stringify({
+          profileUrl: addUrl.trim(),
+          niche: addNiche.trim(),
+          projectId: projectId || null,
+        }),
+      });
+      mergeLead(data.creator);
+      setAddOpen(false);
+      setAddUrl("");
+      setAddNiche("");
+      notifyToast(`Added ${data.creator.handle}.`);
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  async function deleteCreator() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const response = await fetch(`/api/creators/${deleteTarget.id}`, { method: "DELETE" });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || `Delete failed (HTTP ${response.status}).`);
+      }
+      setCreators((previous) => previous.filter((lead) => lead.id !== deleteTarget.id));
+      if (selectedId === deleteTarget.id) setSelectedId(null);
+      notifyToast(`Removed ${deleteTarget.handle}.`);
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const loaderTitle =
     mode === "discover"
       ? "Finding real micro-creators"
@@ -335,39 +415,52 @@ export function CreatorsClient({
 
   return (
     <div className="pb-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <p className="label">Sprint 3 · Outreach</p>
-          <h1 className="mt-2 font-serif text-3xl leading-tight">Micro-creator finder.</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            Real public profiles from live search and the YouTube Data API. Public emails only —
-            verified with a DNS MX check, or left empty and marked DM only. No invented handles,
-            follower counts, or addresses.
-          </p>
-        </div>
-        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+      <PageHeader
+        title="Micro-creator finder."
+        subtitle="Real public profiles from live search and the YouTube Data API. Public emails only — verified with a DNS MX check, or left empty and marked DM only."
+        primary={
           <button
             type="button"
             className="btn-primary w-full sm:w-auto"
-            onClick={() => {
-              const suffix =
-                filter === "email" ? "&contact=email" : filter === "dm" ? "&contact=dm" : "";
-              window.location.href = `/api/creators/export?format=csv${suffix}`;
-            }}
+            onClick={() => void discover()}
+            disabled={mode !== null}
           >
-            Export to Knowrevo (CSV)
+            {mode === "discover" ? "Searching…" : "Discover Creators"}
           </button>
+        }
+        secondary={
           <button
             type="button"
             className="btn-secondary w-full sm:w-auto"
             onClick={() => {
-              window.location.href = "/api/creators/export?format=json";
+              setAddError(null);
+              setAddOpen(true);
             }}
           >
-            JSON
+            + Add Creator
           </button>
-        </div>
-      </div>
+        }
+        more={
+          <MoreMenu
+            items={[
+              {
+                label: "Export to Knowrevo (CSV)",
+                onSelect: () => {
+                  const suffix =
+                    filter === "email" ? "&contact=email" : filter === "dm" ? "&contact=dm" : "";
+                  window.location.href = `/api/creators/export?format=csv${suffix}`;
+                },
+              },
+              {
+                label: "Export JSON",
+                onSelect: () => {
+                  window.location.href = "/api/creators/export?format=json";
+                },
+              },
+            ]}
+          />
+        }
+      />
 
       <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-muted">
         <span className="badge">{creators.length} leads</span>
@@ -475,23 +568,29 @@ export function CreatorsClient({
         </div>
       </section>
 
-      <div className="mt-5 flex flex-wrap gap-1 rounded-xl border border-line bg-[#F4F1EC] p-1">
-        {FILTERS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            aria-pressed={filter === item.id}
-            onClick={() => setFilter(item.id)}
-            className={cn(
-              "inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors sm:text-sm",
-              filter === item.id ? "bg-paper text-ink shadow-card" : "text-muted hover:text-ink",
-            )}
-          >
-            {item.label}
-            <span className="text-[10px] tabular-nums text-accent">{counts[item.id]}</span>
-          </button>
-        ))}
-      </div>
+      <label htmlFor="creator-search" className="mt-5 block text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+        Search saved creators
+        <input
+          id="creator-search"
+          className="input mt-1.5"
+          value={view.query}
+          onChange={(event) =>
+            setView((previous) => ({ ...previous, query: event.target.value }))
+          }
+          placeholder="Name, handle, niche, or email"
+        />
+      </label>
+
+      <HorizontalChipTabs
+        className="mt-3"
+        value={filter}
+        onChange={setFilter}
+        tabs={FILTERS.map((item) => ({
+          id: item.id,
+          label: item.label,
+          count: counts[item.id],
+        }))}
+      />
 
       {visible.length === 0 ? (
         <div className="card mt-4 flex flex-col items-start gap-3 p-6">
@@ -574,6 +673,25 @@ export function CreatorsClient({
                   >
                     Profile ↗
                   </a>
+                  <MoreMenu
+                    items={[
+                      { label: "Open details", onSelect: () => setSelectedId(lead.id) },
+                      ...CREATOR_OUTREACH_STATUSES.filter(
+                        (status) => status !== lead.outreachStatus,
+                      ).map((status) => ({
+                        label: `Mark ${STATUS_LABEL[status].toLowerCase()}`,
+                        onSelect: () => void updateLead(lead, { outreachStatus: status }),
+                      })),
+                      {
+                        label: "Delete lead",
+                        tone: "danger" as const,
+                        onSelect: () => {
+                          setDeleteError(null);
+                          setDeleteTarget({ id: lead.id, handle: lead.handle });
+                        },
+                      },
+                    ]}
+                  />
                 </div>
               </article>
             );
@@ -582,36 +700,68 @@ export function CreatorsClient({
       )}
 
       {selected ? (
-        <div className="fixed inset-0 z-40 flex justify-end">
-          <button
-            type="button"
-            aria-label="Close creator details"
-            className="absolute inset-0 bg-[#111214]/35"
-            onClick={() => setSelectedId(null)}
-          />
-          <aside
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="creator-drawer-title"
-            className="relative flex h-full w-full max-w-md flex-col overflow-y-auto bg-canvas p-4 pb-24 shadow-xl sm:p-5"
-          >
-            <div className="flex items-start justify-between gap-3">
+        <AdaptiveSheet
+          open
+          onClose={() => setSelectedId(null)}
+          title={selected.name || selected.handle}
+          footer={
+            <div className="flex flex-col gap-2">
+              {selected.pitch && selected.email ? (
+                <a
+                  href={gmailComposeUrl({
+                    to: selected.email,
+                    subject: selected.pitch.emailSubject,
+                    body: selected.pitch.emailBody,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-primary w-full"
+                >
+                  Open in Gmail
+                </a>
+              ) : null}
+              {selected.pitch ? (
+                <CopyButton
+                  className="w-full"
+                  label="Copy DM"
+                  text={selected.pitch.dmMessage}
+                />
+              ) : null}
+              {selected.pitch ? (
+                <Link
+                  href={`/ebooks/${selected.pitch.projectId}?tab=voice&creator=${selected.id}`}
+                  className="btn-secondary w-full"
+                >
+                  Adapt Ebook to Voice →
+                </Link>
+              ) : null}
+              {!selected.pitch ? (
+                <p className="text-[11px] leading-5 text-muted">
+                  Generate a pitch in this sheet to unlock Gmail, DM copy, and voice adaptation.
+                </p>
+              ) : null}
+            </div>
+          }
+        >
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
                   {platformLabel(selected.platform)} · Fit {selected.fitScore}
                 </p>
-                <h2 id="creator-drawer-title" className="mt-1 break-words font-serif text-xl leading-snug">
-                  {selected.name || selected.handle}
-                </h2>
-                <p className="break-all text-xs text-muted">{selected.handle}</p>
+                <p className="mt-1 break-all text-xs text-muted">{selected.handle}</p>
               </div>
-              <button
-                type="button"
-                className="btn-secondary shrink-0"
-                onClick={() => setSelectedId(null)}
-              >
-                Close
-              </button>
+              <MoreMenu
+                items={[
+                  {
+                    label: "Delete lead",
+                    tone: "danger",
+                    onSelect: () => {
+                      setDeleteError(null);
+                      setDeleteTarget({ id: selected.id, handle: selected.handle });
+                    },
+                  },
+                ]}
+              />
             </div>
 
             <div className="mt-3 flex flex-wrap gap-1.5 text-[10px] text-muted">
@@ -836,8 +986,115 @@ export function CreatorsClient({
                 you own survive.
               </p>
             )}
-          </aside>
+        </AdaptiveSheet>
+      ) : null}
+
+      <AdaptiveSheet
+        open={addOpen}
+        onClose={() => {
+          if (!adding) setAddOpen(false);
+        }}
+        title="Add a creator manually"
+        footer={
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              className="btn-secondary min-h-11 w-full sm:w-auto"
+              disabled={adding}
+              onClick={() => setAddOpen(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn-primary min-h-11 w-full sm:w-auto"
+              disabled={adding}
+              onClick={() => void addCreator()}
+            >
+              {adding ? "Adding…" : "Add creator"}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm leading-6 text-muted">
+            Paste a real Instagram, TikTok, YouTube, newsletter, or website profile. The handle and
+            platform are read from the URL — nothing is invented.
+          </p>
+          <div>
+            <label htmlFor="add-profile" className="label">
+              Public profile URL
+            </label>
+            <input
+              id="add-profile"
+              className="input mt-1.5"
+              value={addUrl}
+              maxLength={300}
+              disabled={adding}
+              onChange={(event) => setAddUrl(event.target.value)}
+              placeholder="https://instagram.com/handle"
+            />
+          </div>
+          <div>
+            <label htmlFor="add-niche" className="label">
+              Niche (optional)
+            </label>
+            <input
+              id="add-niche"
+              className="input mt-1.5"
+              value={addNiche}
+              maxLength={160}
+              disabled={adding}
+              onChange={(event) => setAddNiche(event.target.value)}
+              placeholder="freelance pricing for designers"
+            />
+          </div>
+          <div>
+            <label htmlFor="add-project" className="label">
+              Link to ebook (optional)
+            </label>
+            <select
+              id="add-project"
+              className="input mt-1.5"
+              value={projectId}
+              disabled={adding}
+              onChange={(event) => setProjectId(event.target.value)}
+            >
+              <option value="">No project yet</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          {addError ? (
+            <p className="rounded-lg border border-[#E6C9C4] bg-[#FBF0EE] px-3 py-2 text-xs text-[#8C3A2B]">
+              {addError}
+            </p>
+          ) : null}
         </div>
+      </AdaptiveSheet>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget ? `Delete ${deleteTarget.handle}?` : "Delete lead?"}
+        description="This removes the saved lead and its generated pitch. Linked ebooks are not changed."
+        confirmLabel="Delete Lead"
+        destructive
+        loading={deleting}
+        onCancel={() => {
+          if (!deleting) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
+        onConfirm={() => void deleteCreator()}
+      />
+      {deleteError ? (
+        <p className="mt-3 rounded-lg border border-[#E6C9C4] bg-[#FBF0EE] px-3 py-2 text-xs text-[#8C3A2B]">
+          {deleteError}
+        </p>
       ) : null}
     </div>
   );

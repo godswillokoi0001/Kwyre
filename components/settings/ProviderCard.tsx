@@ -32,12 +32,13 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) {
   const [apiKey, setApiKey] = useState("");
   const [accountId, setAccountId] = useState(saved?.accountId ?? "");
-  const [busy, setBusy] = useState<"save" | "test" | "remove" | null>(null);
+  const [busy, setBusy] = useState<"save" | "test" | "remove" | "toggle" | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
 
   const configured = Boolean(saved);
   const failed = Boolean(saved?.lastStatus?.startsWith("failed"));
+  const paused = configured && saved?.isActive === false;
 
   async function save() {
     setBusy("save");
@@ -93,6 +94,26 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
     }
   }
 
+  async function toggleActive() {
+    if (!saved) return;
+    setBusy("toggle");
+    setConfirmingRemove(false);
+    onError(null);
+    onNotice(null);
+    try {
+      const data = await json<{ keys: ProviderKeyPublic[] }>("/api/settings/keys", {
+        method: "PATCH",
+        body: JSON.stringify({ provider: meta.id, isActive: !saved.isActive }),
+      });
+      onKeys(data.keys);
+      onNotice(`${meta.label} ${saved.isActive ? "paused" : "resumed"}.`);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function remove() {
     setBusy("remove");
     setConfirmingRemove(false);
@@ -120,15 +141,24 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
             <span
               className={cn(
                 "h-2 w-2 rounded-full",
-                !configured ? "bg-[#C9C4BA]" : failed ? "bg-[#B4553F]" : "bg-accent",
+                !configured
+                  ? "bg-[#C9C4BA]"
+                  : paused
+                    ? "bg-[#C29A4A]"
+                    : failed
+                      ? "bg-[#B4553F]"
+                      : "bg-accent",
               )}
             />
             <h3 className="text-sm font-semibold">{meta.label}</h3>
             {configured ? (
-              <span className="badge">{saved?.source === "env" ? "Env" : "Saved"}</span>
+              <span className={paused ? "badge" : "badge-accent"}>
+                ● {paused ? "Paused" : "Connected"}
+              </span>
             ) : (
               <span className="badge">Not configured</span>
             )}
+            {configured && saved?.source === "env" ? <span className="badge">Env</span> : null}
           </div>
           <p className="mt-1 text-xs leading-5 text-muted">{meta.blurb}</p>
         </div>
@@ -201,6 +231,16 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
         >
           {busy === "test" ? "Testing…" : "Test"}
         </button>
+        {configured ? (
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => void toggleActive()}
+            disabled={busy !== null}
+          >
+            {busy === "toggle" ? "Saving…" : paused ? "Resume" : "Pause"}
+          </button>
+        ) : null}
         {configured && saved?.source === "workspace" ? (
           confirmingRemove ? (
             <>

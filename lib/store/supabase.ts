@@ -1181,4 +1181,138 @@ export class SupabaseStore implements WorkspaceStore {
     if (error) this.fail(error);
     return Array.isArray(data) && data.length > 0;
   }
+
+  async duplicateProject(userId: string, id: string): Promise<EbookProject> {
+    const source = await this.getProject(userId, id);
+    if (!source) throw new Error("Project not found.");
+    const now = new Date().toISOString();
+    const payload = sanitizeForPostgresJson({
+      user_id: userId,
+      status: source.status,
+      niche_query: source.nicheQuery,
+      selected_topic: source.selectedTopic,
+      target_buyer: source.targetBuyer,
+      core_promise: source.corePromise,
+      before_state: source.beforeState,
+      after_state: source.afterState,
+      research_json: source.research,
+      outline_json: source.outline,
+      design_theme: source.designTheme,
+      design_archetype: source.designArchetype,
+      design_spec_json: source.designSpec,
+      design_status: source.designStatus,
+      author_name: source.authorName,
+      art_direction_json: source.artDirection,
+      visual_style: source.visualStyle,
+      cover_image_source: source.coverImageSource,
+      word_count: source.wordCount,
+      created_at: now,
+      updated_at: now,
+    });
+    const { data, error } = await this.client
+      .from("ebook_projects")
+      .insert(payload)
+      .select("*")
+      .single();
+    if (error || !data) this.fail(error, "ebook_projects", "insert");
+    const copy = rowToProject(data as Row);
+    // copy chapters
+    const chapters = await this.listChapters(userId, id);
+    if (chapters.length > 0) {
+      const rows = sanitizeForPostgresJson(
+        chapters.map((ch) => ({
+          project_id: copy.id,
+          chapter_index: ch.chapterIndex,
+          title: ch.title,
+          summary: ch.summary,
+          content_markdown: ch.contentMarkdown,
+          key_takeaways: ch.keyTakeaways,
+          action_checklist: ch.actionChecklist,
+          citations: ch.citations,
+          visual_svg: ch.visualSvg,
+          feature_image_url: ch.featureImageUrl,
+          feature_caption: ch.featureCaption,
+          feature_image_style: ch.featureImageStyle,
+          feature_image_prompt: ch.featureImagePrompt,
+          feature_image_source: ch.featureImageSource,
+          hero_image_url: ch.heroImageUrl,
+          hero_image_source: ch.heroImageSource,
+          chapter_visuals_json: ch.chapterVisuals,
+          status: ch.status,
+          updated_at: now,
+        })),
+      );
+      const { error: chErr } = await this.client.from("ebook_chapters").insert(rows);
+      if (chErr) this.fail(chErr, "ebook_chapters", "insert");
+    }
+    return copy;
+  }
+
+  async addChapter(userId: string, projectId: string, title: string, summary = ""): Promise<EbookChapter> {
+    const project = await this.getProject(userId, projectId);
+    if (!project) throw new Error("Project not found.");
+    const chapters = await this.listChapters(userId, projectId);
+    const maxIndex = chapters.reduce((m, c) => Math.max(m, c.chapterIndex), 0);
+    const now = new Date().toISOString();
+    const { data, error } = await this.client
+      .from("ebook_chapters")
+      .insert(
+        sanitizeForPostgresJson({
+          project_id: projectId,
+          chapter_index: maxIndex + 1,
+          title: title.trim().slice(0, 140) || `Chapter ${maxIndex + 1}`,
+          summary: summary.trim().slice(0, 320),
+          content_markdown: "",
+          key_takeaways: [],
+          action_checklist: [],
+          citations: [],
+          status: "pending",
+          updated_at: now,
+        }),
+      )
+      .select("*")
+      .single();
+    if (error || !data) this.fail(error, "ebook_chapters", "insert");
+    return rowToChapter(data as Row);
+  }
+
+  async deleteChapter(userId: string, projectId: string, chapterIndex: number): Promise<boolean> {
+    const project = await this.getProject(userId, projectId);
+    if (!project) throw new Error("Project not found.");
+    const { data, error } = await this.client
+      .from("ebook_chapters")
+      .delete()
+      .eq("project_id", projectId)
+      .eq("chapter_index", chapterIndex)
+      .select("id");
+    if (error) this.fail(error, "ebook_chapters", "delete");
+    return Array.isArray(data) && data.length > 0;
+  }
+
+  async moveChapter(
+    userId: string,
+    projectId: string,
+    chapterIndex: number,
+    direction: "up" | "down",
+  ): Promise<EbookChapter[]> {
+    const project = await this.getProject(userId, projectId);
+    if (!project) throw new Error("Project not found.");
+    const chapters = await this.listChapters(userId, projectId);
+    const pos = chapters.findIndex((c) => c.chapterIndex === chapterIndex);
+    if (pos < 0) throw new Error("Chapter not found.");
+    const targetPos = direction === "up" ? pos - 1 : pos + 1;
+    if (targetPos < 0 || targetPos >= chapters.length) return chapters;
+    const reordered = [...chapters];
+    [reordered[pos], reordered[targetPos]] = [reordered[targetPos], reordered[pos]];
+    for (let i = 0; i < reordered.length; i++) {
+      const ch = reordered[i];
+      const { error } = await this.client
+        .from("ebook_chapters")
+        .update({ chapter_index: i + 1, updated_at: new Date().toISOString() })
+        .eq("project_id", projectId)
+        .eq("id", ch.id);
+      if (error) this.fail(error, "ebook_chapters", "update");
+    }
+    return this.listChapters(userId, projectId);
+  }
 }

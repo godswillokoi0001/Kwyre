@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CreatorVoiceProfile,
@@ -15,10 +16,14 @@ import {
   runAutoBuildPipeline,
   type AutoBuildReceipt,
 } from "@/lib/ebooks/autoBuild";
-import { DeleteProjectButton } from "@/components/DeleteProjectButton";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import { StatusBadge } from "@/components/StatusBadge";
-import { cn } from "@/lib/cn";
+import { AdaptiveSheet } from "@/components/ui/AdaptiveSheet";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { InlineEdit } from "@/components/ui/InlineEdit";
+import { MoreMenu } from "@/components/ui/MoreMenu";
+import { StepTabs, type StepTab } from "@/components/ui/StepTabs";
+import { notifyToast } from "@/lib/ui/toast";
 import { ResearchPanel } from "./ResearchPanel";
 import { PlanPanel } from "./PlanPanel";
 import { DesignPanel } from "./DesignPanel";
@@ -84,6 +89,18 @@ export function EbookStudio({
   const [tab, setTab] = useState<StudioTab>(() => initialTab ?? defaultStudioTab(initialProject));
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const router = useRouter();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailTitle, setDetailTitle] = useState("");
+  const [detailSubtitle, setDetailSubtitle] = useState("");
+  const [detailAuthor, setDetailAuthor] = useState("");
+  const [detailBuyer, setDetailBuyer] = useState("");
+  const [savingDetails, setSavingDetails] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [duplicating, setDuplicating] = useState(false);
 
   // Auto-Build state
   const [autoBuilding, setAutoBuilding] = useState(false);
@@ -204,39 +221,198 @@ export function EbookStudio({
     project.nicheQuery ||
     "Untitled project";
 
+  const writtenChapters = chapters.filter((chapter) => chapter.status === "done").length;
+  const allWritten = chapters.length > 0 && writtenChapters === chapters.length;
+
+  const steps: StepTab[] = TABS.map((item) => ({
+    id: item.id,
+    label: item.label,
+    step: item.step,
+    done:
+      item.id === "research"
+        ? Boolean(project.research && project.selectedTopic)
+        : item.id === "titles"
+          ? Boolean(project.outline?.title)
+          : item.id === "plan"
+            ? allWritten
+            : item.id === "design"
+              ? project.designStatus === "ready"
+              : item.id === "export"
+                ? Boolean(project.pdfPublicUrl)
+                : item.id === "voice"
+                  ? Boolean(voiceProfile)
+                  : Boolean(whopListing),
+  }));
+
+  function openDetails() {
+    setDetailTitle(project.outline?.title ?? "");
+    setDetailSubtitle(project.outline?.subtitle ?? "");
+    setDetailAuthor(project.authorName ?? "");
+    setDetailBuyer(project.targetBuyer ?? "");
+    setDetailsError(null);
+    setDetailsOpen(true);
+  }
+
+  async function saveDetails() {
+    if (!detailTitle.trim()) {
+      setDetailsError("A book title is required.");
+      return;
+    }
+    setSavingDetails(true);
+    setDetailsError(null);
+    try {
+      const response = await fetch(`/api/ebooks/${project.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: detailTitle.trim(),
+          subtitle: detailSubtitle.trim(),
+          authorName: detailAuthor.trim(),
+          targetBuyer: detailBuyer.trim(),
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        project?: EbookProject;
+        error?: string;
+      };
+      if (!response.ok || !data.project) {
+        throw new Error(data.error || `Save failed (HTTP ${response.status}).`);
+      }
+      setProject(data.project);
+      setSelectedTitle(data.project.outline?.title ?? "");
+      setSelectedSubtitle(data.project.outline?.subtitle ?? "");
+      setDetailsOpen(false);
+      notifyToast("Book details saved.");
+    } catch (err) {
+      setDetailsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingDetails(false);
+    }
+  }
+
+  async function renameBook(next: string) {
+    const response = await fetch(`/api/ebooks/${project.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: next }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      project?: EbookProject;
+      error?: string;
+    };
+    if (!response.ok || !data.project) {
+      throw new Error(data.error || `Rename failed (HTTP ${response.status}).`);
+    }
+    setProject(data.project);
+    setSelectedTitle(data.project.outline?.title ?? "");
+    notifyToast(`Renamed to “${next}”.`);
+  }
+
+  async function duplicateBook() {
+    setDuplicating(true);
+    try {
+      const response = await fetch(`/api/ebooks/${project.id}/duplicate`, { method: "POST" });
+      const data = (await response.json().catch(() => ({}))) as {
+        project?: { id: string };
+        error?: string;
+      };
+      if (!response.ok || !data.project) {
+        throw new Error(data.error || `Duplicate failed (HTTP ${response.status}).`);
+      }
+      notifyToast(`Duplicated “${title}”.`);
+      router.push(`/ebooks/${data.project.id}`);
+    } catch (err) {
+      notifyToast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setDuplicating(false);
+    }
+  }
+
+  function downloadMarkdownBackup() {
+    const lines = [
+      `# ${project.outline?.title || title}`,
+      "",
+      project.outline?.subtitle || project.corePromise || "",
+      project.authorName ? `\nBy ${project.authorName}` : "",
+      "",
+    ];
+    for (const chapter of [...chapters].sort((a, b) => a.chapterIndex - b.chapterIndex)) {
+      lines.push(`## ${chapter.chapterIndex}. ${chapter.title}`, "");
+      if (chapter.summary) lines.push(`> ${chapter.summary}`, "");
+      lines.push(chapter.contentMarkdown || "_Not written yet._", "");
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${(project.outline?.title || title)
+      .replace(/[^a-z0-9]+/gi, "-")
+      .slice(0, 60)
+      .toLowerCase() || "kwyre-book"}.md`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    notifyToast("Markdown backup downloaded.");
+  }
+
+  async function confirmDelete() {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const response = await fetch(`/api/ebooks/${project.id}`, { method: "DELETE" });
+      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) throw new Error(data.error || `Delete failed (HTTP ${response.status}).`);
+      router.push("/ebooks");
+      router.refresh();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <div className="pb-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Link href="/" className="inline-flex min-h-11 items-center text-xs font-semibold text-muted hover:text-ink">
-          ← All projects
+        <Link href="/ebooks" className="inline-flex min-h-11 items-center text-xs font-semibold text-muted hover:text-ink">
+          ← All ebooks
         </Link>
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] text-muted">
-            {storeMode === "local" ? "Local workspace" : "Cloud workspace"}
-          </span>
-          <DeleteProjectButton
-            id={project.id}
-            title={title}
-            kind="ebook"
-            showLabel
-            redirectTo="/ebooks"
-          />
-        </div>
+        <span className="text-[11px] text-muted">
+          {storeMode === "local" ? "Local workspace" : "Cloud workspace"}
+        </span>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="font-serif text-2xl leading-tight sm:text-3xl">{title}</h1>
-          <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
+      <div className="mt-3 flex flex-col gap-3">
+        <div className="min-w-0">
+          <InlineEdit
+            value={project.outline?.title || project.selectedTopic || project.nicheQuery || ""}
+            onSave={renameBook}
+            label="book"
+            placeholder="Untitled project"
+            className="font-serif text-2xl font-semibold leading-tight sm:text-[32px]"
+          />
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <StatusBadge status={project.status} />
+            <span className="badge tabular-nums">
+              {project.wordCount.toLocaleString("en-US")} words
+            </span>
+            <span className="badge tabular-nums">
+              {chapters.length} chapter{chapters.length === 1 ? "" : "s"}
+            </span>
+            <span className="hidden text-xs text-muted sm:inline">{project.authorName || "No author yet"}</span>
+          </div>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             {project.corePromise ||
               project.research?.ideas[0]?.core_pain ||
               "Start with live research or run 1-Click Auto-Build (>= 89) to go from niche to finished magazine PDF."}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            className="btn-primary btn-sm min-h-11"
+            className="btn-primary min-h-11 w-full sm:w-auto"
             onClick={() => void startAutoBuild()}
             disabled={autoBuilding}
           >
@@ -245,16 +421,144 @@ export function EbookStudio({
           {autoBuilding ? (
             <button
               type="button"
-              className="btn-secondary btn-sm min-h-11"
+              className="btn-secondary min-h-11 w-full sm:w-auto"
               onClick={() => autoAbortRef.current?.abort()}
             >
               Stop / Pause
             </button>
-          ) : null}
-          <StatusBadge status={project.status} />
-          <span className="text-xs text-muted">{project.wordCount.toLocaleString("en-US")} words</span>
+          ) : (
+            <button
+              type="button"
+              className="btn-secondary min-h-11 w-full sm:w-auto"
+              disabled={chapters.length === 0}
+              onClick={() => setTab("export")}
+            >
+              Export PDF
+            </button>
+          )}
+          <MoreMenu
+            className="w-full sm:w-auto"
+            items={[
+              { label: "Edit book details", onSelect: openDetails },
+              {
+                label: duplicating ? "Duplicating…" : "Duplicate book",
+                onSelect: () => void duplicateBook(),
+                disabled: duplicating,
+              },
+              { label: "Download Markdown (.md)", onSelect: downloadMarkdownBackup },
+              {
+                label: "Delete book",
+                tone: "danger",
+                onSelect: () => {
+                  setDeleteError(null);
+                  setDeleteOpen(true);
+                },
+              },
+            ]}
+          />
         </div>
       </div>
+
+      <AdaptiveSheet
+        open={detailsOpen}
+        onClose={() => {
+          if (!savingDetails) setDetailsOpen(false);
+        }}
+        title="Edit book details"
+        footer={
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              className="btn-secondary min-h-11 w-full sm:w-auto"
+              disabled={savingDetails}
+              onClick={() => setDetailsOpen(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn-primary min-h-11 w-full sm:w-auto"
+              disabled={savingDetails}
+              onClick={() => void saveDetails()}
+            >
+              {savingDetails ? "Saving…" : "Save details"}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <div>
+            <label htmlFor="book-title" className="label">Title</label>
+            <input
+              id="book-title"
+              className="input mt-1.5"
+              value={detailTitle}
+              maxLength={160}
+              disabled={savingDetails}
+              onChange={(event) => setDetailTitle(event.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="book-subtitle" className="label">Subtitle</label>
+            <input
+              id="book-subtitle"
+              className="input mt-1.5"
+              value={detailSubtitle}
+              maxLength={200}
+              disabled={savingDetails}
+              onChange={(event) => setDetailSubtitle(event.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="book-author" className="label">Author / brand name</label>
+            <input
+              id="book-author"
+              className="input mt-1.5"
+              value={detailAuthor}
+              maxLength={80}
+              disabled={savingDetails}
+              onChange={(event) => setDetailAuthor(event.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="book-buyer" className="label">Target reader</label>
+            <input
+              id="book-buyer"
+              className="input mt-1.5"
+              value={detailBuyer}
+              maxLength={200}
+              disabled={savingDetails}
+              onChange={(event) => setDetailBuyer(event.target.value)}
+            />
+          </div>
+          {detailsError ? (
+            <p className="rounded-lg border border-[#E6C9C4] bg-[#FBF0EE] px-3 py-2 text-xs text-[#8C3A2B]">
+              {detailsError}
+            </p>
+          ) : null}
+        </div>
+      </AdaptiveSheet>
+
+      <ConfirmDialog
+        open={deleteOpen}
+        title={`Delete ‘${title}’?`}
+        description="This permanently removes the book, its chapters, design, voice profile, launch kit, and any linked Whop listing record."
+        confirmLabel="Delete Book"
+        destructive
+        loading={deleting}
+        onCancel={() => {
+          if (!deleting) {
+            setDeleteOpen(false);
+            setDeleteError(null);
+          }
+        }}
+        onConfirm={() => void confirmDelete()}
+      />
+      {deleteError ? (
+        <p className="mt-3 rounded-lg border border-[#E6C9C4] bg-[#FBF0EE] px-3 py-2 text-xs text-[#8C3A2B]">
+          {deleteError}
+        </p>
+      ) : null}
 
       <LiveActionLoader
         title={autoStageDetail || "Running 1-Click Auto-Build (Score >= 89)"}
@@ -292,30 +596,12 @@ export function EbookStudio({
         </div>
       ) : null}
 
-      <div
-        role="tablist"
-        aria-label="Ebook studio steps"
-        className="mt-5 grid grid-cols-3 gap-1 rounded-xl border border-line bg-[#F4F1EC] p-1 sm:grid-cols-7"
-      >
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            role="tab"
-            type="button"
-            aria-selected={tab === item.id}
-            onClick={() => setTab(item.id)}
-            className={cn(
-              "flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs font-semibold transition-colors sm:text-sm",
-              tab === item.id
-                ? "bg-paper text-ink shadow-card"
-                : "text-muted hover:text-ink",
-            )}
-          >
-            <span className="hidden text-[10px] tabular-nums text-accent sm:inline">{item.step}</span>
-            <span className="truncate">{item.label}</span>
-          </button>
-        ))}
-      </div>
+      <StepTabs
+        className="mt-5"
+        steps={steps}
+        value={tab}
+        onChange={(next) => setTab(next as StudioTab)}
+      />
 
       {error ? (
         <div className="mt-4 flex items-start justify-between gap-3 rounded-lg border border-[#E6C9C4] bg-[#FBF0EE] px-3 py-2.5 text-sm text-[#8C3A2B]">

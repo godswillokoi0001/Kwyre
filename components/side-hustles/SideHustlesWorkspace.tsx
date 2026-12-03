@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useState } from "react";
 import { DeleteProjectButton } from "@/components/DeleteProjectButton";
+import { InlineEdit } from "@/components/ui/InlineEdit";
 import { SIDE_HUSTLE_MODULES, type SideHustleModule, type SideHustleProject } from "@/lib/types";
+import { notifyToast } from "@/lib/ui/toast";
 
 const COPY: Record<
   SideHustleModule,
@@ -45,6 +47,23 @@ export function SideHustlesWorkspace({
 
   function handleDeleted(deletedId: string) {
     setProjects((prev) => prev.filter((item) => item.id !== deletedId));
+  }
+
+  async function renameProject(id: string, title: string) {
+    const response = await fetch(`/api/side-hustles/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      project?: SideHustleProject;
+      error?: string;
+    };
+    if (!response.ok || !data.project) {
+      throw new Error(data.error || `Rename failed (HTTP ${response.status}).`);
+    }
+    setProjects((prev) => prev.map((item) => (item.id === id ? data.project! : item)));
+    notifyToast(`Renamed to “${title}”.`);
   }
 
   return (
@@ -116,9 +135,12 @@ export function SideHustlesWorkspace({
                       <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-accent">
                         {moduleMeta?.label ?? project.moduleType}
                       </p>
-                      <h3 className="mt-0.5 break-words font-serif text-base leading-snug">
-                        {project.title}
-                      </h3>
+                      <InlineEdit
+                        value={project.title}
+                        label="package"
+                        onSave={(next) => renameProject(project.id, next)}
+                        className="mt-0.5 font-serif text-base font-semibold leading-snug"
+                      />
                     </div>
                     <span className="badge shrink-0">{project.status}</span>
                   </div>
