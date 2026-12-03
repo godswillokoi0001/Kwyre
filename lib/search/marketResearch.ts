@@ -6,6 +6,7 @@ import type {
   VerifiedSource,
 } from "@/lib/types";
 import { clampInt, slugify, truncate, uniqueBy } from "@/lib/text";
+import { stripLoneSurrogatesAndNul } from "@/lib/json/postgresSanitize";
 import { runApifySearch } from "./apify";
 import { fetchRedditSearch, type RedditPost } from "./reddit";
 import {
@@ -181,7 +182,9 @@ export function buildEvidenceDigest(evidence: ResearchEvidence, maxChars = 9_000
     return `${index + 1}. [${item.platform}] ${truncate(item.title, 160)}${detail}\n   URL: ${item.url}`;
   });
   const digest = lines.join("\n");
-  return digest.length > maxChars ? `${digest.slice(0, maxChars)}\n[digest truncated]` : digest;
+  return digest.length > maxChars
+    ? `${stripLoneSurrogatesAndNul(digest.slice(0, maxChars))}\n[digest truncated]`
+    : stripLoneSurrogatesAndNul(digest);
 }
 
 function marketplaceProducts(evidence: ResearchEvidence): PaidProduct[] {

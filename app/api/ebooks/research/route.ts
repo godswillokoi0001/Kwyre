@@ -1,4 +1,5 @@
 import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { sanitizeForPostgresJson } from "@/lib/json/postgresSanitize";
 import { getGatewayKeys, getSearchKeys } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import type { ResearchIdea } from "@/lib/types";
@@ -90,11 +91,11 @@ export async function POST(request: Request) {
   };
   let updated;
   try {
-    updated = await store.updateProject(auth.viewer.userId, savedProject.id, {
+    updated = await store.updateProject(auth.viewer.userId, savedProject.id, sanitizeForPostgresJson({
       research: { ideas, meta },
       nicheQuery: seed || savedProject.nicheQuery || "Live trending pain discovery",
       status: "researching",
-    });
+    }));
   } catch (error) {
     logResearchFailure("research", "save research to ebook_projects", error);
     return errorResponse(messageOf(error) || "Could not save synthesized research.", 500);

@@ -1,5 +1,6 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { normalizeSupabaseBaseUrl } from "@/lib/supabase/admin";
 
 type CookieToSet = { name: string; value: string; options: CookieOptions };
 
@@ -12,7 +13,7 @@ export function supabaseConfigured(): boolean {
 
 /** Cookie-bound auth client. Returns null until Supabase env vars exist. */
 export async function createSupabaseServerClient() {
-  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim();
+  const url = normalizeSupabaseBaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
   const anonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "").trim();
   if (!url || !anonKey) return null;
 

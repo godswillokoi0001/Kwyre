@@ -1,4 +1,5 @@
 import type { SearchProviderId } from "@/lib/types";
+import { stripLoneSurrogatesAndNul } from "@/lib/json/postgresSanitize";
 
 export const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36 DigitalProductSuite/1.0";
@@ -82,17 +83,24 @@ const HTML_ENTITIES: Record<string, string> = {
 };
 
 export function decodeHtmlEntities(value: string): string {
-  return (value ?? "").replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, entity: string) => {
+  const decoded = (value ?? "").replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, entity: string) => {
     if (entity.startsWith("#x") || entity.startsWith("#X")) {
       const code = Number.parseInt(entity.slice(2), 16);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+      if (Number.isFinite(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)) {
+        return String.fromCodePoint(code);
+      }
+      return "";
     }
     if (entity.startsWith("#")) {
       const code = Number.parseInt(entity.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+      if (Number.isFinite(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)) {
+        return String.fromCodePoint(code);
+      }
+      return "";
     }
     return HTML_ENTITIES[entity.toLowerCase()] ?? match;
   });
+  return stripLoneSurrogatesAndNul(decoded);
 }
 
 export function stripHtml(value: string): string {
@@ -201,10 +209,12 @@ async function fetchText(
       headers,
     });
     if (!res.ok) {
-      const snippet = (await res.text().catch(() => ""))
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 180);
+      const snippet = stripLoneSurrogatesAndNul(
+        (await res.text().catch(() => ""))
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 180),
+      );
       throw new HttpError(res.status, snippet);
     }
     return await res.text();
@@ -335,7 +345,7 @@ async function searchHackerNews(
     results.push({
       title,
       url,
-      snippet: stripHtml(hit.story_text ?? "").slice(0, 600),
+      snippet: stripLoneSurrogatesAndNul(stripHtml(hit.story_text ?? "").slice(0, 600)),
       domain: extractDomain(url),
       provider: "hackernews" as const,
       publishedAt: typeof hit.created_at === "string" ? hit.created_at : undefined,
@@ -376,7 +386,7 @@ async function searchGoogleNewsRss(
     results.push({
       title,
       url,
-      snippet: field("description").slice(0, 600),
+      snippet: stripLoneSurrogatesAndNul(field("description").slice(0, 600)),
       domain: extractDomain(url),
       provider: "googlenews" as const,
       publishedAt: Number.isFinite(Date.parse(publishedAt))
@@ -417,7 +427,7 @@ async function searchWikipedia(
     results.push({
       title,
       url,
-      snippet: stripHtml(hit.snippet ?? "").slice(0, 600),
+      snippet: stripLoneSurrogatesAndNul(stripHtml(hit.snippet ?? "").slice(0, 600)),
       domain: "en.wikipedia.org",
       provider: "wikipedia" as const,
     });
@@ -685,9 +695,11 @@ async function searchFirecrawl(
     data?: { title?: string; url?: string; description?: string; markdown?: string }[];
   };
   return (data.data ?? []).map((item) => ({
-    title: (item.title ?? "").trim(),
+    title: stripLoneSurrogatesAndNul((item.title ?? "").trim()),
     url: cleanResultUrl(item.url ?? ""),
-    snippet: (item.description ?? item.markdown ?? "").replace(/\s+/g, " ").trim().slice(0, 700),
+    snippet: stripLoneSurrogatesAndNul(
+      (item.description ?? item.markdown ?? "").replace(/\s+/g, " ").trim().slice(0, 700),
+    ),
     domain: extractDomain(item.url ?? ""),
     provider: "firecrawl" as const,
   }));
@@ -703,9 +715,9 @@ function sanitizeResults(results: SearchResult[], limit: number): SearchResult[]
     if (!key || seen.has(key)) continue;
     seen.add(key);
     out.push({
-      title: result.title || extractDomain(url),
+      title: stripLoneSurrogatesAndNul(result.title) || extractDomain(url),
       url,
-      snippet: (result.snippet ?? "").replace(/\s+/g, " ").trim().slice(0, 900),
+      snippet: stripLoneSurrogatesAndNul((result.snippet ?? "").replace(/\s+/g, " ").trim().slice(0, 900)),
       domain: extractDomain(url),
       provider: result.provider,
       publishedAt: result.publishedAt,
@@ -722,7 +734,7 @@ export function providerFailure(provider: string, error: unknown): ProviderStat 
       configured: true,
       status: "http_error",
       httpStatus: error.status,
-      errorSnippet: error.bodySnippet.slice(0, 160),
+      errorSnippet: stripLoneSurrogatesAndNul(error.bodySnippet.slice(0, 160)),
       rawCount: 0,
       keptCount: 0,
     };
@@ -734,7 +746,7 @@ export function providerFailure(provider: string, error: unknown): ProviderStat 
     provider,
     configured: true,
     status: timedOut ? "timeout" : "http_error",
-    errorSnippet: message.slice(0, 160),
+    errorSnippet: stripLoneSurrogatesAndNul(message.slice(0, 160)),
     rawCount: 0,
     keptCount: 0,
   };

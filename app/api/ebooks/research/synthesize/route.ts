@@ -1,4 +1,5 @@
 import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
+import { sanitizeForPostgresJson } from "@/lib/json/postgresSanitize";
 import { getGatewayKeys } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import type { ResearchIdea } from "@/lib/types";
@@ -86,11 +87,11 @@ export async function POST(request: Request) {
     };
 
     stage = "save research to ebook_projects";
-    const updated = await store.updateProject(auth.viewer.userId, project.id, {
+    const updated = await store.updateProject(auth.viewer.userId, project.id, sanitizeForPostgresJson({
       research: { ideas, meta },
       nicheQuery: scan.seed || project.nicheQuery || "Live trending pain discovery",
       status: "researching",
-    });
+    }));
     return okResponse({ project: updated, ideas, meta, synthesis: "ai" });
   } catch (error) {
     return researchErrorResponse("research/synthesize", stage, error);

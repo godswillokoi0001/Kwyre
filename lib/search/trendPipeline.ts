@@ -1,4 +1,5 @@
 import { LLMGateway } from "@/lib/llm/gateway";
+import { stripLoneSurrogatesAndNul } from "@/lib/json/postgresSanitize";
 import { parseJsonLoose } from "@/lib/llm/normalize";
 import { clampInt, slugify, truncate, uniqueBy } from "@/lib/text";
 import type { ResearchIdea, VerifiedSource } from "@/lib/types";
@@ -755,7 +756,7 @@ export async function scanRecentPain(
   fetchImpl: typeof fetch = fetch,
   options: { round?: number } = {},
 ): Promise<TrendScan> {
-  const cleanSeed = seed.trim().slice(0, 160);
+  const cleanSeed = stripLoneSurrogatesAndNul(seed.trim().slice(0, 160));
   const round = Math.max(0, Math.min(3, Math.floor(options.round ?? 0)));
   const autoDiscovered = !cleanSeed;
   const queries = recentQueries(cleanSeed, round);
@@ -1281,7 +1282,7 @@ export function validateTrendScan(value: unknown): TrendScan | null {
   }).slice(0, 8);
   if (clusters.length < MIN_ACCEPTED_CLUSTERS) return null;
   return {
-    seed: scan.seed.slice(0, 160),
+    seed: stripLoneSurrogatesAndNul(scan.seed.slice(0, 160)),
     auto_discovered: Boolean(scan.auto_discovered),
     scanned_at: typeof scan.scanned_at === "string" ? scan.scanned_at : new Date().toISOString(),
     window_days: windowDays,

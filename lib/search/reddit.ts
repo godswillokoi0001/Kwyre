@@ -1,4 +1,5 @@
 import { BROWSER_UA, canonicalizeUrl, isRealSourceUrl } from "./webSearch";
+import { stripLoneSurrogatesAndNul } from "@/lib/json/postgresSanitize";
 
 export interface RedditPost {
   id: string;
@@ -27,15 +28,15 @@ export function parseRedditListing(json: unknown): RedditPost[] {
     if (!data) continue;
     const permalink = typeof data.permalink === "string" ? data.permalink : "";
     const url = permalink ? `https://www.reddit.com${permalink}` : "";
-    const title = typeof data.title === "string" ? data.title.trim() : "";
+    const title = typeof data.title === "string" ? stripLoneSurrogatesAndNul(data.title.trim()) : "";
     if (!title || !isRealSourceUrl(url)) continue;
 
     posts.push({
-      id: typeof data.id === "string" ? data.id : canonicalizeUrl(url),
+      id: typeof data.id === "string" ? stripLoneSurrogatesAndNul(data.id) : canonicalizeUrl(url),
       title,
-      selftext: typeof data.selftext === "string" ? data.selftext : "",
+      selftext: typeof data.selftext === "string" ? stripLoneSurrogatesAndNul(data.selftext) : "",
       url,
-      subreddit: typeof data.subreddit === "string" ? data.subreddit : "",
+      subreddit: typeof data.subreddit === "string" ? stripLoneSurrogatesAndNul(data.subreddit) : "",
       score: Number(data.score ?? 0) || 0,
       numComments: Number(data.num_comments ?? 0) || 0,
       createdUtc: Number(data.created_utc ?? 0) || 0,

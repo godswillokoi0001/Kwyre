@@ -1,5 +1,6 @@
 import type { SearchResult } from "./webSearch";
 import { cleanResultUrl, extractDomain, isRealSourceUrl } from "./webSearch";
+import { stripLoneSurrogatesAndNul } from "@/lib/json/postgresSanitize";
 
 const GOOGLE_SEARCH_ACTOR = "apify~google-search-scraper";
 
@@ -43,9 +44,11 @@ function parseApifyItems(items: unknown, limit: number): SearchResult[] {
       const url = cleanResultUrl(String(item.url ?? ""));
       if (!isRealSourceUrl(url)) continue;
       results.push({
-        title: String(item.title ?? "").trim() || extractDomain(url),
+        title: stripLoneSurrogatesAndNul(String(item.title ?? "").trim()) || extractDomain(url),
         url,
-        snippet: String(item.description ?? item.snippet ?? "").replace(/\s+/g, " ").trim(),
+        snippet: stripLoneSurrogatesAndNul(
+          String(item.description ?? item.snippet ?? "").replace(/\s+/g, " ").trim(),
+        ),
         domain: extractDomain(url),
         provider: "apify",
       });

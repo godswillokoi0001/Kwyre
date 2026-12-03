@@ -18,10 +18,12 @@ export function slugify(value: string): string {
     .slice(0, 80);
 }
 
+import { stripLoneSurrogatesAndNul } from "@/lib/json/postgresSanitize";
+
 export function truncate(value: string, max: number): string {
-  const clean = (value ?? "").replace(/\s+/g, " ").trim();
+  const clean = stripLoneSurrogatesAndNul((value ?? "").replace(/\s+/g, " ").trim());
   if (clean.length <= max) return clean;
-  return `${clean.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
+  return stripLoneSurrogatesAndNul(`${clean.slice(0, Math.max(0, max - 1)).trimEnd()}…`);
 }
 
 export function clampInt(value: unknown, min: number, max: number, fallback: number): number {

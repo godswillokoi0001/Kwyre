@@ -27,6 +27,7 @@ import type {
 import { isDesignStatus, isEditorialArchetypeId, isThemeId } from "@/lib/types";
 import { readDesignSpec } from "@/lib/pdf/archetypes";
 import { readArtDirection } from "@/lib/pdf/artDirection";
+import { sanitizeForPostgresJson } from "@/lib/json/postgresSanitize";
 import type {
   ChapterPatch,
   ChapterSeed,
@@ -199,7 +200,8 @@ export function sanitizeResearchPayload(value: ResearchPayload | null): Research
   }
 
   assertJsonSerializable(value, "research");
-  const serialized = JSON.stringify(value);
+  const sanitized = sanitizeForPostgresJson(value);
+  const serialized = JSON.stringify(sanitized);
   if (!serialized) throw new Error("Research payload could not be serialized as JSON.");
   return JSON.parse(serialized) as ResearchPayload;
 }
@@ -613,9 +615,13 @@ export class SupabaseStore implements WorkspaceStore {
   }
 
   async createProject(userId: string, input: CreateProjectInput): Promise<EbookProject> {
+    const payload = sanitizeForPostgresJson({
+      user_id: userId,
+      niche_query: input.nicheQuery?.trim() || null,
+    });
     const { data, error } = await this.client
       .from("ebook_projects")
-      .insert({ user_id: userId, niche_query: input.nicheQuery?.trim() || null })
+      .insert(payload)
       .select("*")
       .single();
     if (error || !data) this.fail(error, "ebook_projects", "insert");
@@ -634,7 +640,10 @@ export class SupabaseStore implements WorkspaceStore {
   }
 
   async updateProject(userId: string, id: string, patch: ProjectPatch): Promise<EbookProject> {
-    const row: Row = { ...projectPatchToRow(patch), updated_at: new Date().toISOString() };
+    const row: Row = sanitizeForPostgresJson({
+      ...projectPatchToRow(patch),
+      updated_at: new Date().toISOString(),
+    });
     for (let attempt = 0; attempt <= OPTIONAL_PROJECT_COLUMNS.size; attempt += 1) {
       assertJsonSerializable(row, "ebook_projects update");
       const serializedBody = JSON.stringify(row);
@@ -727,20 +736,21 @@ export class SupabaseStore implements WorkspaceStore {
     if (deleteError) this.fail(deleteError);
 
     if (seeds.length === 0) return [];
+    const rows = sanitizeForPostgresJson(
+      seeds.map((seed) => ({
+        project_id: projectId,
+        chapter_index: seed.chapterIndex,
+        title: seed.title,
+        summary: seed.summary,
+        key_takeaways: seed.keyTakeaways,
+        action_checklist: seed.actionChecklist,
+        citations: [],
+        status: "pending",
+      })),
+    );
     const { data, error } = await this.client
       .from("ebook_chapters")
-      .insert(
-        seeds.map((seed) => ({
-          project_id: projectId,
-          chapter_index: seed.chapterIndex,
-          title: seed.title,
-          summary: seed.summary,
-          key_takeaways: seed.keyTakeaways,
-          action_checklist: seed.actionChecklist,
-          citations: [],
-          status: "pending",
-        })),
-      )
+      .insert(rows)
       .select("*")
       .order("chapter_index", { ascending: true });
     if (error) this.fail(error);
@@ -755,7 +765,10 @@ export class SupabaseStore implements WorkspaceStore {
   ): Promise<EbookChapter> {
     const project = await this.getProject(userId, projectId);
     if (!project) throw new Error("Project not found.");
-    const row: Row = { ...chapterPatchToRow(patch), updated_at: new Date().toISOString() };
+    const row: Row = sanitizeForPostgresJson({
+      ...chapterPatchToRow(patch),
+      updated_at: new Date().toISOString(),
+    });
     for (let attempt = 0; attempt <= OPTIONAL_CHAPTER_COLUMNS.size; attempt += 1) {
       const { data, error } = await this.client
         .from("ebook_chapters")
@@ -840,17 +853,19 @@ export class SupabaseStore implements WorkspaceStore {
   }
 
   async logExecution(userId: string, entry: Parameters<WorkspaceStore["logExecution"]>[1]): Promise<void> {
-    const { error } = await this.client.from("ai_execution_logs").insert({
-      user_id: userId,
-      project_id: entry.projectId ?? null,
-      provider: entry.provider,
-      model: entry.model,
-      seat: entry.seat,
-      task_name: entry.taskName,
-      latency_ms: Math.round(entry.latencyMs),
-      status: entry.status,
-      error_message: entry.errorMessage ?? null,
-    });
+    const { error } = await this.client.from("ai_execution_logs").insert(
+      sanitizeForPostgresJson({
+        user_id: userId,
+        project_id: entry.projectId ?? null,
+        provider: entry.provider,
+        model: entry.model,
+        seat: entry.seat,
+        task_name: entry.taskName,
+        latency_ms: Math.round(entry.latencyMs),
+        status: entry.status,
+        error_message: entry.errorMessage ?? null,
+      }),
+    );
     if (error) this.fail(error, "ai_execution_logs", "insert");
   }
 
@@ -897,7 +912,7 @@ export class SupabaseStore implements WorkspaceStore {
     const { data, error } = await this.client
       .from("creator_voice_profiles")
       .upsert(
-        {
+        sanitizeForPostgresJson({
           user_id: userId,
           project_id: profile.projectId,
           handle: profile.handle,
@@ -916,7 +931,7 @@ export class SupabaseStore implements WorkspaceStore {
           provider: profile.provider,
           model: profile.model,
           updated_at: new Date().toISOString(),
-        },
+        }),
         { onConflict: "user_id,project_id" },
       )
       .select("*")
@@ -940,7 +955,7 @@ export class SupabaseStore implements WorkspaceStore {
     const { data, error } = await this.client
       .from("launch_kits")
       .upsert(
-        {
+        sanitizeForPostgresJson({
           user_id: userId,
           project_id: kit.projectId,
           voice_handle: kit.voiceHandle,
@@ -950,7 +965,7 @@ export class SupabaseStore implements WorkspaceStore {
           provider: kit.provider,
           model: kit.model,
           updated_at: new Date().toISOString(),
-        },
+        }),
         { onConflict: "user_id,project_id" },
       )
       .select("*")
@@ -984,7 +999,7 @@ export class SupabaseStore implements WorkspaceStore {
     const { data, error } = await this.client
       .from("whop_listings")
       .upsert(
-        {
+        sanitizeForPostgresJson({
           user_id: userId,
           project_id: listing.projectId,
           title: listing.title,
@@ -1001,7 +1016,7 @@ export class SupabaseStore implements WorkspaceStore {
           revenue: listing.revenue,
           note: listing.note,
           updated_at: new Date().toISOString(),
-        },
+        }),
         { onConflict: "user_id,project_id" },
       )
       .select("*")
@@ -1045,7 +1060,7 @@ export class SupabaseStore implements WorkspaceStore {
 
     const { data, error } = await this.client
       .from("creator_leads")
-      .upsert(rows, { onConflict: "user_id,profile_url" })
+      .upsert(sanitizeForPostgresJson(rows), { onConflict: "user_id,profile_url" })
       .select("*");
     if (error) this.fail(error);
     return (data ?? []).map((row) => rowToCreator(row as Row));
@@ -1054,7 +1069,7 @@ export class SupabaseStore implements WorkspaceStore {
   async createCreator(userId: string, seed: CreatorSeed): Promise<CreatorLead> {
     const { data, error } = await this.client
       .from("creator_leads")
-      .upsert(creatorSeedToRow(userId, seed), { onConflict: "user_id,profile_url" })
+      .upsert(sanitizeForPostgresJson(creatorSeedToRow(userId, seed)), { onConflict: "user_id,profile_url" })
       .select("*")
       .single();
     if (error || !data) this.fail(error);
@@ -1075,7 +1090,7 @@ export class SupabaseStore implements WorkspaceStore {
   async updateCreator(userId: string, id: string, patch: CreatorPatch): Promise<CreatorLead> {
     const { data, error } = await this.client
       .from("creator_leads")
-      .update({ ...creatorPatchToRow(patch), updated_at: new Date().toISOString() })
+      .update(sanitizeForPostgresJson({ ...creatorPatchToRow(patch), updated_at: new Date().toISOString() }))
       .eq("user_id", userId)
       .eq("id", id)
       .select("*")
@@ -1121,7 +1136,7 @@ export class SupabaseStore implements WorkspaceStore {
   async createSideHustle(userId: string, seed: SideHustleSeed): Promise<SideHustleProject> {
     const { data, error } = await this.client
       .from("side_hustle_projects")
-      .insert(sideHustleSeedToRow(userId, seed))
+      .insert(sanitizeForPostgresJson(sideHustleSeedToRow(userId, seed)))
       .select("*")
       .single();
     if (error || !data) this.fail(error);
@@ -1135,7 +1150,7 @@ export class SupabaseStore implements WorkspaceStore {
   ): Promise<SideHustleProject> {
     const { data, error } = await this.client
       .from("side_hustle_projects")
-      .update({ ...sideHustlePatchToRow(patch), updated_at: new Date().toISOString() })
+      .update(sanitizeForPostgresJson({ ...sideHustlePatchToRow(patch), updated_at: new Date().toISOString() }))
       .eq("user_id", userId)
       .eq("id", id)
       .select("*")
