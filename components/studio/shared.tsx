@@ -15,8 +15,22 @@ export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const type = res.headers.get("content-type") ?? "";
   const data = type.includes("application/json") ? await res.json() : null;
   if (!res.ok) {
-    const message = (data as { error?: string } | null)?.error;
-    throw new Error(message || `Request failed (${res.status}).`);
+    const failure = data as {
+      error?: unknown;
+      stage?: unknown;
+      code?: unknown;
+      details?: unknown;
+      hint?: unknown;
+    } | null;
+    const message =
+      typeof failure?.error === "string" ? failure.error : `Request failed (${res.status}).`;
+    const diagnostics = [
+      typeof failure?.stage === "string" ? `Stage: ${failure.stage}` : null,
+      typeof failure?.code === "string" ? `Code: ${failure.code}` : null,
+      typeof failure?.details === "string" ? `Details: ${failure.details}` : null,
+      typeof failure?.hint === "string" ? `Hint: ${failure.hint}` : null,
+    ].filter((item): item is string => item !== null);
+    throw new Error([message, ...diagnostics].join("\n"));
   }
   return data as T;
 }
