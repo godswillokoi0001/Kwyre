@@ -74,7 +74,7 @@ function renderArchetypeCover(
   const year = input.year ?? new Date().getFullYear();
   const eyebrow = resolveCoverEyebrow(input);
   const author = input.authorName?.trim() || "";
-  const mastheadLeft = truncate(author || eyebrow, 36);
+  const mastheadLeft = author ? truncate(author, 36) : "";
   const cleanTitle = (input.title || "Untitled Edition").replace(/\s+/g, " ").trim();
   const sizeClass = titleDensityClass(cleanTitle);
   const deck = truncate((input.subtitle || input.corePromise || "").replace(/\s+/g, " ").trim(), 150);
@@ -201,7 +201,7 @@ export function renderCoverMarkup(input: CoverLayoutInput): string {
   const image = sanitizeImageSrc(input.imageUrl);
   const year = input.year ?? new Date().getFullYear();
   const eyebrow = resolveCoverEyebrow(input);
-  const brand = truncate(input.authorName?.trim() || eyebrow, 34);
+  const brand = input.authorName?.trim() ? truncate(input.authorName.trim(), 34) : "";
   const cleanTitle = (input.title || "Untitled Edition").replace(/\s+/g, " ").trim();
   const sizeClass = titleDensityClass(cleanTitle);
   const deck = truncate((input.subtitle || input.corePromise || "").replace(/\s+/g, " ").trim(), 150);

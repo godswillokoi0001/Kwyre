@@ -26,10 +26,12 @@ const FENCED_ANY = /```[\s\S]*?```/g;
 type PlaceholderReplacement = string | ((match: string, inner: string) => string);
 
 const PLACEHOLDER_MAP: [RegExp, PlaceholderReplacement][] = [
+  [/\[INSERT\s+PAYMENT\s+LINK(?:\s+HERE)?\]/gi, "<your payment link>"],
+  [/\[(?:INSERT|ADD|YOUR)\s+([^\]]+?)\s+HERE\]/gi, (_m: string, inner: string) => `<your ${inner.trim().toLowerCase()}>`],
   [/\[INSERT\s+SNIPPET\]/gi, "*relevant snippet*"],
   [/\[INSERT\s+OFFER\]/gi, "*your specific offer*"],
-  [/\[INSERT\s+LINK\]/gi, "*your link*"],
-  [/\[INSERT\s+URL\]/gi, "*your link*"],
+  [/\[INSERT\s+LINK\]/gi, "<your link>"],
+  [/\[INSERT\s+URL\]/gi, "<your link>"],
   [/\[INSERT\s+NAME\]/gi, "*recipient name*"],
   [/\[INSERT\s+COMPANY\]/gi, "*company name*"],
   [/\[YOUR\s+NAME\]/gi, "*your name*"],
@@ -37,10 +39,55 @@ const PLACEHOLDER_MAP: [RegExp, PlaceholderReplacement][] = [
   [/\[INSERT\s+([^\]]+)\]/gi, (_m: string, inner: string) => `*${inner.trim().toLowerCase()}*`],
   [/\[ADD\s+([^\]]+)\]/gi, (_m: string, inner: string) => `*${inner.trim().toLowerCase()}*`],
   [/\[YOUR\s+([^\]]+)\]/gi, (_m: string, inner: string) => `*your ${inner.trim().toLowerCase()}*`],
-  [/<INSERT\s+([^>]+)>/gi, (_m: string, inner: string) => `*${inner.trim().toLowerCase()}*`],
+  [/<INSERT\s+([^>]+)>/gi, (_m: string, inner: string) => `<${inner.trim().toLowerCase()}>`],
 ];
 
 const NON_STOP_REPEATS_KEEP = new Set(["had", "that", "can", "will"]);
+
+export function detectPreferredCurrency(text: string): "$" | "£" | "€" {
+  const sample = (text ?? "");
+  if (/\b(?:GBP|pounds?\s+sterling|UK\s+(?:clients?|rates?|pricing|tax|HMRC))\b/i.test(sample)) {
+    return "£";
+  }
+  if (/\b(?:EUR|euros?|SEPA|EU\s+(?:VAT|clients?|pricing))\b/i.test(sample)) {
+    return "€";
+  }
+  return "$";
+}
+
+export function normalizeBookCurrency(
+  text: string,
+  preferred: "$" | "£" | "€" = "$",
+): string {
+  if (!text) return "";
+  if (preferred === "$") {
+    return text.replace(/(?:£|€)(\d[\d,]*(?:\.\d+)?)/g, "$$$1");
+  }
+  return text;
+}
+
+function stripEmptyCitationShells(text: string): string {
+  // Preserve leading task checkboxes "- [ ] item" while stripping stray inline "[ ]" / "([])"
+  return text
+    .split("\n")
+    .map((line) => {
+      const taskPrefix = line.match(/^(\s*[-*+]\s+\[\s*[xX ]?\s*\]\s+)/);
+      const prefix = taskPrefix ? taskPrefix[1] : "";
+      const rest = taskPrefix ? line.slice(prefix.length) : line;
+      const cleaned = rest
+        .replace(/\(\s*\[\s*\]\s*\)/g, "")
+        .replace(/\[\s*\]/g, "");
+      return `${prefix}${cleaned}`;
+    })
+    .join("\n");
+}
+
+function sanitizeCodeSegment(codeBlock: string): string {
+  // Inside fenced code blocks (not visual JSON), unescape \$ -> $, strip paired LaTeX like $i=0;$
+  return codeBlock
+    .replace(/\\\$/g, "$")
+    .replace(/\$([A-Za-z_][A-Za-z0-9_.\[\]\s=<>+\-*/;]{0,36})\$/g, "$1");
+}
 
 function sanitizeProseSegment(text: string): string {
   let out = text;
@@ -72,11 +119,11 @@ function sanitizeProseSegment(text: string): string {
     /\$(\d[\d.,]*\s*[=<>+\-×÷*/]\s*[A-Za-z0-9.,%]+)\$/g,
     "$1",
   );
-  //    - $A/B$, $CTR$, $x$, $n = 5$, $a + b$ (starts with a letter or contains / or = or ^ or _)
-  out = out.replace(/\$([A-Za-z][A-Za-z0-9/+*\-_=<>\s.]{0,36})\$(?!\d)/g, "$1");
+  //    - $A/B$, $CTR$, $x$, $n = 5$, $i=0;$, $a + b$
+  out = out.replace(/\$([A-Za-z_][A-Za-z0-9/+*\-_=<>;\[\]\s.]{0,36})\$(?!\d)/g, "$1");
   out = out.replace(/\$(\d[\d.,]*%)\$/g, "$1");
 
-  // 4. Clean leaked uppercase prompt placeholders ([INSERT SNIPPET], [INSERT OFFER], etc.)
+  // 4. Clean leaked uppercase prompt placeholders ([INSERT SNIPPET], [Insert payment link here], etc.)
   for (const [pattern, replacement] of PLACEHOLDER_MAP) {
     out =
       typeof replacement === "string"
@@ -84,14 +131,17 @@ function sanitizeProseSegment(text: string): string {
         : out.replace(pattern, replacement);
   }
 
-  // 5. Fix doubled-word glitches: "SaaS SaaS-tools" -> "SaaS-tools", "the the" -> "the"
+  // 5. Strip empty citation shells ([ ], ([]), [])
+  out = stripEmptyCitationShells(out);
+
+  // 6. Fix doubled-word glitches: "SaaS SaaS-tools" -> "SaaS-tools", "the the" -> "the"
   out = out.replace(/\b([A-Za-z0-9]{2,})\s+\1-([A-Za-z0-9-]+)/gi, "$1-$2");
   out = out.replace(/\b([A-Za-z]{2,})\s+\1\b/gi, (match, word: string) => {
     if (NON_STOP_REPEATS_KEEP.has(word.toLowerCase())) return match;
     return word;
   });
 
-  // 6. Remove malformed single braces in prose while keeping intentional {{merge_tags}}
+  // 7. Remove malformed single braces in prose while keeping intentional {{merge_tags}}
   const mergeTags: string[] = [];
   out = out.replace(/\{\{([A-Za-z0-9_ .-]{1,40})\}\}/g, (match) => {
     mergeTags.push(match);
@@ -107,7 +157,7 @@ function sanitizeProseSegment(text: string): string {
     .join("\n");
   out = out.replace(/\u0000MT(\d+)\u0000/g, (_m, idx: string) => mergeTags[Number(idx)] ?? "");
 
-  // 7. Tidy multiple spaces created by cleanup without disturbing newlines/tables
+  // 8. Tidy multiple spaces created by cleanup without disturbing newlines/tables
   out = out.replace(/([^\S\r\n]{2,})/g, " ");
 
   return out;
@@ -115,8 +165,8 @@ function sanitizeProseSegment(text: string): string {
 
 /**
  * Deterministically cleans escaped dollar signs, stray LaTeX delimiters,
- * doubled words, stray braces, and leaked prompt placeholders in prose while
- * leaving fenced code/visual JSON blocks intact.
+ * doubled words, stray braces, empty citation shells, and leaked placeholders
+ * while keeping visual JSON blocks valid.
  */
 export function sanitizeChapterProse(markdown: string): string {
   const input = markdown ?? "";
@@ -129,8 +179,10 @@ export function sanitizeChapterProse(markdown: string): string {
     if (start > lastIndex) {
       parts.push(sanitizeProseSegment(input.slice(lastIndex, start)));
     }
-    parts.push(match[0]);
-    lastIndex = start + match[0].length;
+    const block = match[0];
+    const isVisualJson = /^```[ \t]*(?:visual|chart|diagram|data|json-visual|json)\b/i.test(block);
+    parts.push(isVisualJson ? block : sanitizeCodeSegment(block));
+    lastIndex = start + block.length;
   }
   if (lastIndex < input.length) {
     parts.push(sanitizeProseSegment(input.slice(lastIndex)));
@@ -210,20 +262,27 @@ const DEFAULT_DAY_STEPS: { milestone: string; target: string }[] = [
 export function buildTrackerMilestones(chapters: TrackerSourceChapter[]): TrackerMilestone[] {
   const ordered = [...chapters].sort((a, b) => a.chapterIndex - b.chapterIndex);
 
-  // 1. Prefer explicit "Day 1".."Day 14" lines if present in the chapters (especially the final chapter).
+  // 1. Prefer explicit "Day 1".."Day 14" (or clean "Day 1-2: ..." range handling without leaking "2: ...")
   const byDay = new Map<number, TrackerMilestone>();
   for (const chapter of [...ordered].reverse()) {
     const lines = `${chapter.contentMarkdown}\n${chapter.actionChecklist.join("\n")}`.split(/\r?\n/);
     for (const raw of lines) {
-      const match = raw.match(/^\s*(?:[-*+]|\d+[.)]|\|)?\s*\*{0,2}Day\s*(\d{1,2})\*{0,2}\s*[:\-–|]\s*(.+)$/i);
+      const match = raw.match(
+        /^\s*(?:[-*+]|\d+[.)]|\|)?\s*\*{0,2}Days?\s*(\d{1,2})(?:\s*(?:-|–|—|to)\s*(\d{1,2}))?\*{0,2}\s*[:\-–|]\s*(.+)$/i,
+      );
       if (!match) continue;
-      const day = Number(match[1]);
-      if (day < 1 || day > 14 || byDay.has(day)) continue;
-      const body = match[2].replace(/\|/g, " — ").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
-      if (body.length >= 8) {
-        byDay.set(day, {
-          day,
-          milestone: truncate(body, 96),
+      const dayStart = Number(match[1]);
+      if (dayStart < 1 || dayStart > 14 || byDay.has(dayStart)) continue;
+      const rawBody = sanitizeChapterProse(match[3])
+        .replace(/^\d{1,2}\s*[:\-–|]\s*/, "")
+        .replace(/\|/g, " — ")
+        .replace(/[*_`]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (rawBody.length >= 8) {
+        byDay.set(dayStart, {
+          day: dayStart,
+          milestone: truncate(rawBody, 110),
           target: `Ch. ${String(chapter.chapterIndex).padStart(2, "0")}`,
         });
       }
@@ -234,10 +293,10 @@ export function buildTrackerMilestones(chapters: TrackerSourceChapter[]): Tracke
   const pool: { milestone: string; target: string }[] = [];
   for (const chapter of ordered) {
     for (const step of chapter.actionChecklist ?? []) {
-      const clean = step.replace(/\s+/g, " ").trim();
+      const clean = sanitizeChapterProse(step).replace(/\s+/g, " ").trim();
       if (clean.length >= 8) {
         pool.push({
-          milestone: truncate(clean, 96),
+          milestone: truncate(clean, 110),
           target: `Ch. ${String(chapter.chapterIndex).padStart(2, "0")} · ${truncate(chapter.title, 26)}`,
         });
       }
@@ -246,10 +305,10 @@ export function buildTrackerMilestones(chapters: TrackerSourceChapter[]): Tracke
   if (pool.length < 14) {
     for (const chapter of ordered) {
       for (const takeaway of chapter.keyTakeaways ?? []) {
-        const clean = takeaway.replace(/\s+/g, " ").trim();
+        const clean = sanitizeChapterProse(takeaway).replace(/\s+/g, " ").trim();
         if (clean.length >= 8) {
           pool.push({
-            milestone: truncate(`Apply: ${clean}`, 96),
+            milestone: truncate(`Apply: ${clean}`, 110),
             target: `Ch. ${String(chapter.chapterIndex).padStart(2, "0")}`,
           });
         }

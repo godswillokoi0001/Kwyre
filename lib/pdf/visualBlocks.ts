@@ -42,8 +42,12 @@ export const MAX_VISUAL_BLOCKS_PER_CHAPTER = 2;
 function clean(value: unknown, max: number): string {
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   if (typeof value !== "string") return "";
-  const text = value.replace(/\s+/g, " ").trim();
-  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+  const text = value.replace(/\\\$/g, "$").replace(/\s+/g, " ").trim();
+  if (text.length <= max) return text;
+  const sliced = text.slice(0, max - 1);
+  const lastSpace = sliced.lastIndexOf(" ");
+  const wordSafe = lastSpace >= Math.floor(max * 0.55) ? sliced.slice(0, lastSpace) : sliced;
+  return `${wordSafe.trimEnd()}…`;
 }
 
 function escape(value: string): string {
@@ -159,7 +163,7 @@ export function validateVisualBlock(raw: unknown): VisualBlock | null {
       if (!row || typeof row !== "object") return null;
       const item = row as Record<string, unknown>;
       const value = clean(item.value ?? item.number ?? item.stat ?? item.metric, 28);
-      const label = clean(item.label ?? item.note ?? item.title ?? item.description, 72);
+      const label = clean(item.label ?? item.note ?? item.title ?? item.description, 160);
       if (!value || !label) return null;
       stats.push({ value, label });
     }
@@ -229,15 +233,15 @@ export function validateVisualBlock(raw: unknown): VisualBlock | null {
     const steps: { label: string; detail: string }[] = [];
     for (const row of rows) {
       if (typeof row === "string") {
-        const label = clean(row, 60);
+        const label = clean(row, 120);
         if (label) steps.push({ label, detail: "" });
         continue;
       }
       if (!row || typeof row !== "object") return null;
       const item = row as Record<string, unknown>;
-      const label = clean(item.label ?? item.title ?? item.step, 60);
+      const label = clean(item.label ?? item.title ?? item.step, 120);
       if (!label) return null;
-      steps.push({ label, detail: clean(item.detail ?? item.description ?? item.note, 120) });
+      steps.push({ label, detail: clean(item.detail ?? item.description ?? item.note, 360) });
     }
     if (steps.length < 2) return null;
     return { kind: "step_flow", title, steps };

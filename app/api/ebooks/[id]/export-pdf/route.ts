@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
+import { isValidPdfBuffer } from "@/lib/pdf/browserRender";
 import { exportProjectPdf } from "@/lib/pdf/export";
 import { getStore } from "@/lib/store";
 import { slugify } from "@/lib/text";
@@ -44,13 +45,25 @@ export async function POST(
       coverLayout,
     });
 
-    if (result.pdf) {
+    const previewUrl = `/api/ebooks/${project.id}/preview-html?print=1${coverLayout ? `&layout=${coverLayout}` : ""}`;
+
+    if (result.mode === "error" || (result.pdf && !isValidPdfBuffer(result.pdf, 2048))) {
+      return errorResponse(
+        result.error ||
+          "PDF rendering failed integrity validation (%PDF- / %%EOF check). Open the Print Preview to Save as PDF cleanly.",
+        502,
+        { previewUrl, badge: result.badge },
+      );
+    }
+
+    if (result.pdf && isValidPdfBuffer(result.pdf, 2048)) {
       const filename = `${slugify(project.outline.title) || "ebook"}.pdf`;
       return new NextResponse(new Uint8Array(result.pdf) as unknown as BodyInit, {
         status: 200,
         headers: {
           "Content-Type": "application/pdf",
           "Content-Disposition": `attachment; filename="${filename}"`,
+          "Content-Length": String(result.pdf.byteLength),
           "Cache-Control": "no-store",
           "X-PDF-Source": result.badge,
           ...(result.publicUrl ? { "X-PDF-URL": result.publicUrl } : {}),
@@ -62,7 +75,7 @@ export async function POST(
       mode: result.mode,
       badge: result.badge,
       note: result.note ?? null,
-      previewUrl: `/api/ebooks/${project.id}/preview-html?print=1${coverLayout ? `&layout=${coverLayout}` : ""}`,
+      previewUrl,
     });
   } catch (error) {
     return errorResponse(

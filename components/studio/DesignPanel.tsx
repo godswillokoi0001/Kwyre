@@ -253,10 +253,7 @@ export function DesignPanel({
         setPreviewKey((key) => key + 1);
 
         let latestDiag: ProviderDiagnostic | null =
-          coverRes.diagnostic.code === "auth_error" ||
-          coverRes.diagnostic.code === "quota_exceeded"
-            ? coverRes.diagnostic
-            : null;
+          coverRes.diagnostic.code !== "ok" ? coverRes.diagnostic : null;
 
         // Step 3..N: Illustrate each written chapter sequentially
         let totalImages = 0;
@@ -281,12 +278,14 @@ export function DesignPanel({
           );
           totalImages += chRes.counts.images;
           totalBlocks += chRes.counts.visualBlocks;
-          if (
-            !latestDiag &&
-            (chRes.diagnostic.code === "auth_error" ||
-              chRes.diagnostic.code === "quota_exceeded")
-          ) {
-            latestDiag = chRes.diagnostic;
+          if (chRes.diagnostic.code !== "ok") {
+            if (
+              !latestDiag ||
+              chRes.diagnostic.code === "auth_error" ||
+              chRes.diagnostic.code === "quota_exceeded"
+            ) {
+              latestDiag = chRes.diagnostic;
+            }
           }
           onChapters((previous) =>
             previous.map((item) =>
@@ -398,8 +397,11 @@ export function DesignPanel({
         body: JSON.stringify({}),
       });
       const type = res.headers.get("content-type") ?? "";
-      if (type.includes("application/pdf")) {
+      if (res.ok && type.includes("application/pdf")) {
         const blob = await res.blob();
+        if (blob.size <= 2048) {
+          throw new Error("Exported PDF was incomplete. Use Open full magazine → Print / Save as PDF.");
+        }
         const source = res.headers.get("x-pdf-source") ?? "PDF";
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement("a");
@@ -490,6 +492,31 @@ export function DesignPanel({
                 {meta.label} · Auto-Matched Palette · {totalBookVisuals} visual
                 {totalBookVisuals === 1 ? "" : "s"} ready
               </span>
+              <span
+                className={
+                  providerDiag && providerDiag.code !== "ok"
+                    ? "inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-950"
+                    : project.coverImageSource === "flux"
+                      ? "inline-flex items-center rounded-full border border-[#BFDCCF] bg-accentSoft/60 px-2.5 py-1 text-[11px] font-semibold text-accent"
+                      : "inline-flex items-center rounded-full border border-line bg-[#F7F5F1] px-2.5 py-1 text-[11px] font-medium text-muted"
+                }
+              >
+                {providerDiag && providerDiag.code !== "ok"
+                  ? `Cloudflare FLUX: ${
+                      providerDiag.code === "auth_error"
+                        ? "Auth Error (401/403)"
+                        : providerDiag.code === "quota_exceeded"
+                          ? "Quota Exceeded (429)"
+                          : providerDiag.code === "no_key"
+                            ? "No Key Connected"
+                            : "Partial Fallback"
+                    }`
+                  : project.coverImageSource === "flux"
+                    ? "Cloudflare FLUX: Active"
+                    : project.coverImageSource
+                      ? `Cover: ${project.coverImageSource}`
+                      : "Cloudflare FLUX First"}
+              </span>
               <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
                 {activeSpec.eyebrow}
               </span>
@@ -531,10 +558,14 @@ export function DesignPanel({
           </div>
         </div>
 
-        {providerDiag && (providerDiag.code === "auth_error" || providerDiag.code === "quota_exceeded") ? (
+        {providerDiag && providerDiag.code !== "ok" ? (
           <div className="mt-3 rounded-lg border border-amber-300/80 bg-amber-50 px-3 py-2.5 text-xs text-amber-950">
             <span className="font-semibold">
-              {providerDiag.code === "auth_error" ? "Cloudflare Auth Notice: " : "Cloudflare Quota Notice: "}
+              {providerDiag.code === "auth_error"
+                ? "Cloudflare Auth Notice: "
+                : providerDiag.code === "quota_exceeded"
+                  ? "Cloudflare Quota Notice: "
+                  : "Visual Engine Notice: "}
             </span>
             {providerDiag.message}{" "}
             <Link href="/settings" className="font-semibold underline">

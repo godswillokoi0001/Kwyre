@@ -7,6 +7,18 @@ export interface CloudflarePdfInput {
 }
 
 /**
+ * Validates that a buffer is a real, non-truncated PDF starting with `%PDF-`
+ * and containing `%%EOF` in its trailer.
+ */
+export function isValidPdfBuffer(bytes: Buffer | Uint8Array | null | undefined, minBytes = 2048): boolean {
+  if (!bytes || bytes.byteLength < minBytes) return false;
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+  if (buf.subarray(0, 5).toString("ascii") !== "%PDF-") return false;
+  const tail = buf.subarray(Math.max(0, buf.byteLength - 1024)).toString("latin1");
+  return tail.includes("%%EOF");
+}
+
+/**
  * Cloudflare Browser Rendering / Browser Run PDF. The documented path is
  * browser-run/pdf; some accounts expose browser-rendering/pdf, so a 404 falls
  * through to the second endpoint instead of losing the export.
@@ -56,11 +68,11 @@ export async function renderPdfWithCloudflare(input: CloudflarePdfInput): Promis
       }
 
       const bytes = Buffer.from(await res.arrayBuffer());
-      if (bytes.subarray(0, 5).toString("ascii") === "%PDF-") return bytes;
+      if (isValidPdfBuffer(bytes, 16)) return bytes;
 
       const detail = bytes.toString("utf8").replace(/\s+/g, " ").slice(0, 240);
       throw new Error(
-        `Cloudflare did not return a PDF: ${detail || "empty response"}`,
+        `Cloudflare did not return a PDF: ${detail || "corrupt or truncated PDF stream"}`,
       );
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {

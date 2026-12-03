@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import {
   useDynamicProgress,
   type ProgressStage,
@@ -13,6 +14,7 @@ export function LiveActionLoader({
   activeStageIndex,
   baselineSeconds,
   onCancel,
+  compactOnComplete = false,
   className,
 }: {
   title: string;
@@ -21,6 +23,7 @@ export function LiveActionLoader({
   activeStageIndex?: number | null;
   baselineSeconds?: number;
   onCancel?: () => void;
+  compactOnComplete?: boolean;
   className?: string;
 }) {
   const progress = useDynamicProgress({
@@ -30,8 +33,39 @@ export function LiveActionLoader({
     baselineSeconds,
     onCancel,
   });
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    if (isRunning) setExpanded(false);
+  }, [isRunning]);
 
   if (!isRunning && !progress.isComplete) return null;
+
+  if (compactOnComplete && !isRunning && progress.isComplete && !expanded) {
+    return (
+      <section
+        role="status"
+        aria-live="polite"
+        className={cn(
+          "mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#BFDCCF] bg-[#EAF3EE]/60 px-4 py-2.5 text-xs text-[#111214]",
+          className,
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-[#0F6E4F]" aria-hidden="true" />
+          <span className="truncate font-semibold text-[#0F6E4F]">{title}</span>
+          <span className="text-[#5D5A53] tabular-nums">· Complete in {progress.elapsedLabel}</span>
+        </div>
+        <button
+          type="button"
+          className="text-[11px] font-semibold text-[#0F6E4F] underline decoration-[#0F6E4F]/40"
+          onClick={() => setExpanded(true)}
+        >
+          Show details
+        </button>
+      </section>
+    );
+  }
 
   return (
     <section
@@ -99,6 +133,14 @@ export function LiveActionLoader({
             onClick={progress.cancel}
           >
             Cancel
+          </button>
+        ) : compactOnComplete && progress.isComplete ? (
+          <button
+            type="button"
+            className="text-[11px] font-semibold text-[#6B6861] underline"
+            onClick={() => setExpanded(false)}
+          >
+            Collapse
           </button>
         ) : (
           <span className="text-[11px] text-[#6B6861]">

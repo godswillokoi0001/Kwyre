@@ -10,11 +10,12 @@ import { countWords, truncate } from "@/lib/text";
 import { renderCoverMarkup, type CoverLayoutId } from "@/lib/cover/layouts";
 import {
   buildTrackerMilestones,
+  detectPreferredCurrency,
+  normalizeBookCurrency,
   sanitizeChapterProse,
 } from "@/lib/ebooks/sanitizeChapter";
 import { isRealSourceUrl } from "@/lib/search/webSearch";
 import {
-  archetypeMeta,
   generateTopicEyebrow,
   selectArchetypeForTopic,
 } from "./archetypes";
@@ -161,7 +162,6 @@ function renderFrontmatter(
   sourceCount: number,
 ): string {
   const footerLabel = input.authorName?.trim() || input.title;
-  const meta = archetypeMeta(archetype);
   return `<section class="frontmatter frontmatter-${archetype}">
     <span class="book-footer" aria-hidden="true">${escapeHtml(footerLabel)}</span>
     <p class="kicker">${escapeHtml(eyebrow)}</p>
@@ -186,7 +186,6 @@ function renderFrontmatter(
       </div>
     </div>
     <div class="frontmatter-meta">
-      <span>${escapeHtml(meta.label)}</span>
       <span>${chapterCount} chapters</span>
       <span>${totalWords.toLocaleString("en-US")} words</span>
       ${sourceCount > 0 ? `<span>${sourceCount} verified references</span>` : ""}
@@ -252,8 +251,7 @@ function renderInlineVisualFigure(
 ): string {
   const image = sanitizeImageSrc(item.dataUrl);
   if (!image) return "";
-  const caption = truncate(item.caption || "", 140);
-  const attribution = item.attribution?.trim() ? truncate(item.attribution.trim(), 70) : "";
+  const caption = truncate(sanitizeChapterProse(item.caption || ""), 140);
   const label = `Fig ${chapterIndex}.${variantIndex + 1}`;
   const isSplit = variantIndex % 2 === 1;
   const archetypeClass =
@@ -271,7 +269,6 @@ function renderInlineVisualFigure(
       <figcaption class="inline-split-copy">
         <span class="inline-fig-label">${escapeHtml(label)}</span>
         <span class="inline-fig-caption">${escapeHtml(caption || "Editorial perspective")}</span>
-        ${attribution ? `<span class="inline-fig-credit">${escapeHtml(attribution)}</span>` : ""}
       </figcaption>
     </figure>`;
   }
@@ -281,11 +278,10 @@ function renderInlineVisualFigure(
       <img src="${escapeAttribute(image)}" alt="${escapeAttribute(caption || "Chapter illustration")}" />
     </div>
     ${
-      caption || attribution
+      caption
         ? `<figcaption class="inline-wide-caption">
             <span class="inline-fig-label">${escapeHtml(label)}</span>
             <span class="inline-fig-caption">${escapeHtml(caption)}</span>
-            ${attribution ? `<span class="inline-fig-credit">${escapeHtml(attribution)}</span>` : ""}
           </figcaption>`
         : ""
     }
@@ -576,7 +572,7 @@ function renderTracker(chapters: RenderChapter[]): string {
         <td class="tracker-day-cell">Day ${String(item.day).padStart(2, "0")}</td>
         <td class="tracker-milestone-cell">${escapeHtml(item.milestone)}</td>
         <td class="tracker-target-cell">${escapeHtml(item.target)}</td>
-        <td class="tracker-done-cell" aria-label="Done checkbox"><span class="day-box">☐</span></td>
+        <td class="tracker-done-cell" aria-label="Done checkbox"><span class="day-box" aria-hidden="true"></span></td>
       </tr>`,
     )
     .join("");
@@ -592,7 +588,7 @@ function renderTracker(chapters: RenderChapter[]): string {
             <th>Day</th>
             <th>Focus Milestone</th>
             <th>Target Metric / Notes</th>
-            <th>Done ☐</th>
+            <th>Done</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -604,6 +600,7 @@ function renderTracker(chapters: RenderChapter[]): string {
 function renderSources(
   input: RenderEbookInput,
   sources: { label: string; url: string }[],
+  photoCredits: string[],
   year: number,
 ): string {
   const colophonBrand = input.authorName?.trim() || input.title;
@@ -628,12 +625,57 @@ function renderSources(
             .join("")}</ol>`
         : `<p class="frontmatter-deck">No external references were cited in this issue.</p>`
     }
+    ${
+      photoCredits.length > 0
+        ? `<p class="print-photo-colophon">Photography credits: ${escapeHtml(photoCredits.join(" · "))}</p>`
+        : ""
+    }
     <p class="print-colophon">${escapeHtml(colophonBrand)} · ${year} Edition</p>
   </section>`;
 }
 
 export function renderEbookHtml(input: RenderEbookInput): string {
-  const chapters = [...(input.chapters ?? [])].sort((a, b) => a.chapterIndex - b.chapterIndex);
+  const currency = detectPreferredCurrency(
+    [input.title, input.subtitle, input.niche, input.corePromise].filter(Boolean).join(" "),
+  );
+  const cleanStr = (v?: string | null) =>
+    v ? normalizeBookCurrency(sanitizeChapterProse(v), currency) : v ?? undefined;
+
+  const normalizedInput: RenderEbookInput = {
+    ...input,
+    title: cleanStr(input.title) || "Untitled Edition",
+    subtitle: cleanStr(input.subtitle) || "",
+    corePromise: cleanStr(input.corePromise),
+  };
+
+  const chapters = [...(input.chapters ?? [])]
+    .sort((a, b) => a.chapterIndex - b.chapterIndex)
+    .map((chapter) => ({
+      ...chapter,
+      title: cleanStr(chapter.title) || chapter.title,
+      summary: cleanStr(chapter.summary) || "",
+      contentMarkdown: normalizeBookCurrency(
+        sanitizeChapterProse(chapter.contentMarkdown ?? ""),
+        currency,
+      ),
+      keyTakeaways: (chapter.keyTakeaways ?? []).map(
+        (t) => cleanStr(t) || t,
+      ),
+      actionChecklist: (chapter.actionChecklist ?? []).map(
+        (a) => cleanStr(a) || a,
+      ),
+      featureCaption: cleanStr(chapter.featureCaption) ?? null,
+    }));
+
+  const photoCredits = Array.from(
+    new Set(
+      chapters
+        .flatMap((ch) => ch.chapterVisuals ?? [])
+        .map((v) => v.attribution?.trim() ?? "")
+        .filter((credit) => Boolean(credit) && !/pixabay|vector|svg/i.test(credit)),
+    ),
+  );
+
   const sources = collectSources(chapters, input.sources ?? []);
   const citationIndexMap = new Map<string, number>();
   sources.forEach((source, index) => {
@@ -645,16 +687,16 @@ export function renderEbookHtml(input: RenderEbookInput): string {
     (sum, chapter) => sum + countWords(chapter.contentMarkdown ?? ""),
     0,
   );
-  const archetype = resolveEffectiveArchetype(input);
-  const eyebrow = resolveEyebrow(input, archetype);
+  const archetype = resolveEffectiveArchetype(normalizedInput);
+  const eyebrow = resolveEyebrow(normalizedInput, archetype);
 
   const toolbar = input.preview
     ? `<div class="dps-toolbar no-print">
         <span class="dps-badge">${escapeHtml(input.preview.badge)}</span>
         <span class="dps-note">${escapeHtml(
           input.preview.note
-            ? `${input.preview.note} Tip: Uncheck 'Headers and footers' in Print settings if using Browser Print.`
-            : "Tip: Uncheck 'Headers and footers' in Print settings if using Browser Print.",
+            ? `${input.preview.note} Tip: Headers & footers are suppressed cleanly via @page.`
+            : "Tip: Headers & footers are suppressed cleanly via @page.",
         )}</span>
         <button type="button" onclick="dpsPrint()">Print / Save as PDF</button>
       </div>`
@@ -672,24 +714,27 @@ ${input.autoPrint ? 'window.addEventListener("load",function(){setTimeout(dpsPri
     archetype,
     input.designSpec ?? null,
   );
+  const previewPrintCss = input.preview
+    ? `@media print { @page { size: A4; margin: 0; } body.has-toolbar .frontmatter, body.has-toolbar .toc, body.has-toolbar .chapter, body.has-toolbar .tracker-page, body.has-toolbar .sources-page { padding: 18mm 19mm; } }`
+    : "";
 
   const fullDocument = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(input.title)}</title>
-<style>${css}</style>
+<title>${escapeHtml(normalizedInput.title)}</title>
+<style>${css}${previewPrintCss}</style>
 </head>
 <body class="theme-${input.theme} archetype-${archetype}${input.preview ? " has-toolbar" : ""}">
 ${toolbar}
 <main class="book">
-  ${renderCover(input, archetype, eyebrow, chapters.length, totalWords, year)}
-  ${renderFrontmatter(input, archetype, eyebrow, chapters.length, totalWords, sources.length)}
+  ${renderCover(normalizedInput, archetype, eyebrow, chapters.length, totalWords, year)}
+  ${renderFrontmatter(normalizedInput, archetype, eyebrow, chapters.length, totalWords, sources.length)}
   ${renderToc(chapters)}
   ${chapters.map((chapter) => renderChapter(chapter, citationIndexMap, archetype)).join("\n")}
   ${renderTracker(chapters)}
-  ${renderSources(input, sources, year)}
+  ${renderSources(normalizedInput, sources, photoCredits, year)}
 </main>
 ${printScript}
 </body>

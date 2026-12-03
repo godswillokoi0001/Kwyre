@@ -10,6 +10,7 @@ import {
   generateImageFromPool,
   type ImagePoolCredentials,
 } from "@/lib/media/imagePool";
+import { buildCleanStockPhotoQuery } from "@/lib/media/creativeDirector";
 
 export interface VisualChapterInput {
   chapterIndex: number;
@@ -98,8 +99,8 @@ async function generateFeature(input: {
 
   const result = await generateImageFromPool({
     prompt: buildFeatureArtPrompt(input.chapter, input.theme, input.niche, input.artDirection),
-    stockQuery: cleanStockQuery(`${input.chapter.title} ${input.niche}`),
-    imageType: "all",
+    stockQuery: cleanStockQuery(buildCleanStockPhotoQuery(input.niche, input.chapter.chapterIndex, 0)),
+    imageType: "photo",
     orientation: "horizontal",
     width: 1280,
     height: 720,

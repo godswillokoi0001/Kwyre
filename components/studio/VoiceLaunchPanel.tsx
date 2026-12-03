@@ -1,8 +1,10 @@
 "use client";
 
-import { useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import Link from "next/link";
 import type {
+  CreatorLead,
+  CreatorPlatform,
   CreatorVoiceProfile,
   EbookChapter,
   EbookProject,
@@ -74,6 +76,24 @@ function followUpCopy(pitch: LaunchPitch): string {
   return `${pitch.followUpSubject ? `Subject: ${pitch.followUpSubject}\n\n` : ""}${pitch.followUpBody}`;
 }
 
+interface DiscoveredCreatorOption {
+  name: string;
+  handle: string;
+  platform: CreatorPlatform;
+  profileUrl: string;
+  bioSnippet: string;
+  niche: string;
+  fitScore: number;
+  followerHint?: string | null;
+}
+
+interface SampleSourceProof {
+  title: string;
+  url: string;
+  excerpt: string;
+  kind: "profile" | "article" | "search";
+}
+
 export function VoiceLaunchPanel({
   project,
   chapters,
@@ -88,11 +108,21 @@ export function VoiceLaunchPanel({
 }: Props) {
   const [profile, setProfile] = useState(initialProfile);
   const [kit, setKit] = useState(initialKit);
+  const [creatorMode, setCreatorMode] = useState<"auto" | "manual">("auto");
   const [handle, setHandle] = useState(initialProfile?.handle ?? "");
   const [name, setName] = useState(initialProfile?.name ?? "");
-  const [niche, setNiche] = useState(initialProfile?.niche ?? project.selectedTopic ?? "");
+  const [niche, setNiche] = useState(
+    initialProfile?.niche ?? project.selectedTopic ?? project.nicheQuery ?? "",
+  );
   const [audienceNotes, setAudienceNotes] = useState(initialProfile?.audienceNotes ?? "");
   const [samples, setSamples] = useState("");
+  const [discoveringCreators, setDiscoveringCreators] = useState(false);
+  const [fetchingSamplesFor, setFetchingSamplesFor] = useState<string | null>(null);
+  const [discoveredCreators, setDiscoveredCreators] = useState<DiscoveredCreatorOption[]>([]);
+  const [savedLeads, setSavedLeads] = useState<CreatorLead[]>([]);
+  const [selectedSavedLeadId, setSelectedSavedLeadId] = useState("");
+  const [sampleSources, setSampleSources] = useState<SampleSourceProof[]>([]);
+  const [sampleNote, setSampleNote] = useState<string | null>(null);
   const [extracting, setExtracting] = useState(false);
   const [adapting, setAdapting] = useState(false);
   const [buildingKit, setBuildingKit] = useState(false);
@@ -106,6 +136,21 @@ export function VoiceLaunchPanel({
 
   const cancelRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/creators", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { creators?: CreatorLead[] } | null) => {
+        if (active && Array.isArray(data?.creators)) {
+          setSavedLeads(data.creators);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const written = useMemo(
     () =>
@@ -150,6 +195,87 @@ export function VoiceLaunchPanel({
 
   const activeStageIndex =
     activeAdaptIndex === null ? null : Math.max(0, passTargets.indexOf(activeAdaptIndex));
+
+  async function findMatchingCreators() {
+    setDiscoveringCreators(true);
+    onError(null);
+    onNotice(null);
+    try {
+      const data = await apiJson<{
+        niche: string;
+        creators: DiscoveredCreatorOption[];
+        savedCreators?: CreatorLead[];
+        warnings?: string[];
+      }>(`/api/ebooks/${project.id}/voice/find-creators`, {
+        method: "POST",
+        body: JSON.stringify({ niche }),
+      });
+      setDiscoveredCreators(data.creators ?? []);
+      if (Array.isArray(data.savedCreators)) setSavedLeads(data.savedCreators);
+      if ((data.creators ?? []).length > 0) {
+        onNotice(`Found ${data.creators.length} matching public creators for "${data.niche}".`);
+      } else {
+        onNotice(
+          data.warnings?.[0] ??
+            "No public creators surfaced from this search — try broadening the niche or pick a saved lead below.",
+        );
+      }
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDiscoveringCreators(false);
+    }
+  }
+
+  async function applyCreatorForVoice(creator: DiscoveredCreatorOption) {
+    setFetchingSamplesFor(creator.profileUrl || creator.handle);
+    setSampleNote(null);
+    setSampleSources([]);
+    onError(null);
+    onNotice(null);
+
+    // Immediately prefill verified identity fields
+    const cleanHandle = creator.handle.startsWith("@") ? creator.handle : `@${creator.handle}`;
+    setHandle(cleanHandle);
+    setName(creator.name);
+    if (creator.niche) setNiche(creator.niche);
+    if (creator.bioSnippet) setAudienceNotes(creator.bioSnippet);
+
+    try {
+      const data = await apiJson<{
+        handle: string;
+        name: string;
+        niche: string;
+        audienceNotes: string;
+        samplesText: string;
+        sources: SampleSourceProof[];
+        limitedByLoginWall: boolean;
+        note: string;
+      }>(`/api/ebooks/${project.id}/voice/fetch-samples`, {
+        method: "POST",
+        body: JSON.stringify({
+          handle: cleanHandle,
+          name: creator.name,
+          platform: creator.platform,
+          profileUrl: creator.profileUrl,
+          bioSnippet: creator.bioSnippet,
+          niche: creator.niche || niche,
+        }),
+      });
+      if (data.handle) setHandle(data.handle);
+      if (data.name) setName(data.name);
+      if (data.niche) setNiche(data.niche);
+      if (data.audienceNotes) setAudienceNotes(data.audienceNotes);
+      if (data.samplesText) setSamples(data.samplesText);
+      setSampleSources(data.sources ?? []);
+      setSampleNote(data.note);
+      onNotice(data.note);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setFetchingSamplesFor(null);
+    }
+  }
 
   function stopRun() {
     cancelRef.current = true;
@@ -345,11 +471,160 @@ export function VoiceLaunchPanel({
 
       <div className="mt-5 grid gap-3 lg:grid-cols-2">
         <div className="card min-w-0 p-4 sm:p-5">
-          <h3 className="font-serif text-lg">Creator voice profile</h3>
-          <p className="mt-1 text-xs leading-5 text-muted">
-            Paste real writing — captions, reel transcripts, a bio. Nothing is invented and no
-            metrics are stored.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-serif text-lg">Creator voice profile</h3>
+            <div className="inline-flex rounded-lg border border-line bg-[#F4F1EC] p-0.5 text-[11px] font-semibold">
+              <button
+                type="button"
+                className={cn(
+                  "rounded-md px-2.5 py-1 transition-colors",
+                  creatorMode === "auto" ? "bg-paper text-ink shadow-card" : "text-muted hover:text-ink",
+                )}
+                onClick={() => setCreatorMode("auto")}
+              >
+                Auto-Find Creators
+              </button>
+              <button
+                type="button"
+                className={cn(
+                  "rounded-md px-2.5 py-1 transition-colors",
+                  creatorMode === "manual" ? "bg-paper text-ink shadow-card" : "text-muted hover:text-ink",
+                )}
+                onClick={() => setCreatorMode("manual")}
+              >
+                Paste Manually
+              </button>
+            </div>
+          </div>
+
+          {creatorMode === "auto" ? (
+            <div className="mt-3 rounded-xl border border-line bg-[#FAF9F7] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs leading-5 text-muted">
+                  Discover real creators matching this ebook’s niche and pull public bio &amp; writing excerpts cleanly.
+                </p>
+                <button
+                  type="button"
+                  className="btn-primary btn-sm shrink-0"
+                  onClick={() => void findMatchingCreators()}
+                  disabled={discoveringCreators || fetchingSamplesFor !== null}
+                >
+                  {discoveringCreators ? "Finding creators…" : "Find Best Creators Automatically"}
+                </button>
+              </div>
+
+              {savedLeads.length > 0 ? (
+                <label className="mt-2.5 block text-[11px] font-medium text-muted">
+                  Or pick from your saved /creators leads
+                  <select
+                    className="input mt-1 text-xs"
+                    value={selectedSavedLeadId}
+                    onChange={(event) => {
+                      const nextId = event.target.value;
+                      setSelectedSavedLeadId(nextId);
+                      const lead = savedLeads.find((item) => item.id === nextId);
+                      if (lead) {
+                        void applyCreatorForVoice({
+                          name: lead.name,
+                          handle: lead.handle,
+                          platform: lead.platform,
+                          profileUrl: lead.profileUrl,
+                          bioSnippet: lead.bioSnippet,
+                          niche: lead.niche,
+                          fitScore: lead.fitScore,
+                          followerHint: lead.followerHint,
+                        });
+                      }
+                    }}
+                    disabled={fetchingSamplesFor !== null}
+                  >
+                    <option value="">Select a saved creator…</option>
+                    {savedLeads.map((lead) => (
+                      <option key={lead.id} value={lead.id}>
+                        {lead.name} ({lead.handle} · {lead.platform} · Fit {lead.fitScore})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+
+              {discoveredCreators.length > 0 ? (
+                <ul className="mt-3 space-y-2">
+                  {discoveredCreators.map((creator) => {
+                    const key = creator.profileUrl || creator.handle;
+                    const loadingThis = fetchingSamplesFor === key;
+                    return (
+                      <li key={key} className="rounded-lg border border-line bg-paper p-2.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-semibold text-ink">{creator.name}</span>
+                              <span className="badge text-[10px]">{creator.handle}</span>
+                              <span className="badge text-[10px] capitalize">{creator.platform}</span>
+                              <span className="badge-accent text-[10px] tabular-nums">
+                                Fit {creator.fitScore}
+                              </span>
+                            </div>
+                            {creator.bioSnippet ? (
+                              <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-muted">
+                                {creator.bioSnippet}
+                              </p>
+                            ) : null}
+                            <a
+                              href={creator.profileUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-1 inline-block text-[11px] font-medium text-accent underline decoration-accent/40"
+                            >
+                              View profile ↗
+                            </a>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm shrink-0"
+                            onClick={() => void applyCreatorForVoice(creator)}
+                            disabled={fetchingSamplesFor !== null}
+                          >
+                            {loadingThis ? "Loading samples…" : "Use This Creator"}
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
+
+              {sampleNote ? (
+                <p className="mt-2.5 rounded-md border border-[#BFDCCF] bg-accentSoft/60 px-2.5 py-1.5 text-[11px] text-accent">
+                  {sampleNote}
+                </p>
+              ) : null}
+
+              {sampleSources.length > 0 ? (
+                <div className="mt-2 text-[11px] text-muted">
+                  <span className="font-semibold text-ink">Writing sample sources: </span>
+                  {sampleSources.map((src, idx) => (
+                    <span key={`${src.url}-${idx}`}>
+                      {idx > 0 ? " · " : ""}
+                      <a
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-accent underline decoration-accent/40"
+                      >
+                        {src.title} ↗
+                      </a>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <p className="mt-1 text-xs leading-5 text-muted">
+              Paste real writing — captions, reel transcripts, a bio. Nothing is invented and no
+              metrics are stored.
+            </p>
+          )}
 
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <label className="block text-xs font-medium text-muted">

@@ -363,13 +363,10 @@ export async function generateSlotArtwork(input: SlotArtworkInput): Promise<Slot
   };
   const width = input.orientation === "portrait" ? 1024 : 1280;
   const height = input.orientation === "portrait" ? 1280 : 720;
-  const imageType: PixabayImageType =
-    input.style === "editorial_illustration" ? "illustration" : "photo";
-
   const result = await generateImageFromPool({
     prompt: input.prompt,
     stockQuery: cleanStockQuery(input.stockQuery || input.caption || input.prompt),
-    imageType,
+    imageType: "photo",
     orientation: input.orientation === "portrait" ? "vertical" : "horizontal",
     width,
     height,

@@ -3,7 +3,7 @@ import { getCloudflareCredential } from "@/lib/settings";
 import { slugify } from "@/lib/text";
 import { getStore } from "@/lib/store";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
-import { renderPdfWithCloudflare } from "./browserRender";
+import { isValidPdfBuffer, renderPdfWithCloudflare } from "./browserRender";
 import { renderEbookHtml, type RenderChapter } from "./ebookTemplate";
 import { autoArtDirection } from "./artDirection";
 import { buildDesignSpec, designSpecToArtDirection } from "./archetypes";
@@ -93,9 +93,10 @@ export function buildProjectHtml(
 }
 
 export interface PdfExportResult {
-  mode: "cloudflare" | "print";
+  mode: "cloudflare" | "print" | "error";
   badge: string;
   note?: string;
+  error?: string;
   pdf?: Buffer;
   storagePath?: string;
   publicUrl?: string;
@@ -127,11 +128,16 @@ export async function exportProjectPdf(input: {
       accountId: cloudflare.accountId,
       apiToken: cloudflare.apiToken,
     });
+    if (!isValidPdfBuffer(pdf, 2048)) {
+      throw new Error("Cloudflare returned a truncated or invalid PDF file (< 2 KB or missing %%EOF).");
+    }
   } catch (error) {
+    const message = error instanceof Error ? error.message : "Cloudflare PDF rendering failed.";
     return {
-      mode: "print",
-      badge: "Instant Browser Print",
-      note: `${error instanceof Error ? error.message : "Cloudflare PDF failed."} Open the print view and choose Save as PDF.`,
+      mode: "error",
+      badge: "Cloudflare Browser Run Failed",
+      error: `${message} Use Print Preview → Save as PDF instead.`,
+      note: `${message} Use Print Preview → Save as PDF instead.`,
     };
   }
 

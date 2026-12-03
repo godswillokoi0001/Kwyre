@@ -25,6 +25,7 @@ import {
   cleanImagePrompt,
   CLOUDFLARE_FLUX_MODEL,
   compressImageDataUri,
+  imageContentHash,
   type ImagePoolCredentials,
   requestCloudflareFluxImage,
   requestPixabayImage,
@@ -163,9 +164,114 @@ function normalizePlannedIntent(
 }
 
 function looksConcreteRealWorldTopic(text: string): boolean {
-  return /\b(desk|workspace|kitchen|meal|coffee|studio|camera|notebook|office|workout|gym|garden|home|tools|setup|team|meeting|recipe|food)\b/i.test(
+  return /\b(desk|workspace|kitchen|meal|coffee|studio|camera|notebook|office|workout|gym|garden|home|tools|setup|team|meeting|recipe|food|cash|invoice|ledger|budget|client)\b/i.test(
     text,
   );
+}
+
+const DOMAIN_PHOTO_QUERIES: Record<string, string[]> = {
+  finance: [
+    "minimalist desk laptop coffee notebook",
+    "modern home office wooden desk sunlight",
+    "open leather notebook fountain pen desk",
+    "clean entrepreneur workspace planner morning light",
+    "minimalist studio table coffee cup laptop",
+    "architectural workspace tidy desk daylight",
+  ],
+  creator: [
+    "creative studio desk camera microphone daylight",
+    "minimalist writer desk laptop coffee",
+    "filmmaker creator studio workspace natural light",
+    "modern podcast recording desk warm lamp",
+    "designer workspace notebook monitor minimal",
+  ],
+  food: [
+    "artisan kitchen linen wooden table daylight",
+    "sourdough bread rustic kitchen morning light",
+    "culinary studio ceramic bowl ingredients",
+    "minimalist kitchen counter prep coffee",
+  ],
+  fitness: [
+    "minimalist home gym natural window light",
+    "athlete running morning light road",
+    "training mat kettlebell clean studio",
+    "outdoor fitness calm daylight workout",
+  ],
+  general: [
+    "minimalist desk laptop notebook sunlight",
+    "modern quiet studio workspace daylight",
+    "open journal pen coffee wooden table",
+    "clean architectural interior natural light",
+    "focused desk setup calm morning window",
+  ],
+};
+
+/**
+ * Generates clean, domain-grounded photographic search keywords — NEVER raw chapter titles
+ * like "Proposal Template", "Day 3-4", or "Rent Reserve" that trigger absurd stock hits.
+ */
+export function buildCleanStockPhotoQuery(
+  nicheContext: string,
+  chapterIndex = 0,
+  slotIndex = 0,
+): string {
+  const clean = (nicheContext ?? "").toLowerCase();
+  const bucket =
+    /\b(cash|invoice|finance|pricing|profit|tax|bookkeep|freelanc|agency|client|retainer|budget|revenue|bank|money)\b/.test(clean)
+      ? DOMAIN_PHOTO_QUERIES.finance
+      : /\b(creator|youtube|tiktok|instagram|newsletter|podcast|writing|content|studio|media)\b/.test(clean)
+        ? DOMAIN_PHOTO_QUERIES.creator
+        : /\b(food|recipe|cook|bak|sourdough|coffee|kitchen|meal)\b/.test(clean)
+          ? DOMAIN_PHOTO_QUERIES.food
+          : /\b(fitness|workout|strength|gym|training|run|mobility)\b/.test(clean)
+            ? DOMAIN_PHOTO_QUERIES.fitness
+            : DOMAIN_PHOTO_QUERIES.general;
+  const idx = Math.abs(chapterIndex * 3 + slotIndex) % bucket.length;
+  return bucket[idx];
+}
+
+function buildCleanEditorialCaption(
+  heading: string,
+  excerpt: string,
+  chapterTitle: string,
+): string {
+  const cleanExcerpt = (excerpt ?? "")
+    .replace(/\[[^\]]+\]\([^)]+\)/g, "")
+    .replace(/[`*_#]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const firstSentence = cleanExcerpt.split(/[.!?]/)[0]?.trim() ?? "";
+  const words = firstSentence.split(/\s+/).filter(Boolean);
+  if (words.length >= 6 && words.length <= 12) {
+    return words.join(" ");
+  }
+  const source = heading && heading !== "Introduction" ? heading : chapterTitle;
+  const cleanSource = source.replace(/^Chapter\s+\d+\s*[:.-]?\s*/i, "").trim();
+  if (words.length > 12) {
+    return `${words.slice(0, 9).join(" ")}…`.replace(/…$/, "");
+  }
+  return cleanImagePrompt(`Applied workflow view: ${cleanSource}`, 95);
+}
+
+export function collectUsedBookImageHashes(
+  project: EbookProject,
+  chapters: EbookChapter[],
+  excludeChapterIndex?: number,
+): Set<string> {
+  const hashes = new Set<string>();
+  const add = (src: string | null | undefined) => {
+    const clean = (src ?? "").trim();
+    if (!clean) return;
+    hashes.add(imageContentHash(clean));
+  };
+  add(project.coverImageUrl);
+  for (const ch of chapters) {
+    if (excludeChapterIndex !== undefined && ch.chapterIndex === excludeChapterIndex) continue;
+    add(ch.heroImageUrl);
+    add(ch.featureImageUrl);
+    for (const v of ch.chapterVisuals ?? []) add(v.dataUrl);
+  }
+  return hashes;
 }
 
 export function buildDeterministicChapterPlan(input: {
@@ -194,6 +300,8 @@ export function buildDeterministicChapterPlan(input: {
   const slots: PlannedImageSlot[] = [];
   let realPhotoCount = 0;
   const styleSuffix = artStylePromptSuffix(artDirection);
+  const nicheDomain =
+    project.nicheQuery || project.selectedTopic || project.outline?.title || chapter.title;
 
   for (let i = 0; i < count; i += 1) {
     let idx = candidateIndices[i] ?? Math.min(i, maxSectionIdx);
@@ -222,16 +330,8 @@ export function buildDeterministicChapterPlan(input: {
           ? `Editorial candid photograph capturing ${subject}, ${styleSuffix}`
           : `Editorial bespoke illustration depicting the core concept of ${subject}, ${styleSuffix}`,
       ),
-      stockQuery: cleanImagePrompt(
-        `${section.heading} ${project.nicheQuery ?? project.selectedTopic ?? "workspace"}`,
-        90,
-      ),
-      caption: cleanImagePrompt(
-        section.heading !== "Introduction"
-          ? `${section.heading}: key visual perspective.`
-          : `${chapter.title}: visual overview.`,
-        110,
-      ),
+      stockQuery: buildCleanStockPhotoQuery(nicheDomain, chapter.chapterIndex, i),
+      caption: buildCleanEditorialCaption(section.heading, section.excerpt, chapter.title),
     });
   }
 
@@ -242,7 +342,7 @@ export function buildDeterministicChapterPlan(input: {
   if (existingBlocks.length < wantedBlocks) {
     const checklistSteps = (chapter.actionChecklist ?? []).slice(0, 4).map((step, idx) => ({
       label: `Step ${idx + 1}`,
-      detail: cleanImagePrompt(step, 80),
+      detail: cleanImagePrompt(step, 260),
     }));
     if (checklistSteps.length >= 2) {
       const stepBlock = validateVisualBlock({
@@ -260,7 +360,7 @@ export function buildDeterministicChapterPlan(input: {
         title: "Core Anchors",
         stats: takeaways.map((item, idx) => ({
           value: `0${idx + 1}`,
-          label: cleanImagePrompt(item, 68),
+          label: cleanImagePrompt(item, 150),
         })),
       });
       if (statBlock) blocks.push(statBlock);
@@ -378,11 +478,10 @@ export async function planChapterVisuals(input: {
         ? cleanImagePrompt(basePrompt)
         : cleanImagePrompt(`${basePrompt}, ${styleSuffix}`);
 
-      const stockQuery = cleanImagePrompt(
-        typeof obj.stockQuery === "string" && obj.stockQuery.trim()
-          ? obj.stockQuery
-          : fallback.slots[parsedSlots.length]?.stockQuery ?? input.chapter.title,
-        90,
+      const stockQuery = buildCleanStockPhotoQuery(
+        input.project.nicheQuery || input.project.selectedTopic || input.chapter.title,
+        input.chapter.chapterIndex,
+        parsedSlots.length,
       );
       const caption = cleanImagePrompt(
         typeof obj.caption === "string" && obj.caption.trim()
@@ -437,6 +536,8 @@ export async function illustrateCover(input: {
   credentials: ImagePoolCredentials;
   layout?: CoverLayoutId;
   archetype?: EditorialArchetypeId;
+  excludeHashes?: Set<string>;
+  excludeAssetKeys?: Set<string>;
   includePollinations?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<IllustrateCoverOutput> {
@@ -471,14 +572,16 @@ export async function illustrateCover(input: {
     )}, ${artStylePromptSuffix(art)}`,
     2_000,
   );
-  const stockQuery = cleanImagePrompt(
+  const stockQuery = buildCleanStockPhotoQuery(
     input.project.nicheQuery || input.project.selectedTopic || title,
-    90,
+    0,
+    0,
   );
   const errors: string[] = [];
 
   // 1. Cloudflare Workers AI FLUX primary
   const cf = input.credentials.cloudflare;
+  let cfAuthFailed = false;
   if (cf?.accountId?.trim() && cf?.apiToken?.trim()) {
     const flux = await requestCloudflareFluxImage({
       prompt,
@@ -490,6 +593,7 @@ export async function illustrateCover(input: {
       const compressed = await compressImageDataUri(flux.imageUrl, "cover");
       const safe = sanitizeImageSrc(compressed);
       if (safe) {
+        input.excludeHashes?.add(imageContentHash(safe));
         return {
           coverImageUrl: safe,
           coverImageSource: "flux",
@@ -498,24 +602,32 @@ export async function illustrateCover(input: {
         };
       }
     }
-    if (flux.error) errors.push(flux.error);
+    if (flux.error) {
+      errors.push(flux.error);
+      if (/\b401\b|\b403\b/i.test(flux.error)) cfAuthFailed = true;
+    }
   } else {
     errors.push("Cloudflare Workers AI key is not connected.");
   }
 
-  // 2. Pixabay (illustration/photo) fallback
-  if (input.credentials.pixabay?.trim()) {
+  // 2. Pixabay (STRICTLY real photography image_type=photo — vectors & illustrations permanently banned)
+  if (!cfAuthFailed && input.credentials.pixabay?.trim()) {
     const pixabay = await requestPixabayImage({
       apiKey: input.credentials.pixabay,
       query: stockQuery,
-      imageType: "all",
+      imageType: "photo",
       orientation: "vertical",
+      editorsChoiceFirst: true,
+      excludeAssetKeys: input.excludeAssetKeys,
       fetchImpl: input.fetchImpl,
     });
     if (pixabay.imageUrl) {
       const compressed = await compressImageDataUri(pixabay.imageUrl, "cover");
       const safe = sanitizeImageSrc(compressed);
-      if (safe) {
+      const hash = safe ? imageContentHash(safe) : "";
+      if (safe && !input.excludeHashes?.has(hash)) {
+        input.excludeHashes?.add(hash);
+        if (pixabay.assetKey) input.excludeAssetKeys?.add(pixabay.assetKey);
         return {
           coverImageUrl: safe,
           coverImageSource: "pixabay",
@@ -528,17 +640,21 @@ export async function illustrateCover(input: {
   }
 
   // 3. Unsplash portrait fallback
-  if (input.credentials.unsplash?.trim()) {
+  if (!cfAuthFailed && input.credentials.unsplash?.trim()) {
     const unsplash = await requestUnsplashImage({
       apiKey: input.credentials.unsplash,
       query: stockQuery,
       orientation: "portrait",
+      excludeAssetKeys: input.excludeAssetKeys,
       fetchImpl: input.fetchImpl,
     });
     if (unsplash.imageUrl) {
       const compressed = await compressImageDataUri(unsplash.imageUrl, "cover");
       const safe = sanitizeImageSrc(compressed);
-      if (safe) {
+      const hash = safe ? imageContentHash(safe) : "";
+      if (safe && !input.excludeHashes?.has(hash)) {
+        input.excludeHashes?.add(hash);
+        if (unsplash.assetKey) input.excludeAssetKeys?.add(unsplash.assetKey);
         return {
           coverImageUrl: safe,
           coverImageSource: "unsplash",
@@ -562,7 +678,9 @@ export async function illustrateCover(input: {
     if (pol.imageUrl) {
       const compressed = await compressImageDataUri(pol.imageUrl, "cover");
       const safe = sanitizeImageSrc(compressed);
-      if (safe) {
+      const hash = safe ? imageContentHash(safe) : "";
+      if (safe && !input.excludeHashes?.has(hash)) {
+        input.excludeHashes?.add(hash);
         return {
           coverImageUrl: safe,
           coverImageSource: "pollinations",
@@ -599,7 +717,7 @@ export async function illustrateCover(input: {
 /**
  * Autonomously illustrates a single chapter (2-3 inline images compressed via sharp +
  * 1-2 print-ready HTML/CSS visual blocks), prioritizing Cloudflare FLUX (~70-80%) and
- * mixing real photography (~20-30%) with automatic cross-provider failover.
+ * mixing selective real photography (~20-30%) with strict zero-duplicate image guarantees.
  */
 export async function illustrateChapter(input: {
   project: EbookProject;
@@ -607,6 +725,8 @@ export async function illustrateChapter(input: {
   credentials: ImagePoolCredentials;
   density?: VisualDensity;
   gateway?: LLMGateway | null;
+  excludeHashes?: Set<string>;
+  excludeAssetKeys?: Set<string>;
   includePollinations?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<IllustrateChapterOutput> {
@@ -619,33 +739,47 @@ export async function illustrateChapter(input: {
   });
 
   const errors: string[] = [];
-  let fluxBlocked = !input.credentials.cloudflare?.accountId?.trim() || !input.credentials.cloudflare?.apiToken?.trim();
+  const hasCfCreds = Boolean(
+    input.credentials.cloudflare?.accountId?.trim() && input.credentials.cloudflare?.apiToken?.trim(),
+  );
+  let fluxBlocked = !hasCfCreds;
+  let fluxAuthFailed = false;
+  const usedHashes = new Set<string>(input.excludeHashes ?? []);
+  const usedAssetKeys = new Set<string>(input.excludeAssetKeys ?? []);
   const visuals: ChapterVisualItem[] = [];
+
+  const nicheDomain =
+    input.project.nicheQuery || input.project.selectedTopic || input.project.outline?.title || input.chapter.title;
 
   for (let i = 0; i < plan.slots.length; i += 1) {
     const slot = plan.slots[i];
     const preset = i % 2 === 0 ? "chapter_wide" : "chapter_split";
     const pollDims = preset === "chapter_wide" ? { w: 900, h: 540 } : { w: 720, h: 540 };
+    const cleanQuery = buildCleanStockPhotoQuery(nicheDomain, input.chapter.chapterIndex, i);
+
     let dataUrl: string | null = null;
     let source: VisualAssetSource = "flux";
     let kind: "ai_illustration" | "real_photo" = slot.sourceIntent;
     let attribution: string | null = null;
+    let pendingAssetKey: string | undefined;
 
     if (slot.sourceIntent === "real_photo") {
-      // Real-photo route: Pixabay (photo) -> Unsplash -> Cloudflare FLUX fallback
+      // Selective real-photo route: Pixabay (strictly image_type=photo) -> Unsplash -> Cloudflare FLUX fallback
       if (input.credentials.pixabay?.trim()) {
         const px = await requestPixabayImage({
           apiKey: input.credentials.pixabay,
-          query: slot.stockQuery,
+          query: cleanQuery,
           imageType: "photo",
           orientation: "horizontal",
+          editorsChoiceFirst: true,
+          excludeAssetKeys: usedAssetKeys,
           fetchImpl: input.fetchImpl,
         });
         if (px.imageUrl) {
           dataUrl = px.imageUrl;
           source = "pixabay";
           kind = "real_photo";
-          attribution = px.note ?? "Pixabay commercial-free photo";
+          pendingAssetKey = px.assetKey;
         } else if (px.error) {
           errors.push(px.error);
         }
@@ -654,21 +788,23 @@ export async function illustrateChapter(input: {
       if (!dataUrl && input.credentials.unsplash?.trim()) {
         const un = await requestUnsplashImage({
           apiKey: input.credentials.unsplash,
-          query: slot.stockQuery,
+          query: cleanQuery,
           orientation: "landscape",
+          excludeAssetKeys: usedAssetKeys,
           fetchImpl: input.fetchImpl,
         });
         if (un.imageUrl) {
           dataUrl = un.imageUrl;
           source = "unsplash";
           kind = "real_photo";
-          attribution = un.note ?? "Unsplash editorial photo";
+          pendingAssetKey = un.assetKey;
+          attribution = un.colophonCredit ?? null;
         } else if (un.error) {
           errors.push(un.error);
         }
       }
 
-      // Smart Failover: if real_photo search found no sharp match or no stock key, generate via Cloudflare FLUX!
+      // Failover to Cloudflare FLUX if no stock photo matched
       if (!dataUrl && !fluxBlocked && input.credentials.cloudflare) {
         const cf = await requestCloudflareFluxImage({
           prompt: slot.prompt,
@@ -682,11 +818,16 @@ export async function illustrateChapter(input: {
           kind = "ai_illustration";
         } else if (cf.error) {
           errors.push(cf.error);
-          if (/\b401\b|\b403\b|\b429\b/i.test(cf.error)) fluxBlocked = true;
+          if (/\b401\b|\b403\b/i.test(cf.error)) {
+            fluxBlocked = true;
+            fluxAuthFailed = true;
+          } else if (/\b429\b/i.test(cf.error)) {
+            fluxBlocked = true;
+          }
         }
       }
     } else {
-      // Default majority (~70-80%): Cloudflare Workers AI FLUX bespoke art
+      // Primary (~70-80%): Cloudflare Workers AI FLUX bespoke art
       if (!fluxBlocked && input.credentials.cloudflare) {
         const cf = await requestCloudflareFluxImage({
           prompt: slot.prompt,
@@ -700,41 +841,51 @@ export async function illustrateChapter(input: {
           kind = "ai_illustration";
         } else if (cf.error) {
           errors.push(cf.error);
-          if (/\b401\b|\b403\b|\b429\b/i.test(cf.error)) fluxBlocked = true;
+          if (/\b401\b|\b403\b/i.test(cf.error)) {
+            fluxBlocked = true;
+            fluxAuthFailed = true;
+          } else if (/\b429\b/i.test(cf.error)) {
+            fluxBlocked = true;
+          }
         }
       }
 
-      // Graceful failover if FLUX hit 429 or failed: Pixabay illustration -> Pixabay all -> Unsplash -> Pollinations
-      if (!dataUrl && input.credentials.pixabay?.trim()) {
+      // If Cloudflare failed with 401/403 auth error, surface the error instead of flooding illustration slots with stock clip-art.
+      // Only fall back to selective real photography (image_type=photo, zero clip-art, zero duplicates) on quota/unavailable.
+      if (!dataUrl && !fluxAuthFailed && input.credentials.pixabay?.trim()) {
         const px = await requestPixabayImage({
           apiKey: input.credentials.pixabay,
-          query: slot.stockQuery,
-          imageType: "illustration",
+          query: cleanQuery,
+          imageType: "photo",
           orientation: "horizontal",
+          editorsChoiceFirst: true,
+          excludeAssetKeys: usedAssetKeys,
           fetchImpl: input.fetchImpl,
         });
         if (px.imageUrl) {
           dataUrl = px.imageUrl;
           source = "pixabay";
-          kind = "ai_illustration";
-          attribution = px.note ?? "Pixabay illustration";
+          kind = "real_photo";
+          pendingAssetKey = px.assetKey;
         } else if (px.error) {
           errors.push(px.error);
         }
       }
 
-      if (!dataUrl && input.credentials.unsplash?.trim()) {
+      if (!dataUrl && !fluxAuthFailed && input.credentials.unsplash?.trim()) {
         const un = await requestUnsplashImage({
           apiKey: input.credentials.unsplash,
-          query: slot.stockQuery,
+          query: cleanQuery,
           orientation: "landscape",
+          excludeAssetKeys: usedAssetKeys,
           fetchImpl: input.fetchImpl,
         });
         if (un.imageUrl) {
           dataUrl = un.imageUrl;
           source = "unsplash";
           kind = "real_photo";
-          attribution = un.note ?? "Unsplash photo";
+          pendingAssetKey = un.assetKey;
+          attribution = un.colophonCredit ?? null;
         } else if (un.error) {
           errors.push(un.error);
         }
@@ -761,7 +912,11 @@ export async function illustrateChapter(input: {
     if (dataUrl) {
       const compressed = await compressImageDataUri(dataUrl, preset);
       const safe = sanitizeImageSrc(compressed);
-      if (safe) {
+      const hash = safe ? imageContentHash(safe) : "";
+      const isStockSource = source === "pixabay" || source === "unsplash";
+      if (safe && (!isStockSource || !usedHashes.has(hash))) {
+        usedHashes.add(hash);
+        if (pendingAssetKey) usedAssetKeys.add(pendingAssetKey);
         visuals.push({
           id: crypto.randomUUID(),
           afterHeadingIndex: slot.afterHeadingIndex,

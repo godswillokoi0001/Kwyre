@@ -2,6 +2,7 @@ import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
 import { LLMGateway } from "@/lib/llm/gateway";
 import {
+  collectUsedBookImageHashes,
   illustrateChapter,
   illustrateCover,
   type VisualDensity,
@@ -54,11 +55,15 @@ export async function POST(
         return errorResponse("Generate the outline before illustrating the cover.", 400);
       }
 
+      const existingChapters = await store.listChapters(auth.viewer.userId, id);
+      const excludeHashes = collectUsedBookImageHashes({ ...project, coverImageUrl: null }, existingChapters);
+
       const coverResult = await illustrateCover({
         project,
         credentials,
         layout: isCoverLayoutId(body.coverLayout) ? body.coverLayout : undefined,
         archetype: isEditorialArchetypeId(body.archetype) ? body.archetype : undefined,
+        excludeHashes,
       });
 
       const status = project.status === "ready" ? "ready" : "designed";
@@ -100,12 +105,14 @@ export async function POST(
           })
         : null;
 
+    const excludeHashes = collectUsedBookImageHashes(project, chapters, chapterIndex);
     const result = await illustrateChapter({
       project,
       chapter,
       credentials,
       density,
       gateway,
+      excludeHashes,
     });
 
     const firstVisual = result.chapterVisuals[0] ?? null;

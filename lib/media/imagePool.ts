@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import sharp from "sharp";
 import type { VisualAssetSource } from "@/lib/types";
 
@@ -15,10 +16,15 @@ export const IMAGE_POOL_ORDER: ImageProviderId[] = [
 ];
 
 export const CLOUDFLARE_FLUX_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+export const CLOUDFLARE_FLUX_FALLBACK_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
 export const PIXABAY_API_URL = "https://pixabay.com/api/";
 
 const MIN_POLLINATIONS_BYTES = 5 * 1024;
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+
+export function imageContentHash(dataUrlOrBytes: string | Buffer): string {
+  return crypto.createHash("sha256").update(dataUrlOrBytes).digest("hex").slice(0, 24);
+}
 
 export interface ImagePoolCredentials {
   cloudflare?: { accountId: string; apiToken: string } | null;
@@ -32,19 +38,27 @@ export interface ProviderAttemptResult {
   model?: string;
   note?: string;
   error?: string;
+  /** Underlying stock photo URL / provider ID for cross-book deduplication. */
+  assetKey?: string;
+  /** Photographer credit stored strictly for back-matter colophon when required (e.g. Unsplash). */
+  colophonCredit?: string;
 }
 
 export interface ImagePoolRequest {
   prompt: string;
   /** Short keyword query for Pixabay / Unsplash stock fallback. */
   stockQuery?: string;
-  /** Pixabay image_type: photo | illustration | vector | all. */
+  /** Enforced strictly to "photo" internally (vector/illustration banned). */
   imageType?: PixabayImageType;
   orientation?: "horizontal" | "vertical";
   width?: number;
   height?: number;
   credentials?: ImagePoolCredentials;
   providerOverride?: ImageProviderId | "auto" | null;
+  /** Try Pixabay editors_choice=true first before falling back to regular photos. */
+  editorsChoiceFirst?: boolean;
+  /** Asset keys / hashes already used in this book so no photo repeats twice. */
+  excludeAssetKeys?: Set<string>;
   /** Default true in production; set false in unit tests simulating offline fallback. */
   includePollinations?: boolean;
   timeoutMs?: number;
@@ -123,7 +137,7 @@ export const IMAGE_COMPRESSION_PRESETS = {
 
 export type ImageCompressionPreset = keyof typeof IMAGE_COMPRESSION_PRESETS;
 
-/** Compresses any raster base64 data URI to book-safe JPEG dimensions via sharp. */
+/** Compresses any raster base64 data URI to book-safe JPEG dimensions via sharp (flattens transparency to light paper). */
 export async function compressImageDataUri(
   dataUrl: string,
   preset: ImageCompressionPreset = "chapter_wide",
@@ -137,6 +151,7 @@ export async function compressImageDataUri(
     if (raw.byteLength === 0) return clean;
     const out = await sharp(raw, { failOn: "none" })
       .rotate()
+      .flatten({ background: "#FAF9F7" })
       .resize({
         width: spec.width,
         height: spec.height,
@@ -157,6 +172,7 @@ async function toEmbeddedImageDataUri(bytes: Buffer, fallbackMime = "image/jpeg"
   try {
     const out = await sharp(bytes, { failOn: "none" })
       .rotate()
+      .flatten({ background: "#FAF9F7" })
       .resize({ width: 1_800, height: 1_800, fit: "inside", withoutEnlargement: true })
       .jpeg({ quality: 84, mozjpeg: true })
       .toBuffer();
@@ -199,34 +215,25 @@ function withTimeout(timeoutMs: number): { signal: AbortSignal; clear: () => voi
   };
 }
 
-/**
- * Provider 1: Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell).
- * Strict body: ONLY { prompt, steps: 4 } (never unsupported width/height/seed).
- */
-export async function requestCloudflareFluxImage(input: {
+async function invokeCloudflareModel(input: {
+  model: string;
   prompt: string;
-  cloudflare: { accountId: string; apiToken: string };
-  fetchImpl?: typeof fetch;
-  timeoutMs?: number;
-}): Promise<ProviderAttemptResult> {
-  const accountId = (input.cloudflare?.accountId ?? "").trim();
-  const apiToken = (input.cloudflare?.apiToken ?? "").trim();
-  if (!accountId || !apiToken) {
-    return { imageUrl: null, error: "Cloudflare Workers AI credentials are incomplete." };
-  }
-
-  const fetchImpl = input.fetchImpl ?? fetch;
-  const timer = withTimeout(input.timeoutMs ?? 25_000);
+  accountId: string;
+  apiToken: string;
+  fetchImpl: typeof fetch;
+  timeoutMs: number;
+}): Promise<ProviderAttemptResult & { statusCode?: number }> {
+  const timer = withTimeout(input.timeoutMs);
   try {
     const prompt = cleanImagePrompt(input.prompt, 2_000);
-    const res = await fetchImpl(
+    const res = await input.fetchImpl(
       `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
-        accountId,
-      )}/ai/run/${CLOUDFLARE_FLUX_MODEL}`,
+        input.accountId,
+      )}/ai/run/${input.model}`,
       {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${apiToken}`,
+          Authorization: `Bearer ${input.apiToken}`,
           "Content-Type": "application/json",
           Accept: "application/json, image/*",
         },
@@ -241,10 +248,15 @@ export async function requestCloudflareFluxImage(input: {
       if (res.status === 401 || res.status === 403) {
         return {
           imageUrl: null,
-          error: `FLUX unavailable (HTTP ${res.status}): Token needs Account → Workers AI: Edit + Browser Rendering: Edit scoped to Account ID ${accountId}. (${snippet})`,
+          statusCode: res.status,
+          error: `FLUX unavailable (HTTP ${res.status}): Token needs Account → Workers AI: Edit + Browser Rendering: Edit scoped to Account ID ${input.accountId}. (${snippet})`,
         };
       }
-      return { imageUrl: null, error: `FLUX unavailable (HTTP ${res.status}).` };
+      return {
+        imageUrl: null,
+        statusCode: res.status,
+        error: `FLUX unavailable (HTTP ${res.status}${snippet ? `: ${snippet}` : ""}).`,
+      };
     }
 
     const mime = normalizeImageMime(res.headers.get("content-type"));
@@ -255,7 +267,7 @@ export async function requestCloudflareFluxImage(input: {
       }
       return {
         imageUrl: `data:${mime};base64,${bytes.toString("base64")}`,
-        model: CLOUDFLARE_FLUX_MODEL,
+        model: input.model,
       };
     }
 
@@ -276,7 +288,7 @@ export async function requestCloudflareFluxImage(input: {
     }
     return {
       imageUrl: `data:image/jpeg;base64,${base64}`,
-      model: CLOUDFLARE_FLUX_MODEL,
+      model: input.model,
     };
   } catch (error) {
     return {
@@ -286,6 +298,56 @@ export async function requestCloudflareFluxImage(input: {
   } finally {
     timer.clear();
   }
+}
+
+/**
+ * Provider 1: Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell).
+ * Strict body: ONLY { prompt, steps: 4 } (never unsupported width/height/seed).
+ */
+export async function requestCloudflareFluxImage(input: {
+  prompt: string;
+  cloudflare: { accountId: string; apiToken: string };
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<ProviderAttemptResult> {
+  const accountId = (input.cloudflare?.accountId ?? "").trim();
+  const apiToken = (input.cloudflare?.apiToken ?? "").trim();
+  if (!accountId || !apiToken) {
+    return { imageUrl: null, error: "Cloudflare Workers AI credentials are incomplete." };
+  }
+
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const timeoutMs = input.timeoutMs ?? 25_000;
+  const primary = await invokeCloudflareModel({
+    model: CLOUDFLARE_FLUX_MODEL,
+    prompt: input.prompt,
+    accountId,
+    apiToken,
+    fetchImpl,
+    timeoutMs,
+  });
+  if (primary.imageUrl) return primary;
+
+  // Try secondary configured/available FLUX model only on model-not-found (404) or explicit fallback config,
+  // never hiding 401/403 auth or 429 quota failures.
+  const canTrySecondary =
+    primary.statusCode === 404 ||
+    Boolean(process.env.CLOUDFLARE_FLUX_FALLBACK_MODEL?.trim());
+  if (canTrySecondary && primary.statusCode !== 401 && primary.statusCode !== 403 && primary.statusCode !== 429) {
+    const secondaryModel =
+      process.env.CLOUDFLARE_FLUX_FALLBACK_MODEL?.trim() || CLOUDFLARE_FLUX_FALLBACK_MODEL;
+    const secondary = await invokeCloudflareModel({
+      model: secondaryModel,
+      prompt: input.prompt,
+      accountId,
+      apiToken,
+      fetchImpl,
+      timeoutMs,
+    });
+    if (secondary.imageUrl) return secondary;
+  }
+
+  return { imageUrl: null, error: primary.error };
 }
 
 export function isPixabayImageUrl(value: unknown): value is string {
@@ -329,12 +391,14 @@ interface PixabayApiHit {
   largeImageURL?: string;
 }
 
-/** Searches Pixabay (photos, illustrations, vectors) and returns up to 6 choices. */
+/** Searches Pixabay (strictly real photography: image_type=photo only, vectors/illustrations permanently banned). */
 export async function searchPixabayChoices(input: {
   apiKey: string | null;
   query: string;
   imageType?: PixabayImageType;
   orientation?: "horizontal" | "vertical";
+  editorsChoice?: boolean;
+  excludeAssetKeys?: Set<string>;
   limit?: number;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -344,7 +408,7 @@ export async function searchPixabayChoices(input: {
     return {
       configured: false,
       photos: [],
-      error: "Add a Pixabay API key in Settings → Media & PDF to browse commercial-free photos & illustrations.",
+      error: "Add a Pixabay API key in Settings → Media & PDF to browse commercial-free editorial photos.",
     };
   }
   const fetchImpl = input.fetchImpl ?? fetch;
@@ -353,11 +417,14 @@ export async function searchPixabayChoices(input: {
     const params = new URLSearchParams({
       key: apiKey,
       q: cleanStockQuery(input.query, 100),
-      image_type: input.imageType ?? "all",
+      image_type: "photo",
       orientation: input.orientation ?? "horizontal",
       safesearch: "true",
-      per_page: String(Math.min(10, Math.max(3, input.limit ?? 6))),
+      per_page: String(Math.min(15, Math.max(6, (input.limit ?? 6) + (input.excludeAssetKeys?.size ?? 0)))),
     });
+    if (input.editorsChoice === true) {
+      params.set("editors_choice", "true");
+    }
     const res = await fetchImpl(`${PIXABAY_API_URL}?${params.toString()}`, {
       method: "GET",
       headers: { Accept: "application/json" },
@@ -373,25 +440,35 @@ export async function searchPixabayChoices(input: {
     }
     const data = (await res.json()) as { hits?: PixabayApiHit[] };
     const photos: PixabayChoice[] = [];
+    const maxChoices = Math.min(10, Math.max(1, input.limit ?? 6));
     for (const hit of data.hits ?? []) {
       const full = hit.largeImageURL ?? hit.webformatURL ?? "";
       const thumb = hit.webformatURL ?? hit.previewURL ?? full;
       if (!isPixabayImageUrl(full) || !isPixabayImageUrl(thumb)) continue;
+      if (/\.svg(?:\?|$)/i.test(full) || /\bvector\b/i.test(hit.type ?? "")) continue;
+      const hitId = String(hit.id ?? photos.length);
+      const assetKey = `pixabay:${hitId}`;
+      if (
+        input.excludeAssetKeys &&
+        (input.excludeAssetKeys.has(assetKey) || input.excludeAssetKeys.has(full))
+      ) {
+        continue;
+      }
       photos.push({
-        id: String(hit.id ?? photos.length),
+        id: hitId,
         thumbUrl: thumb,
         imageUrl: full,
         photographer: hit.user?.trim().slice(0, 80) || null,
-        alt: hit.tags?.trim().slice(0, 140) || "Pixabay editorial artwork",
-        imageType: hit.type?.trim() || (input.imageType ?? "photo"),
+        alt: hit.tags?.trim().slice(0, 140) || "Editorial photograph",
+        imageType: "photo",
       });
-      if (photos.length >= 6) break;
+      if (photos.length >= maxChoices) break;
     }
     if (photos.length === 0) {
       return {
         configured: true,
         photos,
-        error: "Pixabay returned no usable images for that search. Try a broader query.",
+        error: "Pixabay returned no usable photos for that search.",
       };
     }
     return { configured: true, photos };
@@ -437,36 +514,54 @@ export async function downloadPixabayImage(
   }
 }
 
-/** Provider 2: Pixabay commercial-free photos, illustrations & vectors (embedded base64). */
+/** Provider 2: Pixabay commercial-free real photography ONLY (embedded base64, zero vectors/illustrations). */
 export async function requestPixabayImage(input: {
   apiKey: string;
   query: string;
   imageType?: PixabayImageType;
   orientation?: "horizontal" | "vertical";
+  editorsChoiceFirst?: boolean;
+  excludeAssetKeys?: Set<string>;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }): Promise<ProviderAttemptResult> {
-  const search = await searchPixabayChoices({
+  let search = await searchPixabayChoices({
     apiKey: input.apiKey,
     query: input.query,
-    imageType: input.imageType ?? "all",
+    imageType: "photo",
     orientation: input.orientation ?? "horizontal",
-    limit: 3,
+    editorsChoice: input.editorsChoiceFirst === true,
+    excludeAssetKeys: input.excludeAssetKeys,
+    limit: 6,
     timeoutMs: input.timeoutMs,
     fetchImpl: input.fetchImpl,
   });
+  if (input.editorsChoiceFirst === true && search.photos.length === 0) {
+    search = await searchPixabayChoices({
+      apiKey: input.apiKey,
+      query: input.query,
+      imageType: "photo",
+      orientation: input.orientation ?? "horizontal",
+      editorsChoice: false,
+      excludeAssetKeys: input.excludeAssetKeys,
+      limit: 6,
+      timeoutMs: input.timeoutMs,
+      fetchImpl: input.fetchImpl,
+    });
+  }
   if (search.photos.length === 0) {
-    return { imageUrl: null, error: search.error ?? "Pixabay returned no images." };
+    return { imageUrl: null, error: search.error ?? "Pixabay returned no photos." };
   }
   const first = search.photos[0];
   try {
     const dataUrl = await downloadPixabayImage(first.imageUrl, input.fetchImpl);
     return {
       imageUrl: dataUrl,
-      model: `pixabay-${first.imageType || input.imageType || "photo"}`,
+      model: "pixabay-photo",
+      assetKey: `pixabay:${first.id}`,
       note: first.photographer
-        ? `Pixabay ${first.imageType} by ${first.photographer}.`
-        : "Pixabay commercial-free image.",
+        ? `Pixabay photo by ${first.photographer}.`
+        : "Pixabay commercial-free photo.",
     };
   } catch (error) {
     return {
@@ -495,6 +590,7 @@ export async function requestUnsplashImage(input: {
   apiKey: string;
   query: string;
   orientation?: "landscape" | "portrait";
+  excludeAssetKeys?: Set<string>;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }): Promise<ProviderAttemptResult> {
@@ -505,7 +601,7 @@ export async function requestUnsplashImage(input: {
   try {
     const params = new URLSearchParams({
       query: cleanStockQuery(input.query, 100),
-      per_page: "1",
+      per_page: input.excludeAssetKeys?.size ? "8" : "1",
       orientation: input.orientation ?? "landscape",
     });
     const res = await fetchImpl(`https://api.unsplash.com/search/photos?${params.toString()}`, {
@@ -522,9 +618,16 @@ export async function requestUnsplashImage(input: {
       return { imageUrl: null, error: `Unsplash search failed (HTTP ${res.status}).` };
     }
     const data = (await res.json()) as {
-      results?: { urls?: { regular?: string; full?: string }; user?: { name?: string } }[];
+      results?: { id?: string; urls?: { regular?: string; full?: string }; user?: { name?: string } }[];
     };
-    const first = data.results?.[0];
+    const candidates = (data.results ?? []).filter((entry) => {
+      const candidateUrl = entry?.urls?.regular ?? entry?.urls?.full ?? "";
+      if (!isUnsplashImageUrl(candidateUrl)) return false;
+      if (!input.excludeAssetKeys) return true;
+      const idKey = entry?.id ? `unsplash:${entry.id}` : "";
+      return !input.excludeAssetKeys.has(candidateUrl) && (!idKey || !input.excludeAssetKeys.has(idKey));
+    });
+    const first = candidates[0];
     const imageUrl = first?.urls?.regular ?? first?.urls?.full ?? "";
     if (!isUnsplashImageUrl(imageUrl)) {
       return { imageUrl: null, error: "Unsplash returned no usable photo." };
@@ -546,6 +649,8 @@ export async function requestUnsplashImage(input: {
     return {
       imageUrl: await toEmbeddedImageDataUri(bytes, mime ?? "image/jpeg"),
       model: "unsplash-editorial-photo",
+      assetKey: first?.id ? `unsplash:${first.id}` : imageUrl,
+      colophonCredit: first?.user?.name ? `Photo by ${first.user.name} on Unsplash` : "Photo on Unsplash",
       note: first?.user?.name
         ? `Unsplash photo by ${first.user.name}.`
         : "Unsplash editorial photo.",
@@ -695,8 +800,10 @@ export async function generateImageFromPool(
       const result = await requestPixabayImage({
         apiKey: key,
         query: stockQuery,
-        imageType: input.imageType ?? "all",
+        imageType: "photo",
         orientation,
+        editorsChoiceFirst: input.editorsChoiceFirst,
+        excludeAssetKeys: input.excludeAssetKeys,
         fetchImpl: input.fetchImpl,
         timeoutMs: input.timeoutMs,
       });
@@ -705,7 +812,7 @@ export async function generateImageFromPool(
           imageUrl: result.imageUrl,
           source: sourceForImageProvider("pixabay"),
           provider: "pixabay",
-          model: result.model ?? "pixabay",
+          model: result.model ?? "pixabay-photo",
           note: result.note,
           errors,
         };
@@ -721,6 +828,7 @@ export async function generateImageFromPool(
         apiKey: key,
         query: stockQuery,
         orientation: orientation === "vertical" ? "portrait" : "landscape",
+        excludeAssetKeys: input.excludeAssetKeys,
         fetchImpl: input.fetchImpl,
         timeoutMs: input.timeoutMs,
       });
@@ -730,7 +838,7 @@ export async function generateImageFromPool(
           source: sourceForImageProvider("unsplash"),
           provider: "unsplash",
           model: result.model ?? "unsplash-editorial-photo",
-          note: result.note,
+          note: result.colophonCredit ?? result.note,
           errors,
         };
       }

@@ -105,13 +105,18 @@ export function ExportPanel({
       });
       const type = res.headers.get("content-type") ?? "";
 
-      if (type.includes("application/pdf")) {
+      if (res.ok && type.includes("application/pdf")) {
         let blob: Blob;
         try {
           blob = await res.blob();
         } catch {
           throw new Error(
             "The PDF download was interrupted. Open the print view and choose Save as PDF.",
+          );
+        }
+        if (blob.size <= 2048) {
+          throw new Error(
+            "Downloaded PDF was empty or incomplete. Open the print view and choose Save as PDF.",
           );
         }
         const source = res.headers.get("x-pdf-source") ?? "PDF";

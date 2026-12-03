@@ -95,10 +95,22 @@ export async function POST(request: Request) {
       });
     }
 
+    const priorHints =
+      round > 0 && project.research?.meta?.seed === (seed || "Live trending pain discovery")
+        ? project.research.ideas
+            .slice(0, 2)
+            .map((idea) => idea.topic.split(/\s+/).slice(0, 4).join(" "))
+            .filter(Boolean)
+        : [];
+
     stage = "load search credentials";
     const searchKeys = await getSearchKeys(auth.viewer.userId);
     stage = "scan recent pain";
-    const scan = await scanRecentPain(seed, searchKeys, fetch, { round });
+    const scan = await scanRecentPain(seed, searchKeys, fetch, {
+      round,
+      focusFinalists: true,
+      priorHints,
+    });
     const acceptance = scanAcceptance(scan.clusters.length);
     if (!acceptance.ok) {
       return errorResponse(scanFailureMessage(scan.diagnostics ?? []), 422, {
@@ -146,7 +158,8 @@ export async function POST(request: Request) {
     }
 
     // Merge with any previously verified ideas from earlier hunt rounds in this project
-    // (only when hunting the same seed) so scores across rounds are preserved honestly.
+    // (only when hunting the same seed) and keep only the top 6 distinct finalists
+    // so we never dump 15+ bloated angles onto the research page.
     const priorIdeas =
       round > 0 && project.research?.meta?.seed === (seed || "Live trending pain discovery")
         ? project.research.ideas
@@ -155,7 +168,9 @@ export async function POST(request: Request) {
     const combinedIdeas = [
       ...newIdeas,
       ...priorIdeas.filter((i) => !seenTopics.has(i.topic.toLowerCase())),
-    ].sort((a, b) => (b.blue_ocean_score ?? 0) - (a.blue_ocean_score ?? 0));
+    ]
+      .sort((a, b) => (b.blue_ocean_score ?? 0) - (a.blue_ocean_score ?? 0) || b.demand_score - a.demand_score)
+      .slice(0, 6);
 
     const meta: ResearchPayload["meta"] = {
       seed: seed || "Live trending pain discovery",

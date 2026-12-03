@@ -70,9 +70,15 @@ export function renderInlineMarkdown(
       const endsClause = /^\s*(?:[.,;:!?)\]]|$)/.test(after);
       const bareSite = isBareSiteName(label);
 
-      // Render bare site-name citations or sentence-ending source citations as
-      // clean superscript footnote numbers [1] instead of "...replied Site.World."
-      if (citeNum && (bareSite || (endsClause && !/\b(?:in|on|at|via|from|read|see|check|open|visit|the)\s+$/i.test(before)))) {
+      // Render bare site-name citations, verbose raw article headlines, or sentence-ending
+      // source citations as clean superscript footnote numbers [1] instead of raw titles inline.
+      const isLongArticleLabel = label.trim().length > 34;
+      if (
+        citeNum &&
+        (bareSite ||
+          isLongArticleLabel ||
+          (endsClause && !/\b(?:in|on|at|via|from|read|see|check|open|visit|the)\s+$/i.test(before)))
+      ) {
         links.push(
           `<sup class="cite-sup"><a href="${escapeAttribute(href)}" target="_blank" rel="noopener noreferrer" title="${escapeAttribute(
             label,
@@ -90,7 +96,7 @@ export function renderInlineMarkdown(
     },
   );
 
-  let text = escapeHtml(withPlaceholders);
+  let text = escapeHtml(withPlaceholders.replace(/\(\s*\[\s*\]\s*\)/g, "").replace(/\[\s*\]/g, ""));
   // Format intentional email/outreach merge tags {{first_name}} cleanly inside prose/templates.
   text = text.replace(
     /\{\{([A-Za-z0-9_ .-]{1,40})\}\}/g,
@@ -100,7 +106,8 @@ export function renderInlineMarkdown(
   text = text.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   text = text.replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>");
   text = text.replace(/\u0000L(\d+)\u0000/g, (_match, index: string) => links[Number(index)] ?? "");
-  // Remove stray space before a superscript footnote tag
+  // Remove stray space or empty parentheses around a superscript footnote tag
+  text = text.replace(/\(\s*(<sup class="cite-sup">[\s\S]*?<\/sup>)\s*\)/g, "$1");
   text = text.replace(/\s+(<sup class="cite-sup">)/g, "$1");
   return text;
 }

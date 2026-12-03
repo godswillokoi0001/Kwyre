@@ -153,22 +153,22 @@ export const BLUE_OCEAN_MIN_SCORE = 89;
 
 const REFINEMENT_SUFFIXES: string[][] = [
   [
-    "monetization pricing checklist",
-    "workflow bottleneck reddit",
-    "platform rules compliance problems",
-    "beginners costly mistakes",
+    "pricing mistakes revenue loss",
+    "biggest challenges reddit",
+    "policy ban compliance headaches",
+    "retention churn troubleshooting",
   ],
   [
-    "subscriber retention churn fixes",
-    "automation template protocol",
-    "burnout boundary workflow",
-    "niche tool stack issues",
+    "client acquisition onboarding failures",
+    "playbook handbook checklist needed",
+    "avoiding costly beginner errors",
+    "chargeback dispute payout holds",
   ],
   [
-    "tax legal setup friction",
-    "solo operator daily routine",
-    "conversion funnel dropoff",
-    "payment processor alternatives",
+    "repeatable daily workflow bottleneck",
+    "audit readiness template struggles",
+    "conversion dropoff diagnosis",
+    "monetization diversification strategy",
   ],
 ];
 
@@ -176,14 +176,14 @@ const AUTO_DISCOVERY_ROUND_QUERIES: string[][] = [
   [
     "AI workflow automation small clinics legal accounting pain points",
     "Shopify Etsy digital download tax compliance problems",
-    "solo SaaS onboarding churn retention problems",
+    "solo operator onboarding churn retention problems",
     "short term rental pricing automation hosts struggle",
   ],
   [
-    "independent physical therapy clinic patient no-show software frustration",
+    "independent physical therapy clinic patient no-show administrative frustration",
     "home bakery cottage food labeling compliance problems",
     "youtube podcast sponsor media kit pricing confusion",
-    "property manager maintenance vendor scheduling chaos",
+    "property manager maintenance vendor coordination chaos",
   ],
   [
     "B2B newsletter sponsor churn renewal problems",
@@ -198,7 +198,7 @@ const AUTO_DISCOVERY_ROUND_QUERIES: string[][] = [
  * phrase matching inside a date window returns nothing), so the scan asks plain
  * questions and lets the local clustering do the pain filtering.
  */
-export function recentQueries(seed: string, round = 0): string[] {
+export function recentQueries(seed: string, round = 0, priorHints: string[] = []): string[] {
   const clean = seed.trim();
   if (!clean) {
     if (round >= 1 && round <= AUTO_DISCOVERY_ROUND_QUERIES.length) {
@@ -207,10 +207,19 @@ export function recentQueries(seed: string, round = 0): string[] {
     return AUTO_DISCOVERY_CATEGORIES.map((category) => `${category} pain points problems`);
   }
   if (round >= 1 && round <= REFINEMENT_SUFFIXES.length) {
-    return [
-      ...REFINEMENT_SUFFIXES[round - 1].map((suffix) => `${clean} ${suffix}`),
-      `${clean} reddit frustration`,
-    ];
+    const cleanHints = priorHints
+      .map((hint) => hint.trim())
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((hint) => `${clean} ${hint} reddit`);
+    return uniqueBy(
+      [
+        ...cleanHints,
+        ...REFINEMENT_SUFFIXES[round - 1].map((suffix) => `${clean} ${suffix}`),
+        `${clean} reddit frustration`,
+      ],
+      (q) => q.toLowerCase(),
+    ).slice(0, 5);
   }
   return [
     `${clean} pain points problems`,
@@ -424,15 +433,43 @@ function problemCategory(text: string, seed = ""): { key: string; label: string 
 function demandScore(evidence: PainEvidence[], windowDays: number = RECENCY_DAYS): number {
   const now = Date.now();
   const recency = evidence.reduce((sum, item) => {
-    const ageDays = Math.max(0, (now - Date.parse(item.publishedAt)) / 86_400_000);
-    return sum + Math.max(0, 100 - (ageDays / windowDays) * 100);
-  }, 0) / evidence.length;
-  const text = evidence.map((item) => item.quote).join(" ");
-  const frustrationHits = (text.match(/\b(fed up|frustrat|struggl|urgent|can't|cannot|waste|pain|broken|overwhelm|desperate|pay for|willing to pay)\b/gi) ?? []).length;
-  const volume = Math.min(100, evidence.length * 22);
-  const engagement = Math.min(100, evidence.reduce((sum, item) => sum + item.engagement, 0) / Math.max(1, evidence.length * 4));
-  const intensity = Math.min(100, frustrationHits * 18);
-  return clampInt(Math.round(recency * 0.35 + volume * 0.3 + intensity * 0.2 + engagement * 0.15), 1, 100, 1);
+    const parsedTs = Date.parse(item.publishedAt);
+    const ageDays = Number.isFinite(parsedTs) ? Math.max(0, (now - parsedTs) / 86_400_000) : 14;
+    return sum + Math.max(20, 100 - (ageDays / windowDays) * 85);
+  }, 0) / Math.max(1, evidence.length);
+
+  const combinedText = evidence.map((item) => `${item.title} ${item.quote}`).join(" ");
+  const frustrationHits = (
+    combinedText.match(
+      /\b(fed up|frustrat\w*|struggl\w*|urgent|can't|cannot|waste\w*|pain\w*|broken|overwhelm\w*|desperate|pay for|willing to pay|problem\w*|issues?|difficult|confus\w*|mistakes?|fail\w*|stuck|loss|losses|freeze|frozen|suspended|banned|churn|burnout|costly|risk\w*|avoid|fix\w*|how to|how do i|help|advice|recommend\w*|looking for|worth it|pricing|chargeback\w*|fees?|payout\w*|compliance|tax\w*|templates?|playbook\w*|guide\w*|checklists?|workflows?)\b/gi,
+    ) ?? []
+  ).length;
+
+  const distinctDomains = new Set(
+    evidence.map((item) => extractDomain(item.url).toLowerCase()).filter(Boolean),
+  ).size;
+  const distinctPlatforms = new Set(
+    evidence.map((item) => item.source.split("·")[0]?.trim().toLowerCase()).filter(Boolean),
+  ).size;
+
+  const volume = Math.min(100, Math.round(evidence.length * 24 + distinctDomains * 10));
+  const totalEngagement = evidence.reduce((sum, item) => sum + item.engagement, 0);
+  const diversityScore = Math.min(100, distinctDomains * 34 + (distinctPlatforms > 1 ? 22 : 0));
+  const engagementSignal =
+    totalEngagement > 0
+      ? Math.max(
+          diversityScore,
+          Math.min(100, Math.round(totalEngagement / Math.max(1, evidence.length * 2.5))),
+        )
+      : diversityScore;
+  const intensity = Math.min(100, frustrationHits * 16);
+
+  return clampInt(
+    Math.round(recency * 0.25 + volume * 0.35 + intensity * 0.25 + engagementSignal * 0.15),
+    1,
+    100,
+    1,
+  );
 }
 
 const WEB_PAIN_SOURCE = /google news|google-news|hacker-news|wikipedia|tavily|exa|serper|firecrawl|apify/i;
@@ -754,18 +791,18 @@ export async function scanRecentPain(
   seed: string,
   keys: SearchKeys,
   fetchImpl: typeof fetch = fetch,
-  options: { round?: number } = {},
+  options: { round?: number; focusFinalists?: boolean; priorHints?: string[] } = {},
 ): Promise<TrendScan> {
   const cleanSeed = stripLoneSurrogatesAndNul(seed.trim().slice(0, 160));
   const round = Math.max(0, Math.min(3, Math.floor(options.round ?? 0)));
   const autoDiscovered = !cleanSeed;
-  const queries = recentQueries(cleanSeed, round);
+  const queries = recentQueries(cleanSeed, round, options.priorHints ?? []);
   const errors: string[] = [];
   const providers = new Set<string>();
   const diagnostics = new Map<string, ProviderDiagnostic>();
 
-  const collect = async (window: ScanWindow) => {
-    const pass = await collectRecentSources(queries, keys, fetchImpl, window);
+  const collect = async (window: ScanWindow, passQueries: string[] = queries) => {
+    const pass = await collectRecentSources(passQueries, keys, fetchImpl, window);
     pass.providers.forEach((provider) => providers.add(provider));
     errors.push(...pass.errors);
     pass.stats.forEach((stat) => accumulateDiagnostic(diagnostics, stat));
@@ -784,6 +821,61 @@ export async function scanRecentPain(
     const widened = await collect({ windowDays, timeRange: "year" });
     records = uniqueBy([...records, ...widened], (item) => canonicalizeUrl(item.url));
     clusters = clusterRecentPain(records, cleanSeed, autoDiscovered, windowDays);
+  }
+
+  // Focused finalist deepening: when invoked by Auto-Pick, run targeted
+  // follow-up queries specifically on the top 2–3 finalists so verified demand
+  // volume and buyer quotes are measured cleanly instead of spread across thin fragments.
+  if (options.focusFinalists && clusters.length > 0) {
+    const finalists = clusters.slice(0, 3);
+    const finalistQueries = uniqueBy(
+      finalists.flatMap((cluster) => {
+        const focus = cluster.micro_problem
+          .replace(/^Solving\s+/i, "")
+          .replace(/\s+friction$/i, "")
+          .slice(0, 90)
+          .trim();
+        if (!focus) return [];
+        return [
+          `${focus} reddit problem frustration`,
+          `${focus} playbook guide advice`,
+        ];
+      }),
+      (q) => q.toLowerCase(),
+    ).slice(0, 6);
+
+    if (finalistQueries.length > 0) {
+      const deepPass = await collect(
+        { windowDays, timeRange: windowDays > RECENCY_DAYS ? "year" : "month" },
+        finalistQueries,
+      );
+      if (deepPass.length > 0) {
+        queries.push(...finalistQueries);
+        const cutoff = Date.now() - windowDays * 86_400_000;
+        const enrichedClusters = clusters.map((cluster) => {
+          if (!finalists.some((f) => f.id === cluster.id)) return cluster;
+          const clusterKeywords = cluster.micro_problem
+            .toLowerCase()
+            .match(/[a-z][a-z-]{3,}/g) ?? [];
+          const matching = deepPass.filter((record) => {
+            if (!record.text.trim() || !withinRecency(record.publishedAt, cutoff)) return false;
+            const hay = `${record.title} ${record.text}`.toLowerCase();
+            return clusterKeywords.some((kw) => hay.includes(kw));
+          });
+          if (matching.length === 0) return cluster;
+          const mergedEvidence = uniqueBy(
+            [...cluster.evidence, ...matching.map(toPainEvidence)],
+            (item) => canonicalizeUrl(item.url),
+          ).slice(0, 8);
+          return {
+            ...cluster,
+            evidence: mergedEvidence,
+            demand_score: demandScore(mergedEvidence, windowDays),
+          };
+        });
+        clusters = enrichedClusters.sort((a, b) => b.demand_score - a.demand_score);
+      }
+    }
   }
 
   // Always report every keyed provider, including ones with no saved key, so
@@ -817,11 +909,147 @@ export async function scanRecentPain(
   };
 }
 
-function marketplaceFor(url: string): (typeof MARKETPLACES)[number] | undefined {
-  const host = extractDomain(url).toLowerCase();
-  return MARKETPLACES.find((marketplace) =>
-    host === marketplace.host || host.endsWith(`.${marketplace.host}`),
+const NON_PRODUCT_SUBDOMAINS = new Set([
+  "help",
+  "community",
+  "blog",
+  "forum",
+  "forums",
+  "careers",
+  "advocacy",
+  "press",
+  "investors",
+  "docs",
+  "support",
+  "status",
+  "developer",
+  "developers",
+  "sell",
+  "studio",
+  "assets",
+  "app",
+  "discover",
+  "university",
+]);
+
+const NON_PRODUCT_PATH_RE =
+  /\/(seller-handbook|forums?|community|careers|blog|help|terms|privacy|about|pricing|features|categories?|discover|search|articles?|news|faq|contact|university)(?:\/|$)/i;
+
+const GENERIC_RELEVANCE_WORDS = new Set([
+  "this", "that", "with", "from", "have", "your", "they", "need", "help", "into", "more", "than",
+  "solving", "friction", "problems", "problem", "workflow", "workflows", "solution", "solutions",
+  "guide", "guides", "book", "books", "ebook", "ebooks", "playbook", "template", "templates",
+  "digital", "download", "downloads", "etsy", "gumroad", "amazon", "whop", "specific", "recurring",
+  "bottleneck", "about", "when", "what", "which", "would", "could", "should", "struggling", "issues",
+]);
+
+export function isMarketplaceProductUrl(url: string): (typeof MARKETPLACES)[number] | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  const marketplace = MARKETPLACES.find(
+    (entry) => host === entry.host || host.endsWith(`.${entry.host}`),
   );
+  if (!marketplace) return undefined;
+
+  const subdomain =
+    host === marketplace.host ? "" : host.slice(0, host.length - marketplace.host.length - 1);
+  if (subdomain && subdomain.split(".").some((part) => NON_PRODUCT_SUBDOMAINS.has(part))) {
+    return undefined;
+  }
+
+  const pathname = parsed.pathname.toLowerCase();
+  if (NON_PRODUCT_PATH_RE.test(pathname)) return undefined;
+
+  if (marketplace.host === "etsy.com") {
+    return /\/listing\//i.test(pathname) ? marketplace : undefined;
+  }
+
+  if (marketplace.host === "gumroad.com") {
+    if (/\/l\/[^/]+/i.test(pathname)) return marketplace;
+    // Accept creator subdomains (e.g. creator.gumroad.com or creator.gumroad.com/product)
+    if (subdomain && !NON_PRODUCT_SUBDOMAINS.has(subdomain)) {
+      return marketplace;
+    }
+    return undefined;
+  }
+
+  if (marketplace.host === "amazon.com") {
+    if (/^\/(?:s|b)(?:\/|$)|\/gp\/(?:browse|bestsellers|help)|\/stores\/|\/hz\/|\/ap\//i.test(pathname)) {
+      return undefined;
+    }
+    if (/\/(?:dp|gp\/product|ebook|kindle)\b/i.test(pathname)) {
+      return marketplace;
+    }
+    return undefined;
+  }
+
+  if (marketplace.host === "whop.com") {
+    if (/^\/(?:marketplace|discover|categories?|sell|pricing|features|about|blog|help)?\/?$/i.test(pathname)) {
+      return subdomain ? marketplace : undefined;
+    }
+    return marketplace;
+  }
+
+  return marketplace;
+}
+
+export function isRelevantMarketplaceProduct(
+  productTitle: string,
+  productUrl: string,
+  microProblem: string,
+  seed = "",
+): boolean {
+  let pathname = "";
+  try {
+    pathname = new URL(productUrl).pathname;
+  } catch {
+    pathname = productUrl;
+  }
+  const tokens = uniqueBy(
+    (`${microProblem} ${seed}`.toLowerCase().match(/[a-z][a-z0-9-]{3,}/g) ?? []).filter(
+      (word) => !GENERIC_RELEVANCE_WORDS.has(word),
+    ),
+    (w) => w,
+  );
+  if (tokens.length === 0) return true;
+
+  const haystack = `${productTitle} ${pathname}`.toLowerCase().replace(/[^a-z0-9]+/g, " ");
+  return tokens.some((token) => {
+    if (haystack.includes(token)) return true;
+    const stem = token.length >= 6 ? token.slice(0, 5) : token;
+    return stem.length >= 5 && haystack.includes(stem);
+  });
+}
+
+function directCompetitorWeight(product: { title: string }): number {
+  return /\b(ebook|e-book|book|guide|playbook|handbook|workbook|blueprint|manual|checklist|system|course|templates?|toolkit|kit)\b/i.test(
+    product.title,
+  )
+    ? 1
+    : 0.5;
+}
+
+function competitionScoreForProducts(
+  products: { title: string; platform: string }[],
+  marketplaceCoverage: number,
+): number {
+  if (products.length === 0) {
+    return marketplaceCoverage >= 2 ? 8 : 35;
+  }
+  const effectiveLoad = products.reduce((sum, item) => sum + directCompetitorWeight(item), 0);
+  const platformCoverage = new Set(products.map((item) => item.platform)).size;
+  if (effectiveLoad <= 1) return 14;
+  if (effectiveLoad <= 2) return 22;
+  if (effectiveLoad <= 3) return 34;
+  if (effectiveLoad <= 4) return 48;
+  if (effectiveLoad <= 5) return 64;
+  return clampInt(Math.round(58 + effectiveLoad * 5 + platformCoverage * 3), 66, 98, 72);
 }
 
 const BROAD_SATURATED_TERMS =
@@ -837,8 +1065,8 @@ export function specificityClarityPoints(
   const words = clean.split(/\s+/).filter((w) => w.length >= 3);
   let pts = words.length >= 5 ? 9 : words.length >= 3 ? 7 : 4;
 
-  const combinedQuotes = evidence.map((e) => e.quote).join(" ");
-  if (/\b(pay|paid|pricing|cost|budget|tool|software|template|checklist|workflow|struggl|frustrat|waste|hours?)\b/i.test(combinedQuotes)) {
+  const combinedQuotes = evidence.map((e) => `${e.title} ${e.quote}`).join(" ");
+  if (/\b(pay|paid|pricing|cost|budget|tool|software|template|checklist|workflow|struggl|frustrat|waste|hours?|chargeback|fee|revenue|retention|compliance|client|subscriber)\b/i.test(combinedQuotes)) {
     pts += 4;
   }
   if (evidence.length >= 2) pts += 2;
@@ -868,7 +1096,7 @@ export async function auditCandidates(
   keys: SearchKeys,
   fetchImpl: typeof fetch = fetch,
 ): Promise<AuditedCandidate[]> {
-  const candidates = scan.clusters.slice(0, 6);
+  const candidates = scan.clusters.slice(0, 5);
   const tasks = candidates.flatMap((candidate) =>
     MARKETPLACES.map((marketplace) => ({
       candidate,
@@ -880,11 +1108,14 @@ export async function auditCandidates(
     try {
       const outcome = await cascadeSearch(query, keys, 5, fetchImpl);
       const products = outcome.results.flatMap((item) => {
-        const foundMarketplace = marketplaceFor(item.url);
+        const foundMarketplace = isMarketplaceProductUrl(item.url);
         if (!foundMarketplace || foundMarketplace.host !== marketplace.host) return [];
+        if (!isRelevantMarketplaceProduct(item.title, item.url, candidate.micro_problem, scan.seed)) {
+          return [];
+        }
         return [{
           title: truncate(item.title, 140),
-          price_hint: "Listing surfaced in a live marketplace search; price and reviews were not verified.",
+          price_hint: "Verified product listing; price and sales volume were not scraped.",
           platform: foundMarketplace.label,
           url: item.url,
         }];
@@ -921,15 +1152,15 @@ export async function auditCandidates(
       usedProducts.add(key);
       return true;
     }).slice(0, 8);
-    const coverage = new Set(products.map((product) => product.platform)).size;
-    const competition = clampInt(10 + products.length * 12 + coverage * 4, 1, 100, 10);
+    const succeededProbes = candidateResults.filter((item) => item.succeeded).length;
+    const competition = competitionScoreForProducts(products, succeededProbes);
     const specPts = specificityClarityPoints(candidate.micro_problem, candidate.evidence);
     return {
       ...candidate,
       competition_score: competition,
       blue_ocean_score: blueOceanScore(candidate.demand_score, competition, specPts),
       saturated: competition > 65,
-      marketplace_coverage: candidateResults.filter((item) => item.succeeded).length,
+      marketplace_coverage: succeededProbes,
       products,
       competitor_queries: candidateResults.map((item) => item.query),
       marketplace_providers_used: uniqueBy(
@@ -960,23 +1191,23 @@ export function validateAudits(
     const products = audit.products.flatMap((rawProduct) => {
       if (!rawProduct || typeof rawProduct !== "object") return [];
       const product = rawProduct as Partial<CompetitorAudit["products"][number]>;
-      if (
-        typeof product.title !== "string" ||
-        typeof product.url !== "string" ||
-        !isRealSourceUrl(product.url) ||
-        !marketplaceFor(product.url)
-      ) return [];
+      const validMarketplace =
+        typeof product.url === "string" && isRealSourceUrl(product.url)
+          ? isMarketplaceProductUrl(product.url)
+          : undefined;
+      if (typeof product.title !== "string" || typeof product.url !== "string" || !validMarketplace) {
+        return [];
+      }
       const url = canonicalizeUrl(product.url);
       if (!url || seenProducts.has(url)) return [];
       seenProducts.add(url);
       return [{
         title: cleanString(product.title, 140),
         price_hint: cleanString(product.price_hint, 180),
-        platform: marketplaceFor(product.url)?.label ?? extractDomain(product.url),
+        platform: validMarketplace.label,
         url: product.url,
       }];
     });
-    const competition = clampInt(10 + products.length * 12 + new Set(products.map((item) => item.platform)).size * 4, 1, 100, 10);
     const expectedQueries = MARKETPLACES.map(
       (marketplace) => `site:${marketplace.host} ${source.micro_problem}`,
     );
@@ -988,13 +1219,15 @@ export function validateAudits(
       queries.some((query, index) => query !== expectedQueries[index])
     ) return null;
     const coverage = clampInt(audit.marketplace_coverage, 0, 4, 0);
+    const boundedCoverage = Math.min(coverage, queries.length);
+    const competition = competitionScoreForProducts(products, boundedCoverage);
     const specPts = specificityClarityPoints(source.micro_problem, source.evidence);
     result.push({
       ...source,
       competition_score: competition,
       blue_ocean_score: blueOceanScore(source.demand_score, competition, specPts),
       saturated: competition > 65,
-      marketplace_coverage: Math.min(coverage, queries.length),
+      marketplace_coverage: boundedCoverage,
       products: products.slice(0, 8),
       competitor_queries: queries,
       marketplace_providers_used: Array.isArray(audit.marketplace_providers_used)
@@ -1029,6 +1262,20 @@ function genericPromise(value: string): boolean {
 
 function genericTitle(value: string): boolean {
   return /\b(the ultimate guide|mastering(?:\s+\w+)?|a practical step[- ]by[- ]step system|step by step|step-by-step|comprehensive handbook|unlock your potential)\b/i.test(value);
+}
+
+function isNonEbookFormatPitch(topic: string, starterTitle: string, promise: string): boolean {
+  const combined = `${topic} ${starterTitle} ${promise}`;
+  const hasSoftwareTerm =
+    /\b(saas|software tool|web app|mobile app|chrome extension|browser extension|alert bot|monitoring bot|real-time monitor(?:ing)?|automated dashboard|saas platform|api tool|subscription software|scheduler app|dashboard app)\b/i.test(
+      combined,
+    );
+  if (!hasSoftwareTerm) return false;
+  const explicitlyFramedAsBook =
+    /\b(ebook|book|playbook|field guide|handbook|blueprint|manual|protocol|sop|checklist)\b/i.test(
+      starterTitle,
+    ) && !/\b(saas app|web app|mobile app|chrome extension|automated dashboard)\b/i.test(starterTitle);
+  return !explicitlyFramedAsBook;
 }
 
 function isNearDuplicate(first: string, second: string): boolean {
@@ -1085,7 +1332,8 @@ export function validateSynthesis(
       containsRawHeadline(topic, evidenceTitles) ||
       genericPromise(promise) ||
       genericTitle(starterTitle) ||
-      genericTitle(starterSubtitle)
+      genericTitle(starterSubtitle) ||
+      isNonEbookFormatPitch(topic, starterTitle, promise)
     ) return [];
 
     const topicKey = normalizedText(topic);
@@ -1173,7 +1421,7 @@ export function validateSynthesis(
 
 function synthesisPrompt(candidates: AuditedCandidate[]): string {
   const count = Math.min(FULL_SCAN_CLUSTERS, candidates.length);
-  return `Create exactly ${count} distinct digital-product angles from these verified recent pain clusters and their own marketplace audits.
+  return `Create exactly ${count} distinct, high-value downloadable EBOOK / PLAYBOOK / FIELD GUIDE angles from these verified recent pain clusters and their own marketplace audits.
 Use only a candidate's supplied evidence and competitors. Never copy a source headline into a product angle or book title. Never invent or reuse quotes or product URLs.
 
 ${JSON.stringify(candidates.slice(0, 6).map((candidate) => ({
@@ -1189,9 +1437,11 @@ ${JSON.stringify(candidates.slice(0, 6).map((candidate) => ({
   })))}
 
 Return JSON only:
-{"ideas":[{"candidate_id":"exact id","topic":"specific micro-niche product angle, not a source headline","market_gap":"what the audited alternatives fail to solve; qualify if no direct listing surfaced","target_buyer":"specific buyer and urgent situation","core_promise":"distinct, measurable outcome without generic step-by-step wording","before_state":"current evidence-grounded situation","after_state":"specific change","starter_title":"distinctive, specific ebook title","starter_subtitle":"clear outcome-led subtitle"}]}
+{"ideas":[{"candidate_id":"exact id","topic":"specific micro-niche ebook angle, not a source headline","market_gap":"what existing books/guides fail to solve; qualify if no direct listing surfaced","target_buyer":"specific reader/buyer and urgent situation","core_promise":"distinct, measurable outcome a reader achieves from reading and applying this ebook (no generic step-by-step wording)","before_state":"current evidence-grounded situation","after_state":"specific change after applying the playbook","starter_title":"distinctive, high-converting ebook/playbook title","starter_subtitle":"clear outcome-led subtitle"}]}
 
 Rules:
+- EBOOK / WRITTEN PLAYBOOK FORMAT ONLY: Every angle MUST be a standalone ebook, playbook, field guide, SOP handbook, or written blueprint a buyer reads and applies as a PDF/EPUB (frameworks, scripts, checklists, audit protocols, teardowns).
+- NEVER pitch SaaS products, software tools, web/mobile apps, Chrome extensions, bots, real-time monitors, alert systems, schedulers, or automated dashboards as the product.
 - No raw Reddit/forum headlines, no "r/...", " - Reddit", no search-result headlines as topics or book titles.
 - Every promise must differ substantially from the others; no repeated template language.
 - Do not create quotes, competitor titles, URLs, scores, reviews, or publication dates. Those are supplied and validated by the server.

@@ -88,7 +88,7 @@ describe("free image generation & stock pool (Cloudflare FLUX, Pixabay, Unsplash
     expect(calls[3]).toContain("image.pollinations.ai");
   });
 
-  it("queries Pixabay with image_type=photo|illustration|vector, orientation, safesearch=true and embeds base64", async () => {
+  it("enforces image_type=photo (banning vector/illustration), orientation, safesearch=true and embeds base64", async () => {
     const requestedUrls: string[] = [];
     const fetchImpl = (async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -96,19 +96,19 @@ describe("free image generation & stock pool (Cloudflare FLUX, Pixabay, Unsplash
       if (url.startsWith("https://pixabay.com/api/")) {
         const hits = Array.from({ length: 7 }, (_, i) => ({
           id: i + 1,
-          type: "illustration",
-          user: `Artist ${i + 1}`,
+          type: "photo",
+          user: `Photographer ${i + 1}`,
           tags: "desk, notebook",
-          webformatURL: `https://cdn.pixabay.com/photo/${i + 1}_640.png`,
-          largeImageURL: `https://pixabay.com/get/${i + 1}_1280.png`,
+          webformatURL: `https://cdn.pixabay.com/photo/${i + 1}_640.jpg`,
+          largeImageURL: `https://pixabay.com/get/${i + 1}_1280.jpg`,
         }));
         hits.push({
           id: 99,
-          type: "illustration",
+          type: "photo",
           user: "Blocked",
           tags: "bad",
-          webformatURL: "https://evil.test/1.png",
-          largeImageURL: "https://evil.test/1.png",
+          webformatURL: "https://evil.test/1.jpg",
+          largeImageURL: "https://evil.test/1.jpg",
         });
         return new Response(JSON.stringify({ hits }), {
           status: 200,
@@ -118,7 +118,7 @@ describe("free image generation & stock pool (Cloudflare FLUX, Pixabay, Unsplash
       if (url.startsWith("https://pixabay.com/get/")) {
         return new Response(new Uint8Array([1, 2, 3, 4]), {
           status: 200,
-          headers: { "content-type": "image/png" },
+          headers: { "content-type": "image/jpeg" },
         });
       }
       return new Response("not found", { status: 404 });
@@ -133,7 +133,8 @@ describe("free image generation & stock pool (Cloudflare FLUX, Pixabay, Unsplash
     });
     expect(choices.configured).toBe(true);
     expect(choices.photos).toHaveLength(6);
-    expect(requestedUrls[0]).toContain("image_type=illustration");
+    expect(requestedUrls[0]).toContain("image_type=photo");
+    expect(requestedUrls[0]).not.toContain("image_type=illustration");
     expect(requestedUrls[0]).toContain("orientation=horizontal");
     expect(requestedUrls[0]).toContain("safesearch=true");
 
@@ -148,7 +149,8 @@ describe("free image generation & stock pool (Cloudflare FLUX, Pixabay, Unsplash
       fetchImpl,
     });
     expect(auto.imageUrl?.startsWith("data:image/")).toBe(true);
-    expect(requestedUrls[2]).toContain("image_type=vector");
+    expect(requestedUrls[2]).toContain("image_type=photo");
+    expect(requestedUrls[2]).not.toContain("image_type=vector");
     expect(requestedUrls[2]).toContain("orientation=vertical");
   });
 

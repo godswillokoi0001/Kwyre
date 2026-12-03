@@ -33,6 +33,77 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
+function ResearchProofDetails({ idea }: { idea: ResearchIdea }) {
+  return (
+    <div className="mt-4 space-y-4 border-t border-line pt-4">
+      {idea.real_buyer_quotes.length > 0 ? (
+        <div className="space-y-2">
+          <p className="label">Real quotes from live results</p>
+          {idea.real_buyer_quotes.map((quote, index) => (
+            <blockquote key={index} className="border-l-2 border-line pl-3 text-sm leading-6 text-ink">
+              “{quote.quote}”
+              <a
+                href={quote.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-1 block text-[11px] font-semibold text-accent underline decoration-accent/40"
+              >
+                {quote.platform || "Source"} ↗
+              </a>
+            </blockquote>
+          ))}
+        </div>
+      ) : null}
+
+      {idea.existing_paid_products.length > 0 ? (
+        <div>
+          <p className="label">Buyers already pay for</p>
+          <ul className="mt-1.5 space-y-1.5">
+            {idea.existing_paid_products.map((product, index) => (
+              <li key={index} className="text-sm leading-5">
+                <a
+                  href={product.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent underline decoration-accent/40"
+                >
+                  {product.title}
+                </a>
+                <span className="text-xs text-muted">
+                  {" "}· {product.platform} · {product.price_hint}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {idea.verified_sources.length > 0 ? (
+        <div>
+          <p className="label">Verified sources ({idea.verified_sources.length})</p>
+          <ul className="mt-1.5 space-y-1.5">
+            {idea.verified_sources.map((source, index) => (
+              <li key={index} className="text-sm leading-5">
+                <a
+                  href={source.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent underline decoration-accent/40"
+                >
+                  {source.title}
+                </a>
+                {source.summary ? (
+                  <span className="block text-xs leading-5 text-muted">{source.summary}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 interface Props {
   project: EbookProject;
   onProject: (project: EbookProject) => void;
@@ -47,15 +118,31 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
   const [researchStage, setResearchStage] = useState(0);
   const [pivotSuggestions, setPivotSuggestions] = useState<string[]>([]);
   const [bestBelowGate, setBestBelowGate] = useState<ResearchIdea | null>(null);
+  const [showBestDetails, setShowBestDetails] = useState(false);
+  const [showRunnerUps, setShowRunnerUps] = useState(false);
+  const [expandedRunnerUpIds, setExpandedRunnerUpIds] = useState<Record<string, boolean>>({});
+  const [showMetaNotes, setShowMetaNotes] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
-  const ideas = project.research?.ideas ?? [];
+  const sortedIdeas = [...(project.research?.ideas ?? [])].sort(
+    (a, b) => (b.blue_ocean_score ?? 0) - (a.blue_ocean_score ?? 0) || b.demand_score - a.demand_score,
+  );
+  const bestPick = sortedIdeas[0] ?? null;
+  const runnerUps = sortedIdeas.slice(1);
   const meta = project.research?.meta;
 
   useEffect(() => {
     setSeed(project.nicheQuery ?? "");
     setPivotSuggestions([]);
     setBestBelowGate(null);
+    setShowBestDetails(false);
+    setShowRunnerUps(false);
+    setExpandedRunnerUpIds({});
+    setShowMetaNotes(false);
   }, [project.id, project.nicheQuery]);
+
+  useEffect(() => {
+    setShowBestDetails(false);
+  }, [bestPick?.id]);
 
   async function runResearch(discover: boolean) {
     const controller = new AbortController();
@@ -185,7 +272,7 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
     setBusy(null);
   }
 
-  async function chooseIdea(idea: ResearchIdea) {
+  async function chooseIdea(idea: ResearchIdea, advance = false) {
     setBusy("select");
     onError(null);
     try {
@@ -195,6 +282,7 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
       });
       onProject(data.project);
       onNotice(`Angle locked: ${idea.topic}`);
+      if (advance) onDone();
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -276,27 +364,6 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
         </div>
       ) : null}
 
-      {meta ? (
-        <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="badge-accent">
-            {meta.synthesis === "ai" ? "AI-synthesized from evidence" : "Evidence-built"}
-          </span>
-          <span className="badge">{meta.evidence_count} live results</span>
-          <span className="badge">{meta.queries_run} queries</span>
-          {meta.providers_used.map((provider) => (
-            <span key={provider} className="badge">{provider}</span>
-          ))}
-        </div>
-      ) : null}
-
-      {meta?.notes?.length ? (
-        <ul className="mt-3 space-y-1 text-xs leading-5 text-muted">
-          {meta.notes.map((note, index) => (
-            <li key={index}>• {note}</li>
-          ))}
-        </ul>
-      ) : null}
-
       <LiveActionLoader
         title={
           busy === "autopick"
@@ -308,6 +375,7 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
         stages={RESEARCH_STAGES}
         activeStageIndex={researchStage}
         isRunning={busy === "niche" || busy === "discover" || busy === "autopick"}
+        compactOnComplete
         onCancel={
           busy === "niche" || busy === "discover" || busy === "autopick"
             ? cancelResearch
@@ -315,159 +383,272 @@ export function ResearchPanel({ project, onProject, onError, onNotice, onDone }:
         }
       />
 
-      {ideas.length === 0 && busy === null ? (
+      {meta ? (
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="badge-accent">
+            {meta.synthesis === "ai" ? "AI-synthesized from evidence" : "Evidence-built"}
+          </span>
+          <span className="badge">{meta.evidence_count} live results</span>
+          <span className="badge">{meta.queries_run} queries</span>
+          {meta.providers_used.map((provider) => (
+            <span key={provider} className="badge">{provider}</span>
+          ))}
+          {meta.notes?.length ? (
+            <button
+              type="button"
+              className="text-[11px] font-semibold text-muted underline"
+              onClick={() => setShowMetaNotes((prev) => !prev)}
+            >
+              {showMetaNotes ? "Hide methodology notes" : "Methodology notes"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {showMetaNotes && meta?.notes?.length ? (
+        <ul className="mt-2 space-y-1 text-xs leading-5 text-muted">
+          {meta.notes.map((note, index) => (
+            <li key={index}>• {note}</li>
+          ))}
+        </ul>
+      ) : null}
+
+      {sortedIdeas.length === 0 && busy === null ? (
         <p className="mt-5 rounded-lg border border-dashed border-line px-4 py-5 text-sm text-muted">
           No research yet. Enter a niche or discover one — this usually takes 10–25 seconds.
         </p>
       ) : null}
 
-      <div className="mt-5 space-y-4">
-        {ideas.map((idea) => {
-          const selected = project.selectedTopic === idea.topic;
+      {bestPick ? (
+        (() => {
+          const selected = project.selectedTopic === bestPick.topic;
+          const score = bestPick.blue_ocean_score ?? 0;
+          const meetsGate = score >= BLUE_OCEAN_MIN_SCORE && !bestPick.saturated;
+          const hasProof =
+            bestPick.real_buyer_quotes.length > 0 ||
+            bestPick.existing_paid_products.length > 0 ||
+            bestPick.verified_sources.length > 0;
           return (
             <article
-              key={idea.id}
+              key={bestPick.id}
               className={cn(
-                "card p-5",
-                selected ? "border-accent/50 ring-1 ring-accent/20" : "",
+                "card mt-5 p-5 sm:p-6",
+                selected ? "border-accent/60 ring-1 ring-accent/25" : "border-accent/35",
               )}
             >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <h3 className="min-w-0 font-serif text-lg leading-snug">{idea.topic}</h3>
-                <div className="flex flex-wrap gap-1">
-                  {(idea.blue_ocean_score ?? 0) >= BLUE_OCEAN_MIN_SCORE && !idea.saturated ? (
-                    <span className="badge-accent">
-                      Score: {idea.blue_ocean_score}/100 · Verified &gt;= 89 Winner
-                    </span>
-                  ) : null}
-                  {idea.saturated ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="badge-accent font-semibold">Best Pick</span>
+                  <span
+                    className={cn(
+                      "badge font-semibold tabular-nums",
+                      meetsGate ? "border-[#BFDCCF] bg-accentSoft text-accent" : "",
+                    )}
+                  >
+                    Score: {score}/100{meetsGate ? ` · Verified >= ${BLUE_OCEAN_MIN_SCORE}` : ""}
+                  </span>
+                  {bestPick.saturated ? (
                     <span className="badge border-[#E6C9C4] bg-[#FBF0EE] text-[#8C3A2B]">
                       Crowded search
                     </span>
                   ) : null}
                   {selected ? <span className="badge-accent">Selected</span> : null}
                 </div>
+                <span className="text-[11px] font-medium text-muted">
+                  #1 Recommended Ebook Angle
+                </span>
               </div>
 
-              <p className="mt-1 text-xs font-medium text-muted">
-                Buyer: {idea.target_buyer || "Not stated"}
+              <h3 className="mt-3 font-serif text-xl leading-snug sm:text-2xl">
+                {bestPick.starter_title || bestPick.topic}
+              </h3>
+              {bestPick.starter_subtitle ? (
+                <p className="mt-1 text-sm font-medium text-muted">{bestPick.starter_subtitle}</p>
+              ) : null}
+              <p className="mt-2 text-xs font-semibold uppercase tracking-[0.08em] text-accent">
+                Angle: {bestPick.topic}
               </p>
-              <p className="mt-2 text-sm leading-6">{idea.core_pain}</p>
-              {idea.core_promise ? (
-                <p className="mt-1.5 text-sm leading-6 text-muted">
-                  Promise: {idea.core_promise}
+
+              <div className="mt-4 space-y-2 text-sm leading-6">
+                <p>
+                  <span className="font-semibold">Target buyer:</span>{" "}
+                  <span className="text-muted">{bestPick.target_buyer || "Not stated"}</span>
                 </p>
-              ) : null}
-              {idea.market_gap ? (
-                <p className="mt-2 text-sm leading-6">
-                  <span className="font-semibold">Why it may be underserved:</span> {idea.market_gap}
-                </p>
-              ) : null}
-              {idea.starter_title ? (
-                <p className="mt-2 text-sm leading-6">
-                  <span className="font-semibold">Starter title:</span> {idea.starter_title}
-                  {idea.starter_subtitle ? ` — ${idea.starter_subtitle}` : ""}
-                </p>
-              ) : null}
-              <p className="mt-2 text-xs leading-5 text-accent">{idea.opportunity_verdict}</p>
+                {bestPick.core_promise ? (
+                  <p>
+                    <span className="font-semibold">Core promise:</span>{" "}
+                    <span className="text-ink">{bestPick.core_promise}</span>
+                  </p>
+                ) : null}
+                {bestPick.market_gap ? (
+                  <p>
+                    <span className="font-semibold">Why it’s underserved:</span>{" "}
+                    <span className="text-muted">{bestPick.market_gap}</span>
+                  </p>
+                ) : null}
+              </div>
 
               <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                <ScoreBar label="Demand" value={idea.demand_score} />
-                <ScoreBar label="Competition" value={idea.competition_score} tone="warm" />
-                <ScoreBar label="Blue ocean" value={idea.blue_ocean_score ?? 0} />
+                <ScoreBar label="Demand" value={bestPick.demand_score} />
+                <ScoreBar label="Competition" value={bestPick.competition_score} tone="warm" />
+                <ScoreBar label="Blue ocean" value={score} />
               </div>
 
-              {idea.real_buyer_quotes.length > 0 ? (
-                <div className="mt-4 space-y-2">
-                  <p className="label">Real quotes from live results</p>
-                  {idea.real_buyer_quotes.map((quote, index) => (
-                    <blockquote key={index} className="border-l-2 border-line pl-3 text-sm leading-6 text-ink">
-                      “{quote.quote}”
-                      <a
-                        href={quote.source_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-1 block text-[11px] font-semibold text-accent underline decoration-accent/40"
-                      >
-                        {quote.platform || "Source"} ↗
-                      </a>
-                    </blockquote>
-                  ))}
-                </div>
-              ) : null}
-
-              {idea.existing_paid_products.length > 0 ? (
-                <div className="mt-4">
-                  <p className="label">Buyers already pay for</p>
-                  <ul className="mt-1.5 space-y-1.5">
-                    {idea.existing_paid_products.map((product, index) => (
-                      <li key={index} className="text-sm leading-5">
-                        <a
-                          href={product.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-accent underline decoration-accent/40"
-                        >
-                          {product.title}
-                        </a>
-                        <span className="text-xs text-muted">
-                          {" "}· {product.platform} · {product.price_hint}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-
-              {idea.verified_sources.length > 0 ? (
-                <details className="mt-4">
-                  <summary className="cursor-pointer text-xs font-semibold text-muted">
-                    {idea.verified_sources.length} verified sources
-                  </summary>
-                  <ul className="mt-2 space-y-1.5">
-                    {idea.verified_sources.map((source, index) => (
-                      <li key={index} className="text-sm leading-5">
-                        <a
-                          href={source.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-accent underline decoration-accent/40"
-                        >
-                          {source.title}
-                        </a>
-                        {source.summary ? (
-                          <span className="block text-xs leading-5 text-muted">{source.summary}</span>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              ) : null}
-
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className={selected ? "btn-secondary btn-sm" : "btn-primary btn-sm"}
-                  onClick={() => void chooseIdea(idea)}
-                  disabled={busy !== null || selected}
-                >
-                  {selected ? "Angle selected" : "Use this angle"}
-                </button>
+              <div className="mt-5 flex flex-wrap items-center gap-2.5">
                 {selected ? (
-                  <button type="button" className="btn-secondary btn-sm" onClick={onDone}>
-                    Continue to plan →
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm min-h-11"
+                    onClick={onDone}
+                  >
+                    Continue to Title Lab →
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm min-h-11"
+                      onClick={() => void chooseIdea(bestPick, true)}
+                      disabled={busy !== null}
+                    >
+                      Continue to Title Lab →
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm min-h-11"
+                      onClick={() => void chooseIdea(bestPick)}
+                      disabled={busy !== null}
+                    >
+                      Use this angle
+                    </button>
+                  </>
+                )}
+
+                {hasProof ? (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm min-h-11"
+                    aria-expanded={showBestDetails}
+                    onClick={() => setShowBestDetails((prev) => !prev)}
+                  >
+                    {showBestDetails
+                      ? "Hide research details"
+                      : `Show research details (${bestPick.verified_sources.length} verified sources)`}
                   </button>
                 ) : null}
               </div>
+
+              {showBestDetails && hasProof ? <ResearchProofDetails idea={bestPick} /> : null}
             </article>
           );
-        })}
-      </div>
+        })()
+      ) : null}
 
-      {ideas.length > 0 ? (
+      {runnerUps.length > 0 ? (
+        <div className="mt-4">
+          <button
+            type="button"
+            className="btn-secondary btn-sm w-full justify-between px-4 py-2.5 text-left"
+            aria-expanded={showRunnerUps}
+            onClick={() => setShowRunnerUps((prev) => !prev)}
+          >
+            <span>
+              {showRunnerUps ? "Hide" : "View"} {runnerUps.length} other researched{" "}
+              {runnerUps.length === 1 ? "angle" : "angles"}
+            </span>
+            <span className="text-xs text-muted">{showRunnerUps ? "▲" : "▼"}</span>
+          </button>
+
+          {showRunnerUps ? (
+            <div className="mt-3 space-y-3">
+              {runnerUps.map((idea) => {
+                const selected = project.selectedTopic === idea.topic;
+                const score = idea.blue_ocean_score ?? 0;
+                const expanded = Boolean(expandedRunnerUpIds[idea.id]);
+                return (
+                  <article
+                    key={idea.id}
+                    className={cn(
+                      "card p-4",
+                      selected ? "border-accent/50 ring-1 ring-accent/20" : "",
+                    )}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="badge font-semibold tabular-nums">Score: {score}/100</span>
+                          {idea.saturated ? (
+                            <span className="badge border-[#E6C9C4] bg-[#FBF0EE] text-[#8C3A2B]">
+                              Crowded search
+                            </span>
+                          ) : null}
+                          {selected ? <span className="badge-accent">Selected</span> : null}
+                        </div>
+                        <h4 className="mt-1.5 font-serif text-base leading-snug">
+                          {idea.starter_title || idea.topic}
+                        </h4>
+                        <p className="mt-0.5 text-xs text-muted">
+                          {idea.topic} · Buyer: {idea.target_buyer || "Not stated"}
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          aria-expanded={expanded}
+                          onClick={() =>
+                            setExpandedRunnerUpIds((prev) => ({
+                              ...prev,
+                              [idea.id]: !prev[idea.id],
+                            }))
+                          }
+                        >
+                          {expanded ? "Hide details" : "Show details"}
+                        </button>
+                        <button
+                          type="button"
+                          className={selected ? "btn-secondary btn-sm" : "btn-primary btn-sm"}
+                          onClick={() => (selected ? onDone() : void chooseIdea(idea))}
+                          disabled={busy !== null}
+                        >
+                          {selected ? "Continue to Title Lab →" : "Use this angle"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {expanded ? (
+                      <div className="mt-3 border-t border-line pt-3">
+                        {idea.core_promise ? (
+                          <p className="text-sm leading-6 text-ink">
+                            <span className="font-semibold">Core promise:</span> {idea.core_promise}
+                          </p>
+                        ) : null}
+                        {idea.market_gap ? (
+                          <p className="mt-1 text-sm leading-6 text-muted">
+                            <span className="font-semibold text-ink">Why it’s underserved:</span>{" "}
+                            {idea.market_gap}
+                          </p>
+                        ) : null}
+                        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                          <ScoreBar label="Demand" value={idea.demand_score} />
+                          <ScoreBar label="Competition" value={idea.competition_score} tone="warm" />
+                          <ScoreBar label="Blue ocean" value={score} />
+                        </div>
+                        <ResearchProofDetails idea={idea} />
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {sortedIdeas.length > 0 ? (
         <p className="mt-4 text-[11px] leading-5 text-muted">
-          Demand and competition are relative scores derived from the evidence volume, not a
-          guarantee of sales.
+          Demand and competition are relative scores derived from verified evidence and filtered product listings, not a guarantee of sales.
         </p>
       ) : null}
     </section>
