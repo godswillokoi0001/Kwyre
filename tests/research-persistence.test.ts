@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { AI_PROVIDERS } from "@/lib/llm/types";
 import { logResearchFailure } from "@/lib/search/researchErrors";
+import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import {
   sanitizeResearchPayload,
   SupabaseStore,
@@ -74,6 +75,52 @@ describe("research persistence payloads", () => {
     expect(Object.keys(updateBody ?? {})).not.toHaveLength(0);
     expect(typeof updateBody?.research_json).toBe("object");
     expect((updateBody?.research_json as ResearchPayload).ideas).toHaveLength(2);
+  });
+
+  it("sends a valid JSON object and JSON content type at the Supabase fetch boundary", async () => {
+    const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
+    const fakeFetch: typeof fetch = async (input, init) => {
+      calls.push({ input, init });
+      return new Response(
+        JSON.stringify({
+          id: "project-1",
+          user_id: "user-1",
+          status: "researching",
+          research_json: payload([{ topic: "One" }, { topic: "Two" }]),
+          created_at: "2026-12-03T00:00:00.000Z",
+          updated_at: "2026-12-03T00:00:00.000Z",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "unit-test-key");
+    vi.stubGlobal("fetch", fakeFetch);
+    try {
+      const client = createSupabaseAdmin();
+      if (!client) throw new Error("Supabase test client was not configured.");
+      await client
+        .from("ebook_projects")
+        .update({ status: "researching", research_json: payload([{ topic: "One" }, { topic: "Two" }]) })
+        .eq("id", "project-1")
+        .select("*")
+        .single();
+
+      expect(calls).toHaveLength(1);
+      const request = calls[0];
+      expect(request).toBeDefined();
+      expect(new URL(String(request?.input)).pathname).toBe("/rest/v1/ebook_projects");
+      expect(request?.init?.method).toBe("PATCH");
+      expect(new Headers(request?.init?.headers).get("Content-Type")).toBe("application/json");
+      expect(JSON.parse(String(request?.init?.body))).toMatchObject({
+        status: "researching",
+        research_json: payload([{ topic: "One" }, { topic: "Two" }]),
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("rejects empty candidate arrays before they reach PostgREST", () => {
