@@ -46,7 +46,10 @@ export async function renderPdfWithCloudflare(input: CloudflarePdfInput): Promis
           html: input.html,
           format: "A4",
           printBackground: true,
+          // CSS @page margins win, and Chrome's own date/page chrome stays off:
+          // the book prints its own running folio instead.
           preferCSSPageSize: true,
+          displayHeaderFooter: false,
         }),
         signal: controller.signal,
         cache: "no-store",

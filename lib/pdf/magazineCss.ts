@@ -5,7 +5,9 @@ import type {
   ThemeId,
 } from "@/lib/types";
 import { archetypeMeta } from "./archetypes";
-import { googleFontsUrl, printFonts, printPalette } from "./artDirection";
+import { resolveBlueprint } from "./blueprints";
+import type { PublicationBlueprint } from "./blueprints/types";
+import { fontStack, googleFontsUrl, printFonts, printPalette } from "./artDirection";
 
 const THEME_EXTRA: Record<ThemeId, string> = {
   editorial_serif: `
@@ -204,7 +206,7 @@ const BASE = `
      5 BESPOKE EDITORIAL ARCHETYPES (Cover + Interior Architecture)
      ======================================================================== */
 
-  /* 1. GLOSSY MAGAZINE (Dark Luxe Editorial — Kinfolk / Monocle / Vogue Business) */
+  /* 1. Blueprint 1 — luxury editorial magazine */
   .cover.archetype-glossy_magazine {
     background: #0D0D10; color: #FAF7F2; padding: 9% 10% 10%;
   }
@@ -242,7 +244,7 @@ const BASE = `
   .archetype-glossy_magazine .vb-stat_grid .vb-stat-value { color: var(--paper); }
   .archetype-glossy_magazine .vb-stat_grid .vb-stat-label { color: rgba(255,255,255,0.72); }
 
-  /* 2. MODERN PLAYBOOK (Stripe Press / Silicon Bestseller) */
+  /* 2. Blueprint 2 — modern business monograph */
   .cover.archetype-modern_playbook {
     background: #0D1120; color: #F4F6FC; padding: 8.5% 9%;
     display: flex; flex-direction: column; gap: 3cqw;
@@ -295,7 +297,7 @@ const BASE = `
     letter-spacing: 0.16em; text-transform: uppercase; border-radius: 3px;
   }
 
-  /* 3. EDITORIAL MONOGRAPH (Boutique Luxury / Print Book) */
+  /* 3. Blueprint 3 — boutique print book */
   .cover.archetype-editorial_monograph {
     background: #F4EFE6; color: #1D1B17; padding: 7.5%;
   }
@@ -337,7 +339,7 @@ const BASE = `
     background: var(--paper); border: 1px solid var(--rule); border-top: 2px solid var(--ink); border-radius: 0;
   }
 
-  /* 4. BOLD BESTSELLER (Direct-Response / Creator Playbook) */
+  /* 4. Blueprint 4 — direct-response playbook */
   .cover.archetype-bold_bestseller {
     background: #141118; color: #FFFFFF; padding: 9%;
   }
@@ -696,7 +698,7 @@ const BASE = `
 
   @page {
     size: A4;
-    margin: 20mm 19mm 20mm;
+    margin: 18mm 18mm 20mm 18mm;
     @top-left {
       content: string(book-title);
       font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 7.6pt;
@@ -717,6 +719,15 @@ const BASE = `
       font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 7.6pt; color: #8A8A84;
     }
   }
+  /* The cover is a true full-bleed page: named page + zero margin. */
+  @page cover {
+    size: A4;
+    margin: 0;
+    @top-left { content: none; }
+    @top-right { content: none; }
+    @bottom-left { content: none; }
+    @bottom-right { content: none; }
+  }
   @page :first {
     margin: 0;
     @top-left { content: none; }
@@ -735,6 +746,8 @@ const BASE = `
       overflow: hidden;
       page-break-after: always; break-after: page;
     }
+    /* Single-sided section breaks: one break per page start, never both sides. */
+    .frontmatter { page-break-before: auto; break-before: auto; }
     .toc, .chapter, .tracker-page, .sources-page {
       page-break-before: always; break-before: page;
     }
@@ -779,18 +792,21 @@ export function magazineCss(
   artDirection: ArtDirection | null = null,
   archetype: EditorialArchetypeId | null = null,
   designSpec: DesignSpec | null = null,
+  blueprint: PublicationBlueprint | null = null,
 ): string {
   const effectiveArchetype = designSpec?.archetype ?? archetype;
   const meta = effectiveArchetype ? archetypeMeta(effectiveArchetype) : null;
   const palette = designSpec?.palette ?? printPalette(artDirection, theme);
+  const activeBlueprint =
+    blueprint ?? resolveBlueprint(designSpec?.blueprint) ?? resolveBlueprint(artDirection?.blueprint);
 
   let displayStack: string;
   let bodyStack: string;
   let fontUrl: string;
 
   if (designSpec && meta) {
-    displayStack = meta.displayStack;
-    bodyStack = meta.bodyStack;
+    displayStack = fontStack(designSpec.displayFont || meta.displayFont);
+    bodyStack = fontStack(designSpec.bodyFont || meta.bodyFont);
     fontUrl = googleFontsUrl(designSpec.displayFont || meta.displayFont, designSpec.bodyFont || meta.bodyFont);
   } else if (artDirection) {
     const fonts = printFonts(artDirection, theme);
@@ -824,9 +840,28 @@ export function magazineCss(
     }
     ${BASE}
     ${THEME_CSS[theme]}
+    ${runningChrome}
     ${VISUALS}
+    ${activeBlueprint ? activeBlueprint.styles : ""}
   `;
 }
+
+/**
+ * Scrolls with the book: a quiet folio line at the top of every interior page.
+ * Chrome's print engine ignores @page margin boxes, so the same information is
+ * printed as real in-flow chrome that survives every renderer.
+ */
+const runningChrome = `
+  .page-chrome {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 6mm;
+    border-bottom: 1px solid var(--rule); padding-bottom: 2mm; margin: 0 0 5mm;
+    font-size: 7.4pt; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted);
+    break-after: avoid; page-break-after: avoid;
+  }
+  .chrome-left, .chrome-right { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chrome-right { flex-shrink: 0; }
+  .cover .page-chrome { display: none; }
+`;
 
 /** Structured HTML/CSS visual blocks: no raw SVG reaches print. */
 const VISUALS = `
@@ -859,4 +894,32 @@ const VISUALS = `
   .vb-step-copy strong { display: block; font-size: 10.4pt; line-height: 1.3; }
   .vb-step-copy span { display: block; font-size: 9pt; line-height: 1.45; color: var(--muted); margin-top: 0.8mm; }
   .cover-no-art { background: linear-gradient(160deg, var(--cover-bg) 0%, var(--cover-bg) 46%, var(--paper) 130%); }
+
+  /* Print visual modules 5-8: quote feature, script card, matrix, callout */
+  .vb-quote { border-left: 4px solid var(--accent); padding-left: 5mm; }
+  .vb-quote blockquote {
+    margin: 0; border: none; background: transparent; padding: 0;
+    font-family: var(--display); font-style: italic; font-size: 16.5pt; line-height: 1.36; color: var(--ink);
+  }
+  .vb-quote blockquote::before { display: none; }
+  .vb-quote-mark { margin: 2.4mm 0 0; font-size: 7.4pt; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); }
+  .vb-script { border: 1px solid var(--rule); background: var(--soft); }
+  .vb-script-tab {
+    margin: 0; padding: 1.8mm 3.4mm; background: var(--ink); color: var(--paper);
+    font-size: 7.6pt; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;
+  }
+  .vb-script-well { padding: 3.4mm 3.6mm; }
+  .vb-script-well p {
+    margin: 0 0 2mm; font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+    font-size: 9pt; line-height: 1.5; color: var(--ink);
+  }
+  .vb-script-well p:last-child { margin-bottom: 0; }
+  .vb-matrix table { width: 100%; border-collapse: collapse; font-size: 8.8pt; }
+  .vb-matrix th, .vb-matrix td { border: 1px solid var(--rule); padding: 2.2mm 2.6mm; text-align: left; vertical-align: top; }
+  .vb-matrix thead th { background: var(--ink); color: var(--paper); font-size: 7.4pt; letter-spacing: 0.12em; text-transform: uppercase; }
+  .vb-matrix tbody th { background: var(--soft); font-weight: 700; }
+  .vb-callout { border: 2px solid var(--ink); border-top-width: 6px; padding: 4mm 4.6mm; background: var(--paper); }
+  .vb-callout-label { margin: 0 0 2mm; font-size: 7.4pt; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent); }
+  .vb-callout-copy { margin: 0 0 2.4mm; font-size: 9.6pt; line-height: 1.55; color: var(--ink); }
+  .vb-callout ul { margin: 0; padding-left: 16px; font-size: 9.2pt; line-height: 1.5; }
 `;

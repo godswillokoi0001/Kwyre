@@ -89,6 +89,38 @@ function sanitizeCodeSegment(codeBlock: string): string {
     .replace(/\$([A-Za-z_][A-Za-z0-9_.\[\]\s=<>+\-*/;]{0,36})\$/g, "$1");
 }
 
+/**
+ * Drops stray `visual` markers, orphan lead-in lines and one-line raw visual
+ * JSON so a malformed block never reaches a printed page.
+ */
+function stripStrayVisualLines(text: string): string {
+  const leadIn =
+    /^\s*(?:below is|here is|the chart below|the table below|see the visual|side-by-side look|below you(?:'ll| will) find)\b/i;
+  const rawVisualJson = /^\s*\{[\s\S]*"(?:kind|type|visual)"\s*:/i;
+  return text
+    .split("\n")
+    .filter((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return true;
+      if (/^(?:visual|json|```visual)$/i.test(trimmed)) return false;
+      if (leadIn.test(trimmed)) return false;
+      if (rawVisualJson.test(trimmed)) return false;
+      return true;
+    })
+    .join("\n");
+}
+
+/** Word-safe clip: never ends a printed sentence mid-word. */
+export function clipWords(value: string, max: number): string {
+  const text = (value ?? "").replace(/\s+/g, " ").trim();
+  if (text.length <= max) return text;
+  const budget = Math.max(8, max - 1);
+  const slice = text.slice(0, budget);
+  const at = slice.lastIndexOf(" ");
+  const safe = at > Math.floor(budget * 0.5) ? slice.slice(0, at) : slice;
+  return `${safe.replace(/[,;:.\-–—/]$/, "")}…`;
+}
+
 function sanitizeProseSegment(text: string): string {
   let out = text;
 
@@ -157,7 +189,10 @@ function sanitizeProseSegment(text: string): string {
     .join("\n");
   out = out.replace(/\u0000MT(\d+)\u0000/g, (_m, idx: string) => mergeTags[Number(idx)] ?? "");
 
-  // 8. Tidy multiple spaces created by cleanup without disturbing newlines/tables
+  // 8. Drop stray visual-block remnants before print.
+  out = stripStrayVisualLines(out);
+
+  // 9. Tidy multiple spaces created by cleanup without disturbing newlines/tables
   out = out.replace(/([^\S\r\n]{2,})/g, " ");
 
   return out;
@@ -282,7 +317,7 @@ export function buildTrackerMilestones(chapters: TrackerSourceChapter[]): Tracke
       if (rawBody.length >= 8) {
         byDay.set(dayStart, {
           day: dayStart,
-          milestone: truncate(rawBody, 110),
+          milestone: clipWords(rawBody, 110),
           target: `Ch. ${String(chapter.chapterIndex).padStart(2, "0")}`,
         });
       }
@@ -296,8 +331,8 @@ export function buildTrackerMilestones(chapters: TrackerSourceChapter[]): Tracke
       const clean = sanitizeChapterProse(step).replace(/\s+/g, " ").trim();
       if (clean.length >= 8) {
         pool.push({
-          milestone: truncate(clean, 110),
-          target: `Ch. ${String(chapter.chapterIndex).padStart(2, "0")} · ${truncate(chapter.title, 26)}`,
+          milestone: clipWords(clean, 110),
+          target: `Ch. ${String(chapter.chapterIndex).padStart(2, "0")} · ${clipWords(chapter.title, 26)}`,
         });
       }
     }
@@ -308,7 +343,7 @@ export function buildTrackerMilestones(chapters: TrackerSourceChapter[]): Tracke
         const clean = sanitizeChapterProse(takeaway).replace(/\s+/g, " ").trim();
         if (clean.length >= 8) {
           pool.push({
-            milestone: truncate(`Apply: ${clean}`, 110),
+            milestone: clipWords(`Apply: ${clean}`, 110),
             target: `Ch. ${String(chapter.chapterIndex).padStart(2, "0")}`,
           });
         }

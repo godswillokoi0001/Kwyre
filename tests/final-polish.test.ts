@@ -171,7 +171,9 @@ describe("magazine print polish", () => {
 
     expect(css).toContain('@import url("https://fonts.googleapis.com/css2?');
     expect(css).toContain("Fraunces");
-    expect(css).toContain("margin: 20mm 19mm 20mm");
+    // Print-house margins: 18–22mm of breathing room on every interior page.
+    expect(css).toContain("margin: 18mm 18mm 20mm 18mm");
+    expect(css).toContain("@page cover");
     expect(html).toContain("document.fonts.ready");
     expect(html).toContain(art.palette.paper);
   });

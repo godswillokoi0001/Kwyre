@@ -4,9 +4,11 @@ import type {
   Citation,
   DesignSpec,
   EditorialArchetypeId,
+  PublicationBlueprintId,
   ThemeId,
 } from "@/lib/types";
 import { countWords, truncate } from "@/lib/text";
+import { paletteFor } from "@/lib/themePalettes";
 import { renderCoverMarkup, type CoverLayoutId } from "@/lib/cover/layouts";
 import {
   buildTrackerMilestones,
@@ -19,6 +21,15 @@ import {
   generateTopicEyebrow,
   selectArchetypeForTopic,
 } from "./archetypes";
+import {
+  blueprintForArchetype,
+  buildBookModel,
+  resolveBlueprint,
+  type BlueprintFonts,
+  type OpenerArchitecture,
+  type PublicationBlueprint,
+} from "./blueprints";
+import { publicCopy } from "./blueprints/shared";
 import { extractVisualBlocks, renderVisualBlocks, type VisualBlock } from "./visualBlocks";
 import {
   escapeAttribute,
@@ -56,10 +67,12 @@ export interface RenderEbookInput {
   niche?: string;
   theme: ThemeId;
   archetype?: EditorialArchetypeId | null;
+  blueprint?: PublicationBlueprintId | null;
   designSpec?: DesignSpec | null;
   artDirection?: ArtDirection | null;
   badge?: string;
   coverImageUrl?: string | null;
+  /** Legacy explicit layout override; blueprints own the cover otherwise. */
   coverLayout?: CoverLayoutId;
   chapters: RenderChapter[];
   sources?: { label: string; url: string }[];
@@ -69,6 +82,19 @@ export interface RenderEbookInput {
 }
 
 const WORDS_PER_MINUTE = 220;
+
+/**
+ * Four chapter-opener architectures rotate deterministically by chapter index:
+ * 0 statement ink band, 1 panoramic hero, 2 split editorial, 3 gallery minimal.
+ */
+const OPENER_ROTATION: OpenerArchitecture[] = ["ink", "panoramic", "split", "gallery"];
+
+const VARIANT_CLASS: Record<OpenerArchitecture, string> = {
+  ink: "chapter-variant-typographic",
+  panoramic: "chapter-variant-banner",
+  split: "chapter-variant-split",
+  gallery: "chapter-variant-gallery",
+};
 
 function readingTime(markdown: string): number {
   return Math.max(1, Math.round(countWords(markdown ?? "") / WORDS_PER_MINUTE));
@@ -92,20 +118,23 @@ function resolveEffectiveArchetype(input: RenderEbookInput): EditorialArchetypeI
 }
 
 function resolveEyebrow(input: RenderEbookInput, archetype: EditorialArchetypeId): string {
-  const fromSpec = input.designSpec?.eyebrow?.trim();
+  const clean = (value?: string | null) => publicCopy(value).slice(0, 52);
+  const fromSpec = clean(input.designSpec?.eyebrow);
   if (fromSpec && !/^(independent edition|practical field guide)$/i.test(fromSpec)) {
     return fromSpec;
   }
-  const fromBadge = input.badge?.trim();
+  const fromBadge = clean(input.badge);
   if (fromBadge && !/^(independent edition|practical field guide)$/i.test(fromBadge)) {
     return fromBadge;
   }
-  return generateTopicEyebrow({
-    title: input.title,
-    subtitle: input.subtitle,
-    niche: input.niche,
-    archetype,
-  });
+  return publicCopy(
+    generateTopicEyebrow({
+      title: input.title,
+      subtitle: input.subtitle,
+      niche: input.niche,
+      archetype,
+    }),
+  );
 }
 
 function collectSources(
@@ -123,114 +152,51 @@ function collectSources(
   return out;
 }
 
-function renderCover(
+function resolveBlueprintFor(
   input: RenderEbookInput,
   archetype: EditorialArchetypeId,
-  eyebrow: string,
-  chapterCount: number,
-  totalWords: number,
-  year: number,
-): string {
-  const image = sanitizeImageSrc(input.coverImageUrl ?? "");
-  // Preserve explicit legacy coverLayout when caller did not ask for an archetype
-  const useArchetype = Boolean(input.designSpec?.archetype || input.archetype || !input.coverLayout);
-  return renderCoverMarkup({
-    title: input.title,
-    subtitle: input.subtitle,
-    authorName: input.authorName,
-    theme: input.theme,
-    archetype: useArchetype ? archetype : undefined,
-    eyebrow,
-    niche: input.niche,
-    imageUrl: image,
-    targetBuyer: input.targetBuyer,
-    corePromise: input.corePromise,
-    chapterCount,
-    totalWords,
-    badge: eyebrow,
-    layout: input.coverLayout,
-    year,
-  });
+): PublicationBlueprint {
+  return (
+    resolveBlueprint(input.blueprint) ??
+    resolveBlueprint(input.designSpec?.blueprint) ??
+    resolveBlueprint(input.artDirection?.blueprint) ??
+    blueprintForArchetype(archetype)
+  );
 }
 
-function renderFrontmatter(
+function resolveFonts(
   input: RenderEbookInput,
-  archetype: EditorialArchetypeId,
-  eyebrow: string,
-  chapterCount: number,
-  totalWords: number,
-  sourceCount: number,
-): string {
-  const footerLabel = input.authorName?.trim() || input.title;
-  return `<section class="frontmatter frontmatter-${archetype}">
-    <span class="book-footer" aria-hidden="true">${escapeHtml(footerLabel)}</span>
-    <p class="kicker">${escapeHtml(eyebrow)}</p>
-    <h2>${escapeHtml(input.title)}</h2>
-    <p class="frontmatter-deck">${escapeHtml(
-      input.corePromise ||
-        input.subtitle ||
-        "Structured for rapid comprehension and immediate real-world execution.",
-    )}</p>
-    <div class="howto-grid">
-      <div class="howto-step">
-        <b>01 · Focus on one shift per chapter.</b>
-        <p>Each chapter isolates a single operating mechanism. Complete the action checklist before moving ahead.</p>
-      </div>
-      <div class="howto-step">
-        <b>02 · Execute the 14-day sprint.</b>
-        <p>Use the printable tracker at the back of this issue to turn frameworks into daily measurable output.</p>
-      </div>
-      <div class="howto-step">
-        <b>03 · Adapt to your operating reality.</b>
-        <p>Customize the templates, visual benchmarks, and cited references to match your own voice and market.</p>
-      </div>
-    </div>
-    <div class="frontmatter-meta">
-      <span>${chapterCount} chapters</span>
-      <span>${totalWords.toLocaleString("en-US")} words</span>
-      ${sourceCount > 0 ? `<span>${sourceCount} verified references</span>` : ""}
-    </div>
-  </section>`;
-}
-
-function renderToc(chapters: RenderChapter[]): string {
-  return `<nav class="toc" id="contents">
-    <header class="toc-header">
-      <p class="kicker">Contents</p>
-      <h2>Issue Index</h2>
-    </header>
-    <ol class="toc-list">
-      ${chapters
-        .map(
-          (chapter) => `<li><a href="#chapter-${chapter.chapterIndex}">
-            <span class="toc-num">${String(chapter.chapterIndex).padStart(2, "0")}</span>
-            <span class="toc-text">
-              <strong>${escapeHtml(chapter.title)}</strong>
-              ${chapter.summary ? `<span class="toc-summary">${escapeHtml(truncate(chapter.summary, 110))}</span>` : ""}
-            </span>
-            <span class="toc-meta">${readingTime(chapter.contentMarkdown)} min</span>
-          </a></li>`,
-        )
-        .join("")}
-      <li><a href="#tracker">
-        <span class="toc-num">14</span>
-        <span class="toc-text"><strong>14-Day Action Tracker</strong><span class="toc-summary">Printable daily execution table with milestones and check-offs.</span></span>
-        <span class="toc-meta">Print</span>
-      </a></li>
-      <li><a href="#sources">
-        <span class="toc-num">§</span>
-        <span class="toc-text"><strong>References &amp; Further Reading</strong><span class="toc-summary">Primary references and reading directory.</span></span>
-        <span class="toc-meta">Back</span>
-      </a></li>
-    </ol>
-  </nav>`;
+  blueprint: PublicationBlueprint,
+): BlueprintFonts {
+  if (input.designSpec) {
+    return {
+      displayFont: input.designSpec.displayFont || blueprint.fonts.displayFont,
+      bodyFont: input.designSpec.bodyFont || blueprint.fonts.bodyFont,
+      displayStack: blueprint.fonts.displayStack,
+      bodyStack: blueprint.fonts.bodyStack,
+      googleFontsUrl: blueprint.fonts.googleFontsUrl,
+    };
+  }
+  if (input.artDirection) {
+    return {
+      displayFont: input.artDirection.displayFont,
+      bodyFont: input.artDirection.bodyFont,
+      displayStack: input.artDirection.displayStack,
+      bodyStack: input.artDirection.bodyStack,
+      googleFontsUrl: input.artDirection.googleFontsUrl,
+    };
+  }
+  return blueprint.fonts;
 }
 
 function renderFeatureBanner(chapter: RenderChapter, extraClass = ""): string {
   const image = sanitizeImageSrc(chapter.featureImageUrl ?? "");
   if (!image) return "";
 
-  const caption = truncate(chapter.featureCaption || chapter.summary || chapter.title, 140);
+  const caption = truncate(
+    publicCopy(chapter.featureCaption || chapter.summary || chapter.title),
+    140,
+  );
   return `<figure class="feature-banner ${extraClass}">
     <img class="feature-image" src="${escapeAttribute(image)}" alt="Editorial artwork for ${escapeAttribute(
       chapter.title,
@@ -247,22 +213,15 @@ function renderInlineVisualFigure(
   chapterIndex: number,
   item: ChapterVisualItem,
   variantIndex: number,
-  archetype: EditorialArchetypeId,
 ): string {
   const image = sanitizeImageSrc(item.dataUrl);
   if (!image) return "";
   const caption = truncate(sanitizeChapterProse(item.caption || ""), 140);
   const label = `Fig ${chapterIndex}.${variantIndex + 1}`;
   const isSplit = variantIndex % 2 === 1;
-  const archetypeClass =
-    archetype === "editorial_monograph"
-      ? "visual-monograph-framed"
-      : archetype === "visual_zine"
-        ? "visual-zine-spotlight"
-        : "";
 
   if (isSplit) {
-    return `<figure class="chapter-inline-visual chapter-inline-split ${archetypeClass}">
+    return `<figure class="chapter-inline-visual chapter-inline-split">
       <div class="inline-split-media">
         <img src="${escapeAttribute(image)}" alt="${escapeAttribute(caption || "Chapter illustration")}" />
       </div>
@@ -273,7 +232,7 @@ function renderInlineVisualFigure(
     </figure>`;
   }
 
-  return `<figure class="chapter-inline-visual chapter-inline-wide ${archetypeClass}">
+  return `<figure class="chapter-inline-visual chapter-inline-wide">
     <div class="inline-wide-media">
       <img src="${escapeAttribute(image)}" alt="${escapeAttribute(caption || "Chapter illustration")}" />
     </div>
@@ -289,16 +248,16 @@ function renderInlineVisualFigure(
 }
 
 /**
- * Weaves autonomous chapter images at their planned `afterHeadingIndex` positions
- * and spreads up to 2 visual blocks between mid-chapter sections instead of dumping everything in one cluster.
+ * Weaves autonomous chapter images at their planned `afterHeadingIndex`
+ * positions and spreads up to 2 visual blocks between mid-chapter sections
+ * instead of dumping everything in one cluster.
  */
 function interleaveChapterBody(
   bodyHtml: string,
   chapterIndex: number,
   visuals: ChapterVisualItem[],
   blocks: VisualBlock[],
-  archetype: EditorialArchetypeId,
-  variantIdx: number,
+  architecture: OpenerArchitecture,
 ): { body: string; trailingBlocksHtml: string } {
   const cleanVisuals = visuals
     .filter((v) => Boolean(sanitizeImageSrc(v.dataUrl)))
@@ -315,7 +274,7 @@ function interleaveChapterBody(
 
   if (parts.length === 0) {
     const inline = cleanVisuals
-      .map((item, idx) => renderInlineVisualFigure(chapterIndex, item, idx, archetype))
+      .map((item, idx) => renderInlineVisualFigure(chapterIndex, item, idx))
       .join("\n");
     return {
       body: `${bodyHtml}\n${inline}`,
@@ -344,7 +303,7 @@ function interleaveChapterBody(
   const usedChunkIndices = new Set<number>();
 
   cleanVisuals.forEach((item, idx) => {
-    const html = renderInlineVisualFigure(chapterIndex, item, idx, archetype);
+    const html = renderInlineVisualFigure(chapterIndex, item, idx);
     if (!html) return;
     let targetChunk = headingInsertAfterChunk.get(item.afterHeadingIndex);
     if (targetChunk === undefined) {
@@ -362,12 +321,12 @@ function interleaveChapterBody(
     insertionsAfterChunk.set(targetChunk, list);
   });
 
-  // For Variant C (typographic opener), wrap the opening lead paragraph in a 2-column editorial spread
-  if (variantIdx === 0 && firstParaChunk >= 0 && parts[firstParaChunk]) {
+  // Statement-ink openers get a two-column magazine lead on their first paragraph.
+  if (architecture === "ink" && firstParaChunk >= 0 && parts[firstParaChunk]) {
     parts[firstParaChunk] = `<div class="chapter-lead-twocol">${parts[firstParaChunk]}</div>`;
   }
 
-  // Spread visual blocks mid-chapter (~50-60% down) for magazine rhythm
+  // Spread visual blocks mid-chapter (~52% down) for magazine rhythm.
   let trailingBlocks = blocks;
   if (blocks.length >= 1 && parts.length >= 4) {
     let midChunk = Math.floor(parts.length * 0.52);
@@ -396,10 +355,84 @@ function interleaveChapterBody(
   };
 }
 
+/** Three closing blocks alternate so no two consecutive chapters close alike. */
+function renderChapterClosure(
+  chapter: RenderChapter,
+  blueprint: PublicationBlueprint,
+  takeaways: string[],
+  checklist: string[],
+): string {
+  const variant = ((chapter.chapterIndex % 3) + 3) % 3;
+
+  if (variant === 1) {
+    return `<div class="closure closure-audit">
+      ${blueprint.callout({
+        kind: "takeaways",
+        kicker: "Key takeaways · quick audit",
+        items: takeaways,
+        chapterIndex: chapter.chapterIndex,
+        chapterTitle: chapter.title,
+      })}
+      <div class="closure-steps">
+        <p class="card-kicker">Action checklist · 5-minute sprint</p>
+        <ol class="closure-sprint">${checklist
+          .slice(0, 3)
+          .map((item) => `<li><span>${escapeHtml(sanitizeChapterProse(item))}</span></li>`)
+          .join("")}</ol>
+        ${
+          checklist.length > 3
+            ? `<p class="closure-more">Remaining ${checklist.length - 3} actions stay on the chapter checklist.</p>`
+            : ""
+        }
+      </div>
+    </div>`;
+  }
+
+  if (variant === 2) {
+    return `<div class="closure closure-rules">
+      ${blueprint.callout({
+        kind: "takeaways",
+        kicker: "Key takeaways · pitfalls to avoid",
+        items: takeaways,
+        chapterIndex: chapter.chapterIndex,
+        chapterTitle: chapter.title,
+      })}
+      ${blueprint.callout({
+        kind: "checklist",
+        kicker: "Action checklist · pro rules",
+        items: checklist,
+        chapterIndex: chapter.chapterIndex,
+        chapterTitle: chapter.title,
+      })}
+      <p class="closure-footnote">Rules before tactics: finish every action before adding a new tool.</p>
+    </div>`;
+  }
+
+  return `<div class="closure closure-standard">
+    ${blueprint.callout({
+      kind: "takeaways",
+      kicker: "Key takeaways",
+      items: takeaways,
+      chapterIndex: chapter.chapterIndex,
+      chapterTitle: chapter.title,
+    })}
+    ${blueprint.callout({
+      kind: "checklist",
+      kicker: "Action checklist",
+      items: checklist,
+      chapterIndex: chapter.chapterIndex,
+      chapterTitle: chapter.title,
+    })}
+  </div>`;
+}
+
 function renderChapter(
   chapter: RenderChapter,
   citationIndexMap: Map<string, number>,
-  archetype: EditorialArchetypeId,
+  blueprint: PublicationBlueprint,
+  totalChapters: number,
+  previousTitle: string,
+  nextTitle: string,
 ): string {
   const takeaways = (chapter.keyTakeaways ?? []).filter(Boolean);
   const checklist = (chapter.actionChecklist ?? []).filter(Boolean);
@@ -416,134 +449,65 @@ function renderChapter(
     : '<p class="chapter-lede">This chapter has not been written yet.</p>';
 
   const visuals = chapter.chapterVisuals ?? [];
-  const hasAutonomousVisuals = visuals.some((item) => Boolean(sanitizeImageSrc(item.dataUrl)));
-
-  // Deterministic 3-way chapter layout rotation across chapters (chapterIndex % 3)
-  const variantIdx = ((chapter.chapterIndex % 3) + 3) % 3;
-  const variantClass =
-    variantIdx === 1
-      ? "chapter-variant-banner"
-      : variantIdx === 2
-        ? "chapter-variant-split"
-        : "chapter-variant-typographic";
+  const architecture = OPENER_ROTATION[chapter.chapterIndex % OPENER_ROTATION.length] ?? "ink";
+  const variantClass = VARIANT_CLASS[architecture];
 
   const { body: chapterBody, trailingBlocksHtml } = interleaveChapterBody(
     rawBody,
     chapter.chapterIndex,
     visuals,
     blocks,
-    archetype,
-    variantIdx,
+    architecture,
   );
 
-  const splitImage = sanitizeImageSrc(
-    chapter.heroImageUrl || chapter.featureImageUrl || visuals[0]?.dataUrl || "",
+  const readMinutes = readingTime(chapter.contentMarkdown);
+  const openerSource = sanitizeImageSrc(chapter.heroImageUrl || chapter.featureImageUrl || "");
+  const openerCaption = truncate(
+    publicCopy(chapter.featureCaption || chapter.summary || chapter.title),
+    120,
   );
-  const chapterNum = String(chapter.chapterIndex).padStart(2, "0");
-  const readMin = readingTime(chapter.contentMarkdown);
 
-  // Build deterministic opener per variant (A: 16:9 banner opener, B: split-screen opener + pull-quote, C: dark/accent typographic opener)
-  let openerHtml = "";
-  if (variantIdx === 1) {
-    // Variant A: Full-bleed 16:9 banner opener
-    openerHtml = `<header class="chapter-opener chapter-opener-banner">
-      <div class="opener-meta">
-        <span>Chapter ${chapterNum}</span>
-        <span>${readMin} min read</span>
-      </div>
-      <p class="chapter-numeral" aria-hidden="true">${chapterNum}</p>
-      <h2 class="chapter-title">${escapeHtml(chapter.title)}</h2>
-      ${chapter.summary ? `<p class="chapter-deck">${escapeHtml(chapter.summary)}</p>` : ""}
-    </header>
-    ${hasAutonomousVisuals ? "" : renderFeatureBanner(chapter, "feature-banner-wide")}`;
-  } else if (variantIdx === 2) {
-    // Variant B: Split-screen opener + oversized magazine pull-quote
-    const pullQuoteSource =
-      takeaways[0] ||
-      chapter.summary ||
-      "Execution compounds when every system is small enough to repeat daily.";
-    const hasExistingQuote = /<blockquote\b/i.test(chapterBody);
-    openerHtml = `<header class="chapter-opener chapter-opener-split ${splitImage ? "has-split-media" : ""}">
-      <div class="opener-split-copy">
-        <div class="opener-meta">
-          <span>Chapter ${chapterNum}</span>
-          <span>${readMin} min read</span>
-        </div>
-        <p class="chapter-numeral" aria-hidden="true">${chapterNum}</p>
-        <h2 class="chapter-title">${escapeHtml(chapter.title)}</h2>
-        ${chapter.summary ? `<p class="chapter-deck">${escapeHtml(chapter.summary)}</p>` : ""}
-      </div>
-      ${
-        splitImage
-          ? `<div class="opener-split-media"><img src="${escapeAttribute(splitImage)}" alt="${escapeAttribute(chapter.title)}" /></div>`
-          : `<div class="opener-split-stat"><span class="split-stat-num">${chapterNum}</span><span class="split-stat-label">Playbook Section</span></div>`
-      }
-    </header>
-    ${
-      !hasExistingQuote
-        ? `<aside class="chapter-pullquote"><blockquote>${escapeHtml(sanitizeChapterProse(pullQuoteSource))}</blockquote></aside>`
-        : ""
-    }`;
-  } else {
-    // Variant C: Bold dark/accent typographic section opener + 2-column intro lead
-    openerHtml = `<header class="chapter-opener chapter-opener-typographic">
-      <div class="opener-meta">
-        <span>Section ${chapterNum}</span>
-        <span>${readMin} min read</span>
-      </div>
-      <div class="opener-typo-row">
-        <p class="chapter-numeral" aria-hidden="true">${chapterNum}</p>
-        <div class="opener-typo-copy">
-          <h2 class="chapter-title">${escapeHtml(chapter.title)}</h2>
-          ${chapter.summary ? `<p class="chapter-deck">${escapeHtml(chapter.summary)}</p>` : ""}
-        </div>
-      </div>
-    </header>
-    ${hasAutonomousVisuals ? "" : renderFeatureBanner(chapter)}`;
-  }
+  const openerHtml = blueprint.chapterOpener({
+    chapterIndex: chapter.chapterIndex,
+    title: chapter.title,
+    deck: truncate(publicCopy(chapter.summary || ""), 190),
+    readMinutes,
+    imageUrl: openerSource,
+    imageCaption: openerCaption,
+    architecture,
+    sectionWord: blueprint.sectionWord,
+    totalChapters,
+    previousTitle,
+    nextTitle,
+  });
 
-  const takeawayHeaderHtml =
-    archetype === "bold_bestseller"
-      ? `<span class="insight-ribbon">Key Insight</span><p class="card-kicker">Key takeaways</p>`
-      : archetype === "modern_playbook"
-        ? `<span class="tactical-badge">Tactical Breakdown</span><p class="card-kicker">Key takeaways</p>`
-        : `<p class="card-kicker">Key takeaways</p>`;
+  const quoteText =
+    takeaways[0] ||
+    sanitizeChapterProse(chapter.summary || "") ||
+    "Execution compounds when every system is small enough to repeat daily.";
+  const wantsQuote =
+    !/<blockquote\b/i.test(chapterBody) &&
+    (architecture === "split" || chapter.chapterIndex % 3 === 2);
 
-  const zineDivider =
-    archetype === "visual_zine"
-      ? `<div class="zine-accent-divider" aria-hidden="true"></div>`
-      : "";
+  const pullQuoteHtml = wantsQuote
+    ? blueprint.pullQuote({
+        text: quoteText,
+        attribution: truncate(chapter.title, 60),
+        chapterIndex: chapter.chapterIndex,
+      })
+    : "";
 
-  return `<section class="chapter chapter-${archetype} ${variantClass}" id="chapter-${chapter.chapterIndex}">
+  const bannerHtml =
+    architecture === "panoramic" ? renderFeatureBanner(chapter, "feature-banner-wide") : "";
+
+  return `<section class="chapter chapter-${blueprint.archetype} blueprint-${blueprint.id} ${variantClass}" id="chapter-${chapter.chapterIndex}">
     ${openerHtml}
-    ${zineDivider}
+    ${pullQuoteHtml}
+    ${architecture === "panoramic" ? "" : bannerHtml}
     <div class="chapter-body">
       ${chapterBody}
     </div>
-    ${
-      hasCallouts
-        ? `<div class="callout-grid">
-            ${
-              takeaways.length > 0
-                ? `<aside class="callout-card takeaways">
-                    ${takeawayHeaderHtml}
-                    <ul>${takeaways.map((item) => `<li>${escapeHtml(sanitizeChapterProse(item))}</li>`).join("")}</ul>
-                  </aside>`
-                : ""
-            }
-            ${
-              checklist.length > 0
-                ? `<aside class="callout-card checklist-card">
-                    <p class="card-kicker">Action checklist</p>
-                    <ul class="checklist">${checklist
-                      .map((item) => `<li><span>${escapeHtml(sanitizeChapterProse(item))}</span></li>`)
-                      .join("")}</ul>
-                  </aside>`
-                : ""
-            }
-          </div>`
-        : ""
-    }
+    ${hasCallouts ? `<div class="callout-grid">${renderChapterClosure(chapter, blueprint, takeaways, checklist)}</div>` : ""}
     ${trailingBlocksHtml}
     ${
       citations.length > 0
@@ -564,82 +528,14 @@ function renderChapter(
   </section>`;
 }
 
-function renderTracker(chapters: RenderChapter[]): string {
-  const milestones = buildTrackerMilestones(chapters);
-  const rows = milestones
-    .map(
-      (item) => `<tr>
-        <td class="tracker-day-cell">Day ${String(item.day).padStart(2, "0")}</td>
-        <td class="tracker-milestone-cell">${escapeHtml(item.milestone)}</td>
-        <td class="tracker-target-cell">${escapeHtml(item.target)}</td>
-        <td class="tracker-done-cell" aria-label="Done checkbox"><span class="day-box" aria-hidden="true"></span></td>
-      </tr>`,
-    )
-    .join("");
-
-  return `<section class="tracker-page" id="tracker">
-    <p class="kicker">Execution Plan</p>
-    <h2>14-Day Action Tracker</h2>
-    <p class="frontmatter-deck">Print this page and work down the table one day at a time. Each milestone maps directly to the systems in this issue.</p>
-    <div class="tracker-grid">
-      <table class="tracker-table">
-        <thead>
-          <tr>
-            <th>Day</th>
-            <th>Focus Milestone</th>
-            <th>Target Metric / Notes</th>
-            <th>Done</th>
-          </tr>
-        </thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>
-  </section>`;
-}
-
-function renderSources(
-  input: RenderEbookInput,
-  sources: { label: string; url: string }[],
-  photoCredits: string[],
-  year: number,
-): string {
-  const colophonBrand = input.authorName?.trim() || input.title;
-  return `<section class="sources-page" id="sources">
-    <p class="kicker">References</p>
-    <h2>References &amp; Further Reading</h2>
-    <p class="frontmatter-deck">Primary articles, community discussions, and market references cited across the chapters of this book.</p>
-    ${
-      sources.length > 0
-        ? `<ol class="source-list sources">${sources
-            .map(
-              (source, index) => `<li>
-                <span class="source-num">[${index + 1}]</span>
-                <div>
-                  <a href="${escapeAttribute(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
-                    source.label,
-                  )}</a>
-                  <span class="source-url">${escapeHtml(source.url)}</span>
-                </div>
-              </li>`,
-            )
-            .join("")}</ol>`
-        : `<p class="frontmatter-deck">No external references were cited in this issue.</p>`
-    }
-    ${
-      photoCredits.length > 0
-        ? `<p class="print-photo-colophon">Photography credits: ${escapeHtml(photoCredits.join(" · "))}</p>`
-        : ""
-    }
-    <p class="print-colophon">${escapeHtml(colophonBrand)} · ${year} Edition</p>
-  </section>`;
-}
-
 export function renderEbookHtml(input: RenderEbookInput): string {
   const currency = detectPreferredCurrency(
     [input.title, input.subtitle, input.niche, input.corePromise].filter(Boolean).join(" "),
   );
+  // Every printed string is unescaped, currency-normalised and stripped of
+  // internal labels and stock-vector credits before it reaches a page.
   const cleanStr = (v?: string | null) =>
-    v ? normalizeBookCurrency(sanitizeChapterProse(v), currency) : v ?? undefined;
+    v ? publicCopy(normalizeBookCurrency(sanitizeChapterProse(v), currency)) : v ?? undefined;
 
   const normalizedInput: RenderEbookInput = {
     ...input,
@@ -658,12 +554,8 @@ export function renderEbookHtml(input: RenderEbookInput): string {
         sanitizeChapterProse(chapter.contentMarkdown ?? ""),
         currency,
       ),
-      keyTakeaways: (chapter.keyTakeaways ?? []).map(
-        (t) => cleanStr(t) || t,
-      ),
-      actionChecklist: (chapter.actionChecklist ?? []).map(
-        (a) => cleanStr(a) || a,
-      ),
+      keyTakeaways: (chapter.keyTakeaways ?? []).map((t) => cleanStr(t) || t),
+      actionChecklist: (chapter.actionChecklist ?? []).map((a) => cleanStr(a) || a),
       featureCaption: cleanStr(chapter.featureCaption) ?? null,
     }));
 
@@ -689,6 +581,43 @@ export function renderEbookHtml(input: RenderEbookInput): string {
   );
   const archetype = resolveEffectiveArchetype(normalizedInput);
   const eyebrow = resolveEyebrow(normalizedInput, archetype);
+  const blueprint = resolveBlueprintFor(normalizedInput, archetype);
+  const fonts = resolveFonts(normalizedInput, blueprint);
+  const palette =
+    input.designSpec?.palette ??
+    input.artDirection?.palette ??
+    paletteFor(input.theme) ??
+    blueprint.palette;
+
+  const coverImage = sanitizeImageSrc(input.coverImageUrl ?? "");
+
+  const book = buildBookModel({
+    title: normalizedInput.title,
+    subtitle: normalizedInput.subtitle,
+    authorName: normalizedInput.authorName,
+    eyebrow,
+    niche: input.niche ?? input.title,
+    targetBuyer: input.targetBuyer ?? "",
+    corePromise: normalizedInput.corePromise ?? "",
+    year,
+    totalWords,
+    coverImageUrl: coverImage,
+    palette: {
+      paper: palette.paper,
+      ink: palette.ink,
+      muted: palette.muted,
+      accent: palette.accent,
+      rule: palette.rule,
+      soft: palette.soft,
+    },
+    fonts,
+    chapters: chapters.map((chapter) => ({
+      chapterIndex: chapter.chapterIndex,
+      title: chapter.title,
+      summary: chapter.summary,
+      readMinutes: readingTime(chapter.contentMarkdown),
+    })),
+  });
 
   const toolbar = input.preview
     ? `<div class="dps-toolbar no-print">
@@ -702,10 +631,28 @@ export function renderEbookHtml(input: RenderEbookInput): string {
       </div>`
     : "";
 
+  /**
+   * Print is only triggered once Google Fonts and every raster image have
+   * finished, so a captured PDF never shows missing type or broken art.
+   */
   const printScript = `<script>
-function dpsPrint(){var run=function(){window.print()};
-if(document.fonts&&document.fonts.ready){document.fonts.ready.then(run).catch(run)}else{run()}}
-${input.autoPrint ? 'window.addEventListener("load",function(){setTimeout(dpsPrint,300)});' : ""}
+function dpsPrint(){
+  var fired=false;
+  var run=function(){ if(fired) return; fired=true; window.print(); };
+  var settle=function(){
+    var images=Array.prototype.slice.call(document.images,0);
+    var pending=images.filter(function(img){return !img.complete}).map(function(img){
+      return new Promise(function(resolve){
+        img.addEventListener("load",resolve,{once:true});
+        img.addEventListener("error",resolve,{once:true});
+      });
+    });
+    var fonts=(document.fonts&&document.fonts.ready)?document.fonts.ready:Promise.resolve();
+    Promise.all([fonts].concat(pending)).then(function(){setTimeout(run,80)},function(){setTimeout(run,80)});
+  };
+  if(document.readyState==="complete"){settle()}else{window.addEventListener("load",settle)}
+}
+${input.autoPrint ? 'window.addEventListener("load",function(){setTimeout(dpsPrint,200)});' : ""}
 </script>`;
 
   const css = magazineCss(
@@ -713,10 +660,27 @@ ${input.autoPrint ? 'window.addEventListener("load",function(){setTimeout(dpsPri
     input.artDirection ?? null,
     archetype,
     input.designSpec ?? null,
+    blueprint,
   );
   const previewPrintCss = input.preview
-    ? `@media print { @page { size: A4; margin: 0; } body.has-toolbar .frontmatter, body.has-toolbar .toc, body.has-toolbar .chapter, body.has-toolbar .tracker-page, body.has-toolbar .sources-page { padding: 18mm 19mm; } }`
+    ? `@media print { body.has-toolbar .frontmatter, body.has-toolbar .toc, body.has-toolbar .chapter, body.has-toolbar .tracker-page, body.has-toolbar .sources-page { padding: 0; } }`
     : "";
+
+  const tracker = blueprint.tracker({
+    days: buildTrackerMilestones(chapters),
+    chapterCount: chapters.length,
+    eyebrow,
+  });
+  const references = blueprint.references({
+    sources: sources.map((source, index) => ({
+      label: source.label,
+      url: source.url,
+      index: index + 1,
+    })),
+    photoCredits,
+    colophon: normalizedInput.authorName?.trim() || normalizedInput.title,
+    year,
+  });
 
   const fullDocument = `<!doctype html>
 <html lang="en">
@@ -726,15 +690,44 @@ ${input.autoPrint ? 'window.addEventListener("load",function(){setTimeout(dpsPri
 <title>${escapeHtml(normalizedInput.title)}</title>
 <style>${css}${previewPrintCss}</style>
 </head>
-<body class="theme-${input.theme} archetype-${archetype}${input.preview ? " has-toolbar" : ""}">
+<body class="theme-${input.theme} archetype-${archetype} blueprint-${blueprint.id}${input.preview ? " has-toolbar" : ""}">
 ${toolbar}
 <main class="book">
-  ${renderCover(normalizedInput, archetype, eyebrow, chapters.length, totalWords, year)}
-  ${renderFrontmatter(normalizedInput, archetype, eyebrow, chapters.length, totalWords, sources.length)}
-  ${renderToc(chapters)}
-  ${chapters.map((chapter) => renderChapter(chapter, citationIndexMap, archetype)).join("\n")}
-  ${renderTracker(chapters)}
-  ${renderSources(normalizedInput, sources, photoCredits, year)}
+  ${
+    input.coverLayout
+      ? renderCoverMarkup({
+          title: normalizedInput.title,
+          subtitle: normalizedInput.subtitle,
+          authorName: normalizedInput.authorName,
+          theme: input.theme,
+          eyebrow,
+          niche: input.niche,
+          imageUrl: coverImage,
+          targetBuyer: input.targetBuyer,
+          corePromise: normalizedInput.corePromise,
+          chapterCount: chapters.length,
+          totalWords,
+          layout: input.coverLayout,
+          year,
+        })
+      : blueprint.cover(book)
+  }
+  ${blueprint.frontMatter(book)}
+  ${blueprint.contents(book)}
+  ${chapters
+    .map((chapter, index) =>
+      renderChapter(
+        chapter,
+        citationIndexMap,
+        blueprint,
+        chapters.length,
+        chapters[index - 1]?.title ?? "",
+        chapters[index + 1]?.title ?? "",
+      ),
+    )
+    .join("\n")}
+  ${tracker}
+  ${references}
 </main>
 ${printScript}
 </body>

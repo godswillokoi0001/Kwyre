@@ -10,6 +10,7 @@ import { isVisualStyleId } from "@/lib/visuals/styles";
 import {
   isDesignStatus,
   isEditorialArchetypeId,
+  isPublicationBlueprintId,
   isThemeId,
 } from "@/lib/types";
 import type { ProjectPatch } from "@/lib/store/types";
@@ -28,6 +29,7 @@ interface PatchBody {
   autoLockDesign?: unknown;
   seed?: unknown;
   excludeArchetype?: unknown;
+  excludeBlueprint?: unknown;
   authorName?: unknown;
   artDirection?: unknown;
   visualStyle?: unknown;
@@ -162,6 +164,9 @@ export async function PATCH(
     const excludeArchetype = isEditorialArchetypeId(body.excludeArchetype)
       ? body.excludeArchetype
       : null;
+    const excludeBlueprint = isPublicationBlueprintId(body.excludeBlueprint)
+      ? body.excludeBlueprint
+      : null;
     const requestedArchetype = isEditorialArchetypeId(body.designArchetype)
       ? body.designArchetype
       : null;
@@ -174,6 +179,7 @@ export async function PATCH(
       seed,
       archetype: requestedArchetype,
       excludeArchetype,
+      excludeBlueprint,
     });
     const art = designSpecToArtDirection(spec, topicText);
     patch.designSpec = spec;

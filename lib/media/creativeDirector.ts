@@ -20,7 +20,7 @@ import type {
   VisualAssetSource,
 } from "@/lib/types";
 import { isEditorialArchetypeId } from "@/lib/types";
-import { selectArchetypeForTopic } from "@/lib/pdf/archetypes";
+import { designSpecToArtDirection, selectArchetypeForTopic } from "@/lib/pdf/archetypes";
 import {
   cleanImagePrompt,
   CLOUDFLARE_FLUX_MODEL,
@@ -87,7 +87,10 @@ function targetBlockCount(density: VisualDensity): number {
 }
 
 function artStylePromptSuffix(art: ArtDirection): string {
+  const bible = (art.visualStyleBible ?? "").trim();
   return [
+    // Every image in the book inherits the one locked visual style bible first.
+    ...(bible ? [`book art bible: ${bible}`] : []),
     `editorial art style for ${art.topic} with palette tones ${art.palette.paper}, ${art.palette.accent}, ${art.palette.ink}`,
     art.note ? `atmosphere: ${art.note}` : "atmosphere: warm magazine editorial",
     "crisp magazine framing, natural lighting, high visual depth",
@@ -347,7 +350,7 @@ export function buildDeterministicChapterPlan(input: {
     if (checklistSteps.length >= 2) {
       const stepBlock = validateVisualBlock({
         kind: "step_flow",
-        title: `${chapter.title}: Action Sequence`,
+        title: cleanImagePrompt(`How ${chapter.title} runs`, 74),
         steps: checklistSteps,
       });
       if (stepBlock) blocks.push(stepBlock);
@@ -357,13 +360,26 @@ export function buildDeterministicChapterPlan(input: {
       const takeaways = chapter.keyTakeaways.slice(0, 3);
       const statBlock = validateVisualBlock({
         kind: "stat_grid",
-        title: "Core Anchors",
+        title: cleanImagePrompt(`Anchors for ${chapter.title}`, 74),
         stats: takeaways.map((item, idx) => ({
           value: `0${idx + 1}`,
           label: cleanImagePrompt(item, 150),
         })),
       });
       if (statBlock) blocks.push(statBlock);
+    }
+
+    // Contextual rotation: quote, script, matrix or pro-rule modules only when
+    // the chapter actually supplies the material for them.
+    if (blocks.length + existingBlocks.length < wantedBlocks) {
+      const quoteSource = (chapter.keyTakeaways ?? [])[0] || chapter.summary;
+      const quoteBlock = validateVisualBlock({
+        kind: "pull_quote",
+        title: cleanImagePrompt(`From ${chapter.title}`, 74),
+        quote: cleanImagePrompt(quoteSource ?? "", 240),
+        attribution: cleanImagePrompt(chapter.title, 60),
+      });
+      if (quoteBlock) blocks.push(quoteBlock);
     }
   }
 
@@ -412,7 +428,7 @@ export async function planChapterVisuals(input: {
     "Use source_intent: 'real_photo' ONLY when concrete real-world photography adds genuine credibility (at most 1 slot).",
     "Every image prompt MUST specify magazine framing, lighting, the book's exact color palette, and ZERO text/letters/watermarks.",
     neededBlocks > 0
-      ? `Also provide ${neededBlocks} factual HTML visual block(s) (kind: stat_grid | comparison_card | step_flow | bar_chart) tied directly to this chapter.`
+      ? `Also provide ${neededBlocks} factual print visual block(s) with kind one of stat_grid | comparison_card | step_flow | bar_chart | pull_quote | script_template | diagnostic_matrix | tactical_callout, chosen contextually and never the same module twice in one chapter.`
       : "Return blocks: [] because the chapter already has enough visual blocks.",
   ].join(" ");
 
@@ -557,7 +573,11 @@ export async function illustrateCover(input: {
     : input.project.designArchetype ??
       input.project.designSpec?.archetype ??
       selectArchetypeForTopic(topicText);
+  // The locked spec wins so cover art inherits the book-wide visual style bible.
   const art =
+    (input.project.designSpec
+      ? designSpecToArtDirection(input.project.designSpec, topicText)
+      : null) ??
     input.project.artDirection ??
     autoArtDirection(input.project.nicheQuery || input.project.selectedTopic || title, 0);
 

@@ -15,11 +15,8 @@ import type {
   EditorialArchetypeId,
   VisualAssetSource,
 } from "@/lib/types";
-import {
-  archetypeMeta,
-  buildDesignSpec,
-  shouldAutoStartDesign,
-} from "@/lib/pdf/archetypes";
+import { buildDesignSpec, shouldAutoStartDesign } from "@/lib/pdf/archetypes";
+import { blueprintById } from "@/lib/pdf/blueprints";
 import { extractVisualBlocks } from "@/lib/pdf/visualBlocks";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
@@ -155,7 +152,8 @@ export function DesignPanel({
     });
 
   const activeArchetype: EditorialArchetypeId = activeSpec.archetype;
-  const meta = archetypeMeta(activeArchetype);
+  // The publication blueprint owns the printed identity of the book.
+  const meta = blueprintById(activeSpec.blueprint);
 
   const allChapterVisuals = chapters.flatMap((chapter) => chapter.chapterVisuals ?? []);
   const inlineImageCount =
@@ -199,6 +197,9 @@ export function DesignPanel({
           mode === "regenerate"
             ? currentProject.designSpec?.archetype ?? currentProject.designArchetype ?? null
             : null;
+        // Regeneration always lands on a different publication blueprint.
+        const excludeBlueprint =
+          mode === "regenerate" ? currentProject.designSpec?.blueprint ?? null : null;
 
         // Step 1: Lock bespoke archetype, topic palette, typography & custom eyebrow
         setProgressLabel(
@@ -213,6 +214,7 @@ export function DesignPanel({
               autoLockDesign: true,
               seed: nextSeed,
               excludeArchetype,
+              excludeBlueprint,
               designStatus: "designing",
             }),
           },
@@ -312,7 +314,9 @@ export function DesignPanel({
 
         if (latestDiag) setProviderDiag(latestDiag);
         setPreviewKey((key) => key + 1);
-        const lockedMeta = archetypeMeta(lockedArchetype);
+        const lockedMeta = blueprintById(
+          lockRes.project.designSpec?.blueprint ?? activeSpec.blueprint,
+        );
         onNotice(
           controller.signal.aborted
             ? "Design run paused. Completed visuals have been saved."
@@ -331,7 +335,7 @@ export function DesignPanel({
         setProgressLabel(null);
       }
     },
-    [activeArchetype, onChapters, onError, onNotice, onProject],
+    [activeArchetype, activeSpec.blueprint, onChapters, onError, onNotice, onProject],
   );
 
   // Zero-click auto-design on entering the Design tab when book isn't designed yet

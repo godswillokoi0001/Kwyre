@@ -18,14 +18,30 @@ export type EditorialArchetypeId =
 
 export type DesignStatus = "idle" | "designing" | "ready" | "error";
 
+/**
+ * Six architecturally distinct publication blueprints. They are creative
+ * direction only: the persisted Supabase columns still store the legacy
+ * `design_archetype` value that each blueprint maps onto.
+ */
+export type PublicationBlueprintId =
+  | "monocle_magazine"
+  | "stripe_monograph"
+  | "atelier_wellness"
+  | "bold_playbook"
+  | "modern_zine"
+  | "executive_dossier";
+
+/** Numbers exactly what enters a rendering pass; every module is not required. */
 export interface DesignSpec {
   archetype: EditorialArchetypeId;
+  blueprint: PublicationBlueprintId;
   eyebrow: string;
   palette: ArtPalette;
   displayFont: string;
   bodyFont: string;
   seed: number;
   note: string;
+  visualStyleBible: string;
 }
 
 export type VisualStyleId = "editorial_illustration" | "editorial_photo" | "minimal_object";
@@ -61,6 +77,10 @@ export interface ArtDirection {
   googleFontsUrl: string;
   seed: number;
   note: string;
+  /** Publication blueprint locked for the whole book, when known. */
+  blueprint?: PublicationBlueprintId | null;
+  /** One cohesive FLUX art direction inherited by every generated image. */
+  visualStyleBible?: string | null;
 }
 
 export interface ArtDirectionInput {
@@ -536,6 +556,22 @@ export const EDITORIAL_ARCHETYPE_IDS: readonly EditorialArchetypeId[] = [
   "bold_bestseller",
   "visual_zine",
 ];
+
+export const PUBLICATION_BLUEPRINT_IDS: readonly PublicationBlueprintId[] = [
+  "monocle_magazine",
+  "stripe_monograph",
+  "atelier_wellness",
+  "bold_playbook",
+  "modern_zine",
+  "executive_dossier",
+];
+
+export function isPublicationBlueprintId(value: unknown): value is PublicationBlueprintId {
+  return (
+    typeof value === "string" &&
+    (PUBLICATION_BLUEPRINT_IDS as readonly string[]).includes(value)
+  );
+}
 
 export function isEditorialArchetypeId(value: unknown): value is EditorialArchetypeId {
   return (

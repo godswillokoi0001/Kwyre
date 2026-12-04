@@ -5,6 +5,7 @@ import type {
   ArtTopic,
   ThemeId,
 } from "@/lib/types";
+import { isPublicationBlueprintId } from "@/lib/types";
 import { paletteFor, type ThemePalette } from "@/lib/themePalettes";
 
 export interface ArtDirectionPreset {
@@ -309,7 +310,33 @@ const GOOGLE_FONT_QUERIES: Record<string, string> = {
   Lora: "Lora:ital,wght@0,400;0,600;1,400",
   "Source Sans 3": "Source+Sans+3:wght@400;600;700",
   "Cormorant Garamond": "Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500",
+  "Libre Caslon Text": "Libre+Caslon+Text:ital,wght@0,400;0,700;1,400",
+  Syne: "Syne:wght@600;700;800",
+  Archivo: "Archivo:wght@400;600;700",
+  "IBM Plex Serif": "IBM+Plex+Serif:ital,wght@0,400;0,600;1,400",
+  "IBM Plex Sans": "IBM+Plex+Sans:wght@400;500;600;700",
 };
+
+const SERIF_DISPLAY_FAMILIES = new Set([
+  "Fraunces",
+  "Playfair Display",
+  "Lora",
+  "Cormorant Garamond",
+  "Libre Caslon Text",
+  "IBM Plex Serif",
+]);
+
+/** Builds a safe font stack, keeping serif display faces serif. */
+export function fontStack(family: string): string {
+  const clean = (family ?? "").trim();
+  if (!clean) return SANS_FALLBACK;
+  return stack(clean, SERIF_DISPLAY_FAMILIES.has(clean));
+}
+
+/** True when the family should fall back to a serif stack. */
+export function isSerifDisplay(family: string): boolean {
+  return SERIF_DISPLAY_FAMILIES.has((family ?? "").trim());
+}
 
 export function googleFontsUrl(displayFont: string, bodyFont: string): string {
   const families = Array.from(new Set([displayFont, bodyFont]))
@@ -404,6 +431,11 @@ export function readArtDirection(value: unknown): ArtDirection | null {
         : googleFontsUrl(entry.displayFont, entry.bodyFont),
     seed: Number.isFinite(Number(record.seed)) ? Math.max(0, Math.floor(Number(record.seed))) : 0,
     note: typeof record.note === "string" ? record.note : entry.blurb,
+    blueprint: isPublicationBlueprintId(record.blueprint) ? record.blueprint : null,
+    visualStyleBible:
+      typeof record.visualStyleBible === "string" && record.visualStyleBible.trim()
+        ? record.visualStyleBible.trim()
+        : null,
   };
 }
 

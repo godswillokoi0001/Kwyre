@@ -5,14 +5,18 @@ import type {
   EbookChapter,
   EbookProject,
   EditorialArchetypeId,
+  PublicationBlueprintId,
   ThemeId,
 } from "@/lib/types";
-import { isEditorialArchetypeId } from "@/lib/types";
+import { isEditorialArchetypeId, isPublicationBlueprintId } from "@/lib/types";
 import {
   accessiblePalette,
   autoArtDirection,
+  fontStack,
   googleFontsUrl,
 } from "./artDirection";
+import { blueprintById, blueprintForArchetype } from "./blueprints";
+import { buildVisualStyleBible, directBook, tunePalette } from "./bookDirector";
 
 export interface EditorialArchetypeMeta {
   id: EditorialArchetypeId;
@@ -282,6 +286,11 @@ export function generateTopicEyebrow(input: {
   return ARCHETYPE_FALLBACK_EYEBROW[input.archetype ?? "modern_playbook"];
 }
 
+/**
+ * Locks one of the six publication blueprints for a book. An explicit
+ * archetype keeps its matching blueprint family; otherwise the director picks
+ * the highest-fit blueprint and its custom WCAG-checked palette.
+ */
 export function buildDesignSpec(input: {
   topicText: string;
   title?: string | null;
@@ -290,61 +299,88 @@ export function buildDesignSpec(input: {
   seed?: number;
   archetype?: EditorialArchetypeId | null;
   excludeArchetype?: EditorialArchetypeId | null;
+  excludeBlueprint?: PublicationBlueprintId | null;
 }): DesignSpec {
   const safeSeed = Math.max(0, Math.floor(input.seed ?? 0));
-  const archetype =
-    input.archetype && isEditorialArchetypeId(input.archetype)
-      ? input.archetype
-      : selectArchetypeForTopic(input.topicText, safeSeed, input.excludeArchetype);
+  const requestedArchetype =
+    input.archetype && isEditorialArchetypeId(input.archetype) ? input.archetype : null;
 
-  const meta = archetypeMeta(archetype);
-  const topicArt = autoArtDirection(input.topicText, safeSeed);
-  // Blend archetype's signature editorial palette on initial match or rotate topic palette on regenerate
-  const palette =
-    safeSeed === 0
-      ? meta.palette
-      : accessiblePalette({
-          ...meta.palette,
-          accent: topicArt.palette.accent,
-        });
+  if (requestedArchetype) {
+    const blueprint = blueprintForArchetype(requestedArchetype);
+    const palette = tunePalette(blueprint.palette, safeSeed);
+    return {
+      archetype: requestedArchetype,
+      blueprint: blueprint.id,
+      eyebrow: generateTopicEyebrow({
+        title: input.title,
+        subtitle: input.subtitle,
+        niche: input.niche,
+        topic: input.topicText,
+        archetype: requestedArchetype,
+      }),
+      palette,
+      displayFont: blueprint.fonts.displayFont,
+      bodyFont: blueprint.fonts.bodyFont,
+      seed: safeSeed,
+      note: `${blueprint.label} · WCAG AA palette`,
+      visualStyleBible: buildVisualStyleBible({
+        blueprint: blueprint.id,
+        palette,
+        niche: input.niche ?? input.topicText,
+        seed: safeSeed,
+      }),
+    };
+  }
 
-  const eyebrow = generateTopicEyebrow({
+  const excludeBlueprint =
+    (isPublicationBlueprintId(input.excludeBlueprint) ? input.excludeBlueprint : null) ??
+    (input.excludeArchetype && isEditorialArchetypeId(input.excludeArchetype)
+      ? blueprintForArchetype(input.excludeArchetype).id
+      : null);
+
+  const direction = directBook({
+    topicText: input.topicText,
     title: input.title,
     subtitle: input.subtitle,
     niche: input.niche,
-    topic: input.topicText,
-    archetype,
+    seed: safeSeed,
+    excludeBlueprint,
   });
+  const blueprint = blueprintById(direction.blueprint);
 
   return {
-    archetype,
-    eyebrow,
-    palette,
-    displayFont: meta.displayFont,
-    bodyFont: meta.bodyFont,
+    archetype: blueprint.archetype,
+    blueprint: direction.blueprint,
+    eyebrow: direction.eyebrow,
+    palette: direction.palette,
+    displayFont: direction.displayFont,
+    bodyFont: direction.bodyFont,
     seed: safeSeed,
-    note: `${meta.label} · Auto-Matched Palette`,
+    note: direction.note,
+    visualStyleBible: direction.visualStyleBible,
   };
 }
 
 export function designSpecToArtDirection(spec: DesignSpec, topicText: string): ArtDirection {
-  const meta = archetypeMeta(spec.archetype);
+  const blueprint = blueprintById(spec.blueprint);
   const topicArt = autoArtDirection(topicText, spec.seed);
   return {
     mode: "auto",
     presetId: topicArt.presetId,
     topic: topicArt.topic,
     palette: accessiblePalette(spec.palette),
-    displayFont: spec.displayFont || meta.displayFont,
-    bodyFont: spec.bodyFont || meta.bodyFont,
-    displayStack: stack(spec.displayFont || meta.displayFont, meta.displaySerif),
-    bodyStack: stack(spec.bodyFont || meta.bodyFont, false),
+    displayFont: spec.displayFont || blueprint.fonts.displayFont,
+    bodyFont: spec.bodyFont || blueprint.fonts.bodyFont,
+    displayStack: fontStack(spec.displayFont || blueprint.fonts.displayFont),
+    bodyStack: fontStack(spec.bodyFont || blueprint.fonts.bodyFont),
     googleFontsUrl: googleFontsUrl(
-      spec.displayFont || meta.displayFont,
-      spec.bodyFont || meta.bodyFont,
+      spec.displayFont || blueprint.fonts.displayFont,
+      spec.bodyFont || blueprint.fonts.bodyFont,
     ),
     seed: spec.seed,
     note: spec.note,
+    blueprint: spec.blueprint,
+    visualStyleBible: spec.visualStyleBible,
   };
 }
 
@@ -369,8 +405,18 @@ export function readDesignSpec(value: unknown): DesignSpec | null {
       ? record.eyebrow.trim().slice(0, 48)
       : ARCHETYPE_FALLBACK_EYEBROW[record.archetype];
 
+  const seed = Number.isFinite(Number(record.seed)) ? Math.max(0, Math.floor(Number(record.seed))) : 0;
+  const blueprint = isPublicationBlueprintId(record.blueprint)
+    ? record.blueprint
+    : blueprintForArchetype(record.archetype).id;
+  const visualStyleBible =
+    typeof record.visualStyleBible === "string" && record.visualStyleBible.trim()
+      ? record.visualStyleBible.trim()
+      : buildVisualStyleBible({ blueprint, palette, niche: "", seed });
+
   return {
     archetype: record.archetype,
+    blueprint,
     eyebrow,
     palette,
     displayFont:
@@ -381,11 +427,12 @@ export function readDesignSpec(value: unknown): DesignSpec | null {
       typeof record.bodyFont === "string" && record.bodyFont.trim()
         ? record.bodyFont.trim()
         : meta.bodyFont,
-    seed: Number.isFinite(Number(record.seed)) ? Math.max(0, Math.floor(Number(record.seed))) : 0,
+    seed,
     note:
       typeof record.note === "string" && record.note.trim()
         ? record.note.trim()
         : `${meta.label} · Auto-Matched Palette`,
+    visualStyleBible,
   };
 }
 

@@ -67,10 +67,11 @@ export function buildProjectHtml(
           archetype: effectiveArchetype,
         });
 
-  const artDirection =
-    project.artDirection ??
-    designSpecToArtDirection(designSpec, topicText) ??
-    autoArtDirection(topicText);
+  // The locked design spec owns palette, fonts and the visual style bible, so the
+  // rendered book and every generated image stay on one direction.
+  const artDirection = project.designSpec
+    ? designSpecToArtDirection(designSpec, topicText)
+    : project.artDirection ?? autoArtDirection(topicText);
 
   return renderEbookHtml({
     title,

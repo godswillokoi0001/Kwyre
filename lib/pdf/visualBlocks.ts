@@ -5,6 +5,8 @@
  * or "kind" keys never leak into the PDF.
  */
 
+import { sanitizeChapterProse } from "@/lib/ebooks/sanitizeChapter";
+
 export interface BarChartBlock {
   kind: "bar_chart";
   title: string;
@@ -31,11 +33,60 @@ export interface StepFlowBlock {
   steps: { label: string; detail?: string }[];
 }
 
+/** Oversized editorial pull-quote extracted from the chapter's sharpest line. */
+export interface PullQuoteBlock {
+  kind: "pull_quote";
+  title: string;
+  quote: string;
+  attribution: string;
+}
+
+/** Styled copy-paste email, prompt or SOP card with a clean header tab. */
+export interface ScriptTemplateBlock {
+  kind: "script_template";
+  title: string;
+  header: string;
+  lines: string[];
+}
+
+/** Multi-column decision or diagnostic comparison table. */
+export interface DiagnosticMatrixBlock {
+  kind: "diagnostic_matrix";
+  title: string;
+  columns: string[];
+  rows: string[][];
+}
+
+/** High-contrast "Common Trap" / "Pro Rule" inset box. */
+export interface TacticalCalloutBlock {
+  kind: "tactical_callout";
+  title: string;
+  label: string;
+  body: string;
+  points: string[];
+}
+
 export type VisualBlock =
   | BarChartBlock
   | StatGridBlock
   | ComparisonCardBlock
-  | StepFlowBlock;
+  | StepFlowBlock
+  | PullQuoteBlock
+  | ScriptTemplateBlock
+  | DiagnosticMatrixBlock
+  | TacticalCalloutBlock;
+
+/** The eight handcrafted print modules a chapter can carry. */
+export const VISUAL_BLOCK_KINDS: VisualBlock["kind"][] = [
+  "pull_quote",
+  "stat_grid",
+  "comparison_card",
+  "step_flow",
+  "bar_chart",
+  "script_template",
+  "diagnostic_matrix",
+  "tactical_callout",
+];
 
 export const MAX_VISUAL_BLOCKS_PER_CHAPTER = 2;
 
@@ -82,9 +133,23 @@ function normalizeKind(raw: unknown): string {
   if (typeof raw !== "string") return "";
   const k = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
   if (k === "comparison" || k === "compare" || k === "before_after") return "comparison_card";
-  if (k === "stats" || k === "kpi_grid" || k === "metrics") return "stat_grid";
+  if (k === "stats" || k === "kpi_grid" || k === "metrics" || k === "stat_strip") {
+    return "stat_grid";
+  }
   if (k === "bar" || k === "bars" || k === "chart") return "bar_chart";
-  if (k === "steps" || k === "flow" || k === "process") return "step_flow";
+  if (k === "steps" || k === "flow" || k === "process" || k === "roadmap") {
+    return "step_flow";
+  }
+  if (k === "quote" || k === "pull_quote_feature" || k === "pullquote") return "pull_quote";
+  if (k === "script" || k === "template" || k === "email_template" || k === "sop") {
+    return "script_template";
+  }
+  if (k === "matrix" || k === "decision_table" || k === "diagnostic" || k === "table") {
+    return "diagnostic_matrix";
+  }
+  if (k === "callout" || k === "pro_rule" || k === "common_trap" || k === "inset") {
+    return "tactical_callout";
+  }
   return k;
 }
 
@@ -225,6 +290,71 @@ export function validateVisualBlock(raw: unknown): VisualBlock | null {
       }
     }
     return null;
+  }
+
+  if (kind === "pull_quote") {
+    const quote = clean(current.quote ?? current.text ?? record.quote ?? record.text, 320);
+    if (quote.length < 24) return null;
+    return {
+      kind: "pull_quote",
+      title,
+      quote,
+      attribution: clean(
+        current.attribution ?? current.source ?? record.attribution ?? record.source,
+        60,
+      ),
+    };
+  }
+
+  if (kind === "script_template") {
+    const rows = list(current.lines ?? current.body ?? record.lines ?? record.body, 2, 8);
+    if (!rows) return null;
+    const lines = rows.map((row) => clean(row, 320)).filter(Boolean);
+    if (lines.length < 2) return null;
+    return {
+      kind: "script_template",
+      title,
+      header: clean(current.header ?? current.label ?? record.header, 48) || "Copy-ready template",
+      lines,
+    };
+  }
+
+  if (kind === "diagnostic_matrix") {
+    const columnValues = list(
+      current.columns ?? current.headers ?? record.columns ?? record.headers,
+      2,
+      4,
+    );
+    const rowValues = list(current.rows ?? record.rows, 2, 6);
+    if (!columnValues || !rowValues) return null;
+    const columns = columnValues.map((column) => clean(column, 40)).filter(Boolean);
+    if (columns.length < 2) return null;
+    const rows: string[][] = [];
+    for (const row of rowValues) {
+      if (!Array.isArray(row)) return null;
+      const cells = row.map((cell) => clean(cell, 110));
+      const padded = Array.from({ length: columns.length }, (_, idx) => cells[idx] ?? "");
+      if (padded.every((cell) => !cell)) return null;
+      rows.push(padded);
+    }
+    if (rows.length < 2) return null;
+    return { kind: "diagnostic_matrix", title, columns, rows };
+  }
+
+  if (kind === "tactical_callout") {
+    const body = clean(current.body ?? current.text ?? record.body ?? record.text, 320);
+    const points = list(current.points ?? current.items ?? record.points, 0, 4)?.map((point) =>
+      clean(point, 130),
+    );
+    const cleanedPoints = (points ?? []).filter(Boolean);
+    if (!body && cleanedPoints.length === 0) return null;
+    return {
+      kind: "tactical_callout",
+      title,
+      label: clean(current.label ?? current.kicker ?? record.label, 32) || "Pro rule",
+      body,
+      points: cleanedPoints,
+    };
   }
 
   if (kind === "step_flow") {
@@ -418,12 +548,16 @@ export function extractVisualBlocks(markdown: string): {
   }
 
   // 3. Final safety sweep: remove any leftover orphan `visual` marker or raw visual JSON line.
-  const cleaned = stripInlineSvg(unfenced.text)
-    .replace(/^[ \t]*visual[ \t]*$/gim, "")
-    .replace(/^[ \t]*\{[^\n]*"(?:kind|type)"\s*:[^\n]*$/gim, "")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  // Prose leaving this function is already print-clean: escaped dollars,
+  // stray LaTeX and empty citation shells never reach a page.
+  const cleaned = sanitizeChapterProse(
+    stripInlineSvg(unfenced.text)
+      .replace(/^[ \t]*visual[ \t]*$/gim, "")
+      .replace(/^[ \t]*\{[^\n]*"(?:kind|type)"\s*:[^\n]*$/gim, "")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim(),
+  );
   return { markdown: cleaned, blocks };
 }
 
@@ -494,15 +628,68 @@ function stepFlow(block: StepFlowBlock): string {
     .join("")}</ol>`;
 }
 
+function pullQuoteFeature(block: PullQuoteBlock): string {
+  return `<div class="vb-body vb-quote">
+    <blockquote>${escape(block.quote)}</blockquote>
+    ${block.attribution ? `<p class="vb-quote-mark">${escape(block.attribution)}</p>` : ""}
+  </div>`;
+}
+
+function scriptTemplate(block: ScriptTemplateBlock): string {
+  return `<div class="vb-body vb-script">
+    <p class="vb-script-tab">${escape(block.header)}</p>
+    <div class="vb-script-well">${block.lines
+      .map((line) => `<p>${escape(line)}</p>`)
+      .join("")}</div>
+  </div>`;
+}
+
+function diagnosticMatrix(block: DiagnosticMatrixBlock): string {
+  return `<div class="vb-body vb-matrix">
+    <table>
+      <thead><tr>${block.columns
+        .map((column) => `<th>${escape(column)}</th>`)
+        .join("")}</tr></thead>
+      <tbody>${block.rows
+        .map(
+          (row) =>
+            `<tr>${row
+              .map((cell, index) =>
+                index === 0 ? `<th scope="row">${escape(cell)}</th>` : `<td>${escape(cell)}</td>`,
+              )
+              .join("")}</tr>`,
+        )
+        .join("")}</tbody>
+    </table>
+  </div>`;
+}
+
+function tacticalCallout(block: TacticalCalloutBlock): string {
+  return `<div class="vb-body vb-callout">
+    <p class="vb-callout-label">${escape(block.label)}</p>
+    ${block.body ? `<p class="vb-callout-copy">${escape(block.body)}</p>` : ""}
+    ${
+      block.points.length > 0
+        ? `<ul>${block.points.map((point) => `<li>${escape(point)}</li>`).join("")}</ul>`
+        : ""
+    }
+  </div>`;
+}
+
+const BLOCK_RENDERERS: Record<VisualBlock["kind"], (block: VisualBlock) => string> = {
+  bar_chart: (block) => barChart(block as BarChartBlock),
+  stat_grid: (block) => statGrid(block as StatGridBlock),
+  comparison_card: (block) => comparisonCard(block as ComparisonCardBlock),
+  step_flow: (block) => stepFlow(block as StepFlowBlock),
+  pull_quote: (block) => pullQuoteFeature(block as PullQuoteBlock),
+  script_template: (block) => scriptTemplate(block as ScriptTemplateBlock),
+  diagnostic_matrix: (block) => diagnosticMatrix(block as DiagnosticMatrixBlock),
+  tactical_callout: (block) => tacticalCallout(block as TacticalCalloutBlock),
+};
+
 export function renderVisualBlock(block: VisualBlock): string {
-  const body =
-    block.kind === "bar_chart"
-      ? barChart(block)
-      : block.kind === "stat_grid"
-        ? statGrid(block)
-        : block.kind === "comparison_card"
-          ? comparisonCard(block)
-          : stepFlow(block);
+  const render = BLOCK_RENDERERS[block.kind];
+  const body = render ? render(block) : "";
   return `<figure class="vb vb-${block.kind}">
     <figcaption class="vb-title">${escape(block.title)}</figcaption>
     ${body}
