@@ -7,7 +7,7 @@ import { notifyToast } from "@/lib/ui/toast";
 import { projectStep, projectTitle } from "@/lib/ui/projectProgress";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { InlineEdit } from "@/components/ui/InlineEdit";
-import { MoreMenu } from "@/components/ui/MoreMenu";
+import { ActionMenu } from "@/components/ui/ActionMenu";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusBadge } from "./StatusBadge";
 
@@ -29,7 +29,7 @@ function CoverPreview({ project, title }: { project: EbookProject; title: string
       ) : (
         <div className="flex h-full w-full flex-col justify-between p-1.5">
           <span aria-hidden="true" className="h-0.5 w-4 rounded bg-accent" />
-          <span className="line-clamp-4 font-serif text-[8px] font-semibold leading-[1.15] text-ink">
+          <span className="overflow-hidden line-clamp-4 break-words font-serif text-[8px] font-semibold leading-[1.15] text-ink">
             {title}
           </span>
           <span aria-hidden="true" className="text-[6px] uppercase tracking-[0.1em] text-muted">
@@ -147,7 +147,7 @@ export function DashboardEbooksWorkspace({
           </Link>
         }
         more={
-          <MoreMenu
+          <ActionMenu
             items={[
               { label: "Open library", href: "/ebooks" },
               { label: "Open Whop store", href: "/store" },
@@ -219,8 +219,11 @@ export function DashboardEbooksWorkspace({
               const listed = listings.some((item) => item.projectId === project.id);
               const progress = projectStep(project, listed);
               return (
-                <article key={project.id} className="card flex min-w-0 flex-col gap-3 p-4 sm:p-5">
-                  <div className="flex min-w-0 items-start gap-3">
+                <article
+                  key={project.id}
+                  className="card flex min-w-0 max-w-full flex-col gap-3 overflow-hidden p-4 sm:p-5"
+                >
+                  <div className="flex min-w-0 items-start justify-between gap-3">
                     <CoverPreview project={project} title={title} />
                     <div className="min-w-0 flex-1">
                       <InlineEdit
@@ -236,38 +239,40 @@ export function DashboardEbooksWorkspace({
                         </span>
                       </div>
                     </div>
-                    <MoreMenu
-                      items={[
-                        { label: "Duplicate", onSelect: () => void duplicateProject(project) },
-                        {
-                          label: "Copy title",
-                          onSelect: () => {
-                            void navigator.clipboard
-                              ?.writeText(title)
-                              .then(() => notifyToast("Title copied."))
-                              .catch(() => notifyToast("Could not copy the title.", "error"));
+                    <div className="shrink-0">
+                      <ActionMenu
+                        items={[
+                          { label: "Duplicate", onSelect: () => void duplicateProject(project) },
+                          {
+                            label: "Copy title",
+                            onSelect: () => {
+                              void navigator.clipboard
+                                ?.writeText(title)
+                                .then(() => notifyToast("Title copied."))
+                                .catch(() => notifyToast("Could not copy the title.", "error"));
+                            },
                           },
-                        },
-                        {
-                          label: "Copy studio link",
-                          onSelect: () => {
-                            const url = `${window.location.origin}/ebooks/${project.id}`;
-                            void navigator.clipboard
-                              ?.writeText(url)
-                              .then(() => notifyToast("Studio link copied."))
-                              .catch(() => notifyToast("Could not copy the link.", "error"));
+                          {
+                            label: "Copy studio link",
+                            onSelect: () => {
+                              const url = `${window.location.origin}/ebooks/${project.id}`;
+                              void navigator.clipboard
+                                ?.writeText(url)
+                                .then(() => notifyToast("Studio link copied."))
+                                .catch(() => notifyToast("Could not copy the link.", "error"));
+                            },
                           },
-                        },
-                        {
-                          label: "Delete",
-                          tone: "danger",
-                          onSelect: () => {
-                            setError(null);
-                            setDeleteTarget({ id: project.id, title });
+                          {
+                            label: "Delete",
+                            tone: "danger",
+                            onSelect: () => {
+                              setError(null);
+                              setDeleteTarget({ id: project.id, title });
+                            },
                           },
-                        },
-                      ]}
-                    />
+                        ]}
+                      />
+                    </div>
                   </div>
 
                   <p className="line-clamp-2 min-w-0 text-sm leading-6 text-muted">
@@ -276,8 +281,8 @@ export function DashboardEbooksWorkspace({
                       "Research not started yet."}
                   </p>
 
-                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <span className="text-[11px] tabular-nums text-muted">
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <span className="min-w-0 text-[11px] leading-5 tabular-nums text-muted">
                       {project.wordCount.toLocaleString("en-US")} words · Updated{" "}
                       {formatDate(project.updatedAt)}
                     </span>

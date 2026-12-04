@@ -96,15 +96,17 @@ export function InlineEdit({
       }}
       title={`Rename ${label}`}
       className={cn(
-        "group inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-md text-left transition-colors hover:text-accent",
+        "group flex min-h-11 min-w-0 items-start gap-1.5 rounded-md text-left transition-colors hover:text-accent",
         className,
       )}
     >
-      <span className="min-w-0 truncate">{value.trim() || placeholder}</span>
+      <span className="min-w-0 line-clamp-2 break-words text-left">
+        {value.trim() || placeholder}
+      </span>
       <svg
         viewBox="0 0 20 20"
         aria-hidden="true"
-        className="h-3.5 w-3.5 shrink-0 text-muted opacity-0 transition-opacity group-hover:opacity-100"
+        className="mt-1 h-3.5 w-3.5 shrink-0 text-muted opacity-0 transition-opacity group-hover:opacity-100"
         fill="none"
         stroke="currentColor"
         strokeWidth="1.6"

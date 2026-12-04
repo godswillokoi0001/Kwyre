@@ -21,7 +21,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { AdaptiveSheet } from "@/components/ui/AdaptiveSheet";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { InlineEdit } from "@/components/ui/InlineEdit";
-import { MoreMenu } from "@/components/ui/MoreMenu";
+import { ActionMenu } from "@/components/ui/ActionMenu";
 import { StepTabs, type StepTab } from "@/components/ui/StepTabs";
 import { notifyToast } from "@/lib/ui/toast";
 import { ResearchPanel } from "./ResearchPanel";
@@ -436,8 +436,7 @@ export function EbookStudio({
               Export PDF
             </button>
           )}
-          <MoreMenu
-            className="w-full sm:w-auto"
+          <ActionMenu
             items={[
               { label: "Edit book details", onSelect: openDetails },
               {

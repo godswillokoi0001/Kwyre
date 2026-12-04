@@ -81,7 +81,10 @@ export function SideHustlesWorkspace({
           const copy = COPY[entry.id];
           const count = projects.filter((project) => project.moduleType === entry.id).length;
           return (
-            <article key={entry.id} className="card flex flex-col gap-3 p-4 sm:p-5">
+            <article
+              key={entry.id}
+              className="card flex min-w-0 max-w-full flex-col gap-3 overflow-hidden p-4 sm:p-5"
+            >
               <div className="flex items-center justify-between gap-2">
                 <span className="badge-accent">{copy.kicker}</span>
                 <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
@@ -89,7 +92,9 @@ export function SideHustlesWorkspace({
                 </span>
               </div>
               <div>
-                <h2 className="font-serif text-lg leading-snug">{entry.label}</h2>
+                <h2 className="line-clamp-2 break-words font-serif text-lg leading-snug">
+                  {entry.label}
+                </h2>
                 <p className="mt-2 text-xs leading-5 text-muted">{copy.body}</p>
               </div>
               <ul className="grid gap-1 text-[11px] leading-5 text-muted">
@@ -129,7 +134,10 @@ export function SideHustlesWorkspace({
               );
               const whop = project.output?.whop as { status?: string; storeUrl?: string } | undefined;
               return (
-                <article key={project.id} className="card flex flex-col gap-2 p-4">
+                <article
+                  key={project.id}
+                  className="card flex min-w-0 max-w-full flex-col gap-2 overflow-hidden p-4"
+                >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-accent">

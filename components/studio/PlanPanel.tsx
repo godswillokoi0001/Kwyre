@@ -7,7 +7,7 @@ import { ChapterBadge } from "@/components/StatusBadge";
 import { LiveActionLoader } from "@/components/LiveActionLoader";
 import type { ProgressStage } from "@/lib/ui/useDynamicProgress";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { MoreMenu } from "@/components/ui/MoreMenu";
+import { ActionMenu } from "@/components/ui/ActionMenu";
 import { notifyToast } from "@/lib/ui/toast";
 import { apiJson, EmptyPanel, PanelHeading } from "./shared";
 import { ChapterEditor } from "./ChapterEditor";
@@ -564,13 +564,15 @@ export function PlanPanel({
               const isWriting = writingIndex === chapter.chapterIndex;
               const words = countWords(chapter.contentMarkdown);
               return (
-                <article key={chapter.id} className="card p-4 sm:p-5">
+                <article key={chapter.id} className="card min-w-0 max-w-full overflow-hidden p-4 sm:p-5">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
                         Chapter {String(chapter.chapterIndex).padStart(2, "0")}
                       </p>
-                      <h3 className="mt-1 font-serif text-lg leading-snug">{chapter.title}</h3>
+                      <h3 className="mt-1 line-clamp-2 break-words font-serif text-lg leading-snug">
+                        {chapter.title}
+                      </h3>
                     </div>
                     <ChapterBadge status={chapter.status} />
                   </div>
@@ -600,7 +602,7 @@ export function PlanPanel({
                           : "Write chapter"}
                     </button>
                     <span className="text-xs text-muted">{words.toLocaleString("en-US")} words</span>
-                    <MoreMenu
+                    <ActionMenu
                       items={[
                         {
                           label: "Move up",

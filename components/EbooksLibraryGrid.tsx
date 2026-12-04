@@ -10,7 +10,7 @@ import { usePersistedViewState } from "@/lib/ui/usePersistedViewState";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { HorizontalChipTabs } from "@/components/ui/HorizontalChipTabs";
 import { InlineEdit } from "@/components/ui/InlineEdit";
-import { MoreMenu } from "@/components/ui/MoreMenu";
+import { ActionMenu } from "@/components/ui/ActionMenu";
 import { StatusBadge } from "./StatusBadge";
 
 type FilterId = "all" | "in_progress" | "designed" | "published";
@@ -153,13 +153,13 @@ export function EbooksLibraryGrid({
             placeholder="Search titles, angles, promises, authors"
           />
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex w-full flex-col gap-1 sm:w-auto sm:flex-row sm:items-center sm:gap-2">
           <label htmlFor="library-sort" className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
             Sort
           </label>
           <select
             id="library-sort"
-            className="input h-11 w-auto min-w-0"
+            className="input h-11 w-full max-w-full min-w-0 sm:w-auto"
             value={view.sort}
             onChange={(event) =>
               setView((previous) => ({ ...previous, sort: event.target.value as SortId }))
@@ -205,8 +205,11 @@ export function EbooksLibraryGrid({
             const title = projectTitle(project);
                           const progress = projectStep(project, published.has(project.id));
             return (
-              <article key={project.id} className="card flex min-w-0 flex-col gap-2.5 p-4 sm:p-5">
-                <div className="flex min-w-0 items-start gap-2">
+              <article
+                key={project.id}
+                className="card flex min-w-0 max-w-full flex-col gap-2.5 overflow-hidden p-4 sm:p-5"
+              >
+                <div className="flex min-w-0 items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <InlineEdit
                       value={title}
@@ -222,20 +225,22 @@ export function EbooksLibraryGrid({
                       ) : null}
                     </div>
                   </div>
-                  <MoreMenu
-                    items={[
-                      { label: "Open studio", href: `/ebooks/${project.id}` },
-                      { label: "Duplicate", onSelect: () => void duplicateProject(project) },
-                      {
-                        label: "Delete",
-                        tone: "danger",
-                        onSelect: () => {
-                          setError(null);
-                          setDeleteTarget({ id: project.id, title });
+                  <div className="shrink-0">
+                    <ActionMenu
+                      items={[
+                        { label: "Open studio", href: `/ebooks/${project.id}` },
+                        { label: "Duplicate", onSelect: () => void duplicateProject(project) },
+                        {
+                          label: "Delete",
+                          tone: "danger",
+                          onSelect: () => {
+                            setError(null);
+                            setDeleteTarget({ id: project.id, title });
+                          },
                         },
-                      },
-                    ]}
-                  />
+                      ]}
+                    />
+                  </div>
                 </div>
 
                 <p className="line-clamp-2 min-w-0 text-sm leading-6 text-muted">
@@ -244,8 +249,8 @@ export function EbooksLibraryGrid({
                     "Research not started yet."}
                 </p>
 
-                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <span className={cn("text-[11px] text-muted")}>
+                <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <span className={cn("min-w-0 text-[11px] leading-5 text-muted")}>
                     Step {progress.step}/7 · {progress.label} · {formatDate(project.updatedAt)}
                   </span>
                   <Link href={`/ebooks/${project.id}`} className="btn-secondary btn-sm shrink-0">

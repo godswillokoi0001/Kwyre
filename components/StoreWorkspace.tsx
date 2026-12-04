@@ -249,9 +249,9 @@ export function StoreWorkspace({ initialListings }: { initialListings: WhopListi
           mobile={
             <div className="divide-y divide-[#ECEAE4] overflow-hidden rounded-2xl border border-line bg-white">
               {visible.map((listing) => (
-                <article key={listing.id} className="min-w-0 p-4">
+                <article key={listing.id} className="min-w-0 max-w-full overflow-hidden p-4">
                   <div className="flex items-start justify-between gap-2">
-                    <h2 className="min-w-0 break-words font-serif text-base leading-snug">
+                    <h2 className="min-w-0 flex-1 line-clamp-2 break-words font-serif text-base leading-snug">
                       {listing.title}
                     </h2>
                     <span className={cn(statusClass(listing), "shrink-0 whitespace-nowrap")}>

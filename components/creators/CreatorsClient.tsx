@@ -7,7 +7,7 @@ import { CopyButton } from "@/components/studio/shared";
 import { AdaptiveSheet } from "@/components/ui/AdaptiveSheet";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { HorizontalChipTabs } from "@/components/ui/HorizontalChipTabs";
-import { MoreMenu } from "@/components/ui/MoreMenu";
+import { ActionMenu } from "@/components/ui/ActionMenu";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { gmailComposeUrl, mailtoUrl } from "@/lib/creators/links";
 import { platformLabel } from "@/lib/creators/url";
@@ -441,7 +441,7 @@ export function CreatorsClient({
           </button>
         }
         more={
-          <MoreMenu
+          <ActionMenu
             items={[
               {
                 label: "Export to Knowrevo (CSV)",
@@ -605,13 +605,13 @@ export function CreatorsClient({
           {visible.map((lead) => {
             const badge = contactBadge(lead);
             return (
-              <article key={lead.id} className="card min-w-0 p-4">
+              <article key={lead.id} className="card min-w-0 max-w-full overflow-hidden p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
                       {platformLabel(lead.platform)}
                     </p>
-                    <h3 className="mt-0.5 break-words font-serif text-lg leading-snug">
+                    <h3 className="mt-0.5 line-clamp-2 break-words font-serif text-lg leading-snug">
                       {lead.name || lead.handle}
                     </h3>
                     <p className="break-all text-xs text-muted">{lead.handle}</p>
@@ -673,7 +673,7 @@ export function CreatorsClient({
                   >
                     Profile ↗
                   </a>
-                  <MoreMenu
+                  <ActionMenu
                     items={[
                       { label: "Open details", onSelect: () => setSelectedId(lead.id) },
                       ...CREATOR_OUTREACH_STATUSES.filter(
@@ -750,7 +750,7 @@ export function CreatorsClient({
                 </p>
                 <p className="mt-1 break-all text-xs text-muted">{selected.handle}</p>
               </div>
-              <MoreMenu
+              <ActionMenu
                 items={[
                   {
                     label: "Delete lead",

@@ -134,10 +134,10 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
   }
 
   return (
-    <article className="card p-4 sm:p-5">
+    <article className="card min-w-0 max-w-full overflow-hidden p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
             <span
               className={cn(
                 "h-2 w-2 rounded-full",
@@ -150,7 +150,7 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
                       : "bg-accent",
               )}
             />
-            <h3 className="text-sm font-semibold">{meta.label}</h3>
+            <h3 className="min-w-0 break-words text-sm font-semibold">{meta.label}</h3>
             {configured ? (
               <span className={paused ? "badge" : "badge-accent"}>
                 ● {paused ? "Paused" : "Connected"}
@@ -174,7 +174,7 @@ export function ProviderCard({ meta, saved, onKeys, onError, onNotice }: Props) 
 
       {configured ? (
         <div className="mt-3 space-y-1 rounded-lg border border-line bg-[#F8F6F2] px-3 py-2 text-[11px] leading-5">
-          <p className="font-mono text-ink">{saved?.maskedKey}</p>
+          <p className="break-all font-mono text-ink">{saved?.maskedKey}</p>
           {saved?.accountId ? <p className="text-muted">Account: {saved.accountId}</p> : null}
           {saved?.lastStatus ? (
             <p className={failed ? "text-[#8C3A2B]" : "text-muted"}>{saved.lastStatus}</p>
