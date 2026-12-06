@@ -17,6 +17,7 @@ import {
   sanitizeChapterProse,
 } from "@/lib/ebooks/sanitizeChapter";
 import { isRealSourceUrl } from "@/lib/search/webSearch";
+import { enforceEditorialContent } from "@/lib/ebooks/contentPolicy";
 import {
   generateTopicEyebrow,
   selectArchetypeForTopic,
@@ -544,16 +545,29 @@ export function renderEbookHtml(input: RenderEbookInput): string {
     corePromise: cleanStr(input.corePromise),
   };
 
+  // Render-time enforcement: even content generated before the code policy
+  // existed cannot print source code in a reader-facing publication.
+  const codeIntent = {
+    title: input.title,
+    subtitle: input.subtitle,
+    niche: input.niche,
+    targetBuyer: input.targetBuyer,
+    corePromise: input.corePromise,
+  };
+
   const chapters = [...(input.chapters ?? [])]
     .sort((a, b) => a.chapterIndex - b.chapterIndex)
     .map((chapter) => ({
       ...chapter,
       title: cleanStr(chapter.title) || chapter.title,
       summary: cleanStr(chapter.summary) || "",
-      contentMarkdown: normalizeBookCurrency(
-        sanitizeChapterProse(chapter.contentMarkdown ?? ""),
-        currency,
-      ),
+      contentMarkdown: enforceEditorialContent(
+        normalizeBookCurrency(
+          sanitizeChapterProse(chapter.contentMarkdown ?? ""),
+          currency,
+        ),
+        codeIntent,
+      ).markdown,
       keyTakeaways: (chapter.keyTakeaways ?? []).map((t) => cleanStr(t) || t),
       actionChecklist: (chapter.actionChecklist ?? []).map((a) => cleanStr(a) || a),
       featureCaption: cleanStr(chapter.featureCaption) ?? null,

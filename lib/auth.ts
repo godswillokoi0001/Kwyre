@@ -10,9 +10,16 @@ export interface Viewer {
   mode: "supabase" | "local";
 }
 
+function localWorkspaceAllowed(): boolean {
+  // A fixed identity must never grant public production access. Local mode is
+  // for `next dev` without Supabase credentials only.
+  return process.env.NODE_ENV !== "production" && !supabaseConfigured();
+}
+
 export async function getViewer(): Promise<Viewer | null> {
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
+    if (!localWorkspaceAllowed()) return null;
     return {
       userId: LOCAL_USER_ID,
       email: "local@workspace",

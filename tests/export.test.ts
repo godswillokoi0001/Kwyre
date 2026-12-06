@@ -11,7 +11,7 @@ function pdfResponse(): Response {
 }
 
 describe("Cloudflare Browser Run PDF", () => {
-  it("posts clean HTML with top-level print background and A4 options", async () => {
+  it("posts print settings inside the documented pdfOptions object", async () => {
     let endpoint = "";
     let body: Record<string, unknown> = {};
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -29,10 +29,17 @@ describe("Cloudflare Browser Run PDF", () => {
 
     expect(endpoint).toContain("/accounts/acct_123/browser-run/pdf");
     expect(body.html).toBe("<html><body><h1>Clean book</h1></body></html>");
-    expect(body.printBackground).toBe(true);
-    expect(body.format).toBe("A4");
-    expect(body.preferCSSPageSize).toBe(true);
-    expect(body.pdfOptions).toBeUndefined();
+    // Top-level print settings are ignored by Cloudflare; they must be nested.
+    expect(body.pdfOptions).toEqual({
+      format: "a4",
+      printBackground: true,
+      preferCSSPageSize: true,
+      displayHeaderFooter: false,
+    });
+    expect(body.format).toBeUndefined();
+    expect(body.printBackground).toBeUndefined();
+    expect(body.preferCSSPageSize).toBeUndefined();
+    expect(body.waitUntil).toBe("networkidle0");
     expect(result.subarray(0, 5).toString("ascii")).toBe("%PDF-");
   });
 

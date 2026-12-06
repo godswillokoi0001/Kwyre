@@ -3,11 +3,72 @@ import { getCloudflareCredential } from "@/lib/settings";
 import { slugify } from "@/lib/text";
 import { getStore } from "@/lib/store";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
-import { isValidPdfBuffer, renderPdfWithCloudflare } from "./browserRender";
+import {
+  auditManuscript,
+  criticalIssues,
+  enforceEditorialContent,
+  type ManuscriptIssue,
+} from "@/lib/ebooks/contentPolicy";
+import { briefForProject } from "@/lib/ebooks/publicationBrief";
+import { renderPdfWithCloudflare } from "./browserRender";
 import { renderEbookHtml, type RenderChapter } from "./ebookTemplate";
 import { autoArtDirection } from "./artDirection";
 import { buildDesignSpec, designSpecToArtDirection } from "./archetypes";
+import { describePdf, validatePdfBuffer } from "./validate";
 import type { CoverLayoutId } from "@/lib/cover/layouts";
+
+/**
+ * Single source of truth for which chapters make up a publication. Preview and
+ * PDF export both call this, so the user can never preview one book and
+ * download another.
+ */
+export function selectPublicationChapters(chapters: EbookChapter[]): EbookChapter[] {
+  return [...(chapters ?? [])]
+    .filter(
+      (chapter) =>
+        chapter.status === "done" && (chapter.contentMarkdown ?? "").trim().length > 0,
+    )
+    .sort((a, b) => a.chapterIndex - b.chapterIndex);
+}
+
+/** Applies the editorial code policy to every chapter before rendering. */
+export function preparePublicationChapters(
+  project: EbookProject,
+  chapters: EbookChapter[],
+): EbookChapter[] {
+  const brief = briefForProject(project);
+  const intent = {
+    title: project.outline?.title,
+    subtitle: project.outline?.subtitle,
+    niche: project.selectedTopic ?? project.nicheQuery,
+    targetBuyer: project.targetBuyer ?? project.outline?.target_buyer,
+    corePromise: project.corePromise ?? project.outline?.core_promise,
+  };
+  if (brief.allowsCode) return chapters;
+  return chapters.map((chapter) => {
+    const repaired = enforceEditorialContent(chapter.contentMarkdown ?? "", intent);
+    if (repaired.removedBlocks === 0 && repaired.removedInlineSpans === 0) return chapter;
+    return { ...chapter, contentMarkdown: repaired.markdown };
+  });
+}
+
+/** Runs the final manuscript integrity gate over the assembled publication. */
+export function auditPublication(project: EbookProject, chapters: EbookChapter[]): ManuscriptIssue[] {
+  return auditManuscript(
+    chapters.map((chapter) => ({
+      chapterIndex: chapter.chapterIndex,
+      title: chapter.title,
+      contentMarkdown: chapter.contentMarkdown ?? "",
+    })),
+    {
+      title: project.outline?.title,
+      subtitle: project.outline?.subtitle,
+      niche: project.selectedTopic ?? project.nicheQuery,
+      targetBuyer: project.targetBuyer ?? project.outline?.target_buyer,
+      corePromise: project.corePromise ?? project.outline?.core_promise,
+    },
+  );
+}
 
 export function toRenderChapters(chapters: EbookChapter[]): RenderChapter[] {
   return chapters
@@ -101,6 +162,7 @@ export interface PdfExportResult {
   pdf?: Buffer;
   storagePath?: string;
   publicUrl?: string;
+  issues?: ManuscriptIssue[];
 }
 
 export async function exportProjectPdf(input: {
@@ -109,7 +171,34 @@ export async function exportProjectPdf(input: {
   chapters: EbookChapter[];
   coverLayout?: CoverLayoutId;
 }): Promise<PdfExportResult> {
-  const html = buildProjectHtml(input.project, input.chapters, {
+  const publication = preparePublicationChapters(
+    input.project,
+    selectPublicationChapters(input.chapters),
+  );
+
+  if (publication.length === 0) {
+    return {
+      mode: "error",
+      badge: "Nothing to Export",
+      error: "No finished chapters yet. Write at least one chapter before exporting.",
+    };
+  }
+
+  // The manuscript must pass the integrity gate before a renderer sees it.
+  const issues = auditPublication(input.project, publication);
+  const blocking = criticalIssues(issues);
+  if (blocking.length > 0) {
+    return {
+      mode: "error",
+      badge: "Content Integrity Gate",
+      error: `The publication is not exportable yet: ${blocking
+        .map((issue) => issue.message)
+        .join(" ")}`,
+      issues,
+    };
+  }
+
+  const html = buildProjectHtml(input.project, publication, {
     coverLayout: input.coverLayout,
   });
   const cloudflare = await getCloudflareCredential(input.userId);
@@ -119,6 +208,7 @@ export async function exportProjectPdf(input: {
       mode: "print",
       badge: "Instant Browser Print",
       note: "Cloudflare Browser Run is not configured, so the print view is ready to save as PDF.",
+      issues,
     };
   }
 
@@ -129,9 +219,6 @@ export async function exportProjectPdf(input: {
       accountId: cloudflare.accountId,
       apiToken: cloudflare.apiToken,
     });
-    if (!isValidPdfBuffer(pdf, 2048)) {
-      throw new Error("Cloudflare returned a truncated or invalid PDF file (< 2 KB or missing %%EOF).");
-    }
   } catch (error) {
     const message = error instanceof Error ? error.message : "Cloudflare PDF rendering failed.";
     return {
@@ -139,6 +226,19 @@ export async function exportProjectPdf(input: {
       badge: "Cloudflare Browser Run Failed",
       error: `${message} Use Print Preview → Save as PDF instead.`,
       note: `${message} Use Print Preview → Save as PDF instead.`,
+      issues,
+    };
+  }
+
+  // A 200 response is not proof the settings were applied: inspect the file.
+  const validation = validatePdfBuffer(pdf);
+  if (!validation.ok) {
+    return {
+      mode: "error",
+      badge: "PDF Validation Failed",
+      error: `The rendered PDF failed validation: ${validation.problems.join(" ")}`,
+      note: `Rendered ${describePdf(validation.inspection)}.`,
+      issues,
     };
   }
 
@@ -174,5 +274,7 @@ export async function exportProjectPdf(input: {
     pdf,
     storagePath,
     publicUrl,
+    issues,
+    note: `Verified ${describePdf(validation.inspection)}.`,
   };
 }

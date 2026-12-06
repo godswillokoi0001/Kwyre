@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
-import { isValidPdfBuffer } from "@/lib/pdf/browserRender";
-import { exportProjectPdf } from "@/lib/pdf/export";
+import { describePdf, validatePdfBuffer } from "@/lib/pdf/validate";
+import { exportProjectPdf, selectPublicationChapters } from "@/lib/pdf/export";
 import { getStore } from "@/lib/store";
 import { slugify } from "@/lib/text";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
@@ -25,7 +25,8 @@ export async function POST(
     if (!project.outline) return errorResponse("Generate the outline before exporting.", 400);
 
     const chapters = await store.listChapters(auth.viewer.userId, id);
-    const written = chapters.filter((chapter) => chapter.status === "done");
+    // Same selection the preview uses — no more "preview one book, download another".
+    const written = selectPublicationChapters(chapters);
     if (written.length === 0) {
       return errorResponse("Write at least one chapter before exporting a PDF.", 400);
     }
@@ -47,16 +48,16 @@ export async function POST(
 
     const previewUrl = `/api/ebooks/${project.id}/preview-html?print=1${coverLayout ? `&layout=${coverLayout}` : ""}`;
 
-    if (result.mode === "error" || (result.pdf && !isValidPdfBuffer(result.pdf, 2048))) {
-      return errorResponse(
-        result.error ||
-          "PDF rendering failed integrity validation (%PDF- / %%EOF check). Open the Print Preview to Save as PDF cleanly.",
-        502,
-        { previewUrl, badge: result.badge },
-      );
-    }
+    if (result.pdf) {
+      const validation = validatePdfBuffer(result.pdf);
+      if (!validation.ok) {
+        return errorResponse(
+          `PDF rendering failed integrity validation: ${validation.problems.join(" ")}`,
+          502,
+          { previewUrl, badge: result.badge, issues: result.issues ?? [] },
+        );
+      }
 
-    if (result.pdf && isValidPdfBuffer(result.pdf, 2048)) {
       const filename = `${slugify(project.outline.title) || "ebook"}.pdf`;
       return new NextResponse(new Uint8Array(result.pdf) as unknown as BodyInit, {
         status: 200,
@@ -66,9 +67,23 @@ export async function POST(
           "Content-Length": String(result.pdf.byteLength),
           "Cache-Control": "no-store",
           "X-PDF-Source": result.badge,
+          "X-PDF-Pages": String(validation.inspection.pageCount),
+          "X-PDF-Page-Size": validation.inspection.sizes[0]
+            ? `${validation.inspection.sizes[0].widthPt}x${validation.inspection.sizes[0].heightPt}pt`
+            : "unknown",
+          "X-PDF-Text-Layer": validation.inspection.hasTextOperators ? "yes" : "no",
+          "X-PDF-Summary": describePdf(validation.inspection),
           ...(result.publicUrl ? { "X-PDF-URL": result.publicUrl } : {}),
         },
       });
+    }
+
+    if (result.mode === "error") {
+      return errorResponse(
+        result.error || "PDF rendering failed. Open the Print Preview to Save as PDF cleanly.",
+        502,
+        { previewUrl, badge: result.badge, issues: result.issues ?? [] },
+      );
     }
 
     return okResponse({
@@ -76,6 +91,7 @@ export async function POST(
       badge: result.badge,
       note: result.note ?? null,
       previewUrl,
+      issues: result.issues ?? [],
     });
   } catch (error) {
     return errorResponse(

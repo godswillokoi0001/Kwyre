@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { apiViewer, errorResponse, messageOf } from "@/lib/api";
-import { buildProjectHtml } from "@/lib/pdf/export";
+import {
+  buildProjectHtml,
+  preparePublicationChapters,
+  selectPublicationChapters,
+} from "@/lib/pdf/export";
 import { getCloudflareCredential } from "@/lib/settings";
 import { getStore } from "@/lib/store";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
@@ -22,19 +26,29 @@ export async function GET(
     const project = await store.getProject(auth.viewer.userId, id);
     if (!project) return errorResponse("Project not found.", 404);
 
-    const chapters = await store.listChapters(auth.viewer.userId, id);
+    const allChapters = await store.listChapters(auth.viewer.userId, id);
+    // Preview and export share one selection rule: only finished chapters make
+    // up the publication. Before anything is written, show the outline
+    // scaffolding with an explicit label instead of pretending it is the book.
+    const written = selectPublicationChapters(allChapters);
+    const hasWritten = written.length > 0;
+    const publication = preparePublicationChapters(
+      project,
+      hasWritten ? written : allChapters,
+    );
+
     const cloudflare = await getCloudflareCredential(auth.viewer.userId);
     const url = new URL(request.url);
     const autoPrint = url.searchParams.get("print") === "1";
     const requestedLayout = url.searchParams.get("layout");
     const requestedArchetype = url.searchParams.get("archetype");
 
-    const html = buildProjectHtml(project, chapters, {
+    const html = buildProjectHtml(project, publication, {
       preview: {
         badge: cloudflare ? "Cloudflare Browser Run ready" : "Instant Browser Print",
-        note: cloudflare
-          ? "Server PDF export is configured. This view also prints perfectly."
-          : "No PDF key needed: use the button, then choose Save as PDF.",
+        note: hasWritten
+          ? `This preview contains the same ${written.length} finished chapter(s) as the PDF export.`
+          : "No chapters are finished yet, so this shows the outline scaffolding only. Export stays disabled until a chapter is written.",
       },
       autoPrint,
       coverLayout: isCoverLayoutId(requestedLayout) ? requestedLayout : undefined,
@@ -46,6 +60,7 @@ export async function GET(
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
+        "X-Publication-Chapters": String(hasWritten ? written.length : 0),
       },
     });
   } catch (error) {

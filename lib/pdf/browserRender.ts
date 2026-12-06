@@ -42,14 +42,21 @@ export async function renderPdfWithCloudflare(input: CloudflarePdfInput): Promis
           "Content-Type": "application/json",
           Accept: "application/pdf, application/json",
         },
+        // Cloudflare (both browser-run and browser-rendering) only reads print
+        // settings from the documented `pdfOptions` object. Sending format or
+        // printBackground at the top level is silently ignored, which is what
+        // produced Letter-sized, background-less exports.
         body: JSON.stringify({
           html: input.html,
-          format: "A4",
-          printBackground: true,
-          // CSS @page margins win, and Chrome's own date/page chrome stays off:
-          // the book prints its own running folio instead.
-          preferCSSPageSize: true,
-          displayHeaderFooter: false,
+          // Wait for fonts, images and layout before printing.
+          waitUntil: "networkidle0",
+          pdfOptions: {
+            format: "a4",
+            printBackground: true,
+            // CSS @page owns the geometry, margins and full-bleed cover.
+            preferCSSPageSize: true,
+            displayHeaderFooter: false,
+          },
         }),
         signal: controller.signal,
         cache: "no-store",

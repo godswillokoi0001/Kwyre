@@ -75,6 +75,8 @@ Rules for the angles:
 export const PLAN_SYSTEM = `You are an editorial director who ships actionable digital guides, not fluffy ebooks.
 Every chapter must teach one concrete mechanism the reader can execute today.
 No introductions about the industry, no "why this matters" padding, no motivational filler.
+Every chapter must serve the publication's stated subject and audience. Never add a chapter that could belong to almost any book.
+A publication about technology is not a programming tutorial: plan no chapter around writing source code unless the brief explicitly asks for it.
 Output valid JSON only.`;
 
 export function buildPlanPrompt(input: {
@@ -134,6 +136,8 @@ HARD RULES
 - Use markdown: ## subheads, short lists, at least one table or checklist where it genuinely helps.
 - At most one structured visual block per chapter, as fenced JSON labelled visual. Never write raw <svg> or any hand-drawn SVG markup at all.
 - Address the reader as "you". Never mention being an AI, a model, or a prompt.
+- This is a reader-facing publication, not programming documentation. Unless the publication brief explicitly permits code, never emit fenced code blocks, source code, imports, function definitions, JSON configuration, SQL, shell commands, API payloads or developer implementation notes. Explain technical ideas in plain language, scenarios and worked examples instead. Naming a technology such as HTML or CSS in a normal sentence is fine.
+- Every section must serve the publication brief. Never pad with unrelated industries, generic business advice or material that could belong to any other book.
 - Return markdown only. Do not wrap the whole reply in a code fence.`;
 
 export function buildChapterPrompt(input: {
@@ -146,17 +150,22 @@ export function buildChapterPrompt(input: {
   consistencySheet?: string;
   sources: VerifiedSource[];
   researchNotes?: string;
+  /** Publication brief — the single source of truth for subject and scope. */
+  brief?: string;
+  /** When false, code is forbidden and must be written as prose. */
+  allowsCode?: boolean;
 }): string {
   const palette = paletteFor(input.theme);
   const chapter = input.outline.chapters.find((item) => item.index === input.chapterIndex);
   const next = input.outline.chapters.find((item) => item.index === input.chapterIndex + 1);
   if (!chapter) throw new Error(`Chapter ${input.chapterIndex} is not in the outline.`);
 
-  return `BOOK: ${input.outline.title} — ${input.outline.subtitle}
+  return `${input.brief ? `${input.brief}\n\n` : ""}BOOK: ${input.outline.title} — ${input.outline.subtitle}
 BUYER: ${input.targetBuyer}
 PROMISE: ${input.corePromise}
 
 CHAPTER ${chapter.index} OF ${input.outline.chapters.length}: ${chapter.title}
+${input.allowsCode === false ? "CODE POLICY: source code is NOT permitted in this publication. Do not use fenced code blocks, JSON payloads, SQL, shell commands or developer notes anywhere in this chapter." : input.allowsCode === true ? "CODE POLICY: code examples are permitted and must be correct, minimal and explained." : ""}
 WHAT THIS CHAPTER MUST DELIVER: ${chapter.summary}
 REQUIRED TAKEAWAYS: ${chapter.key_takeaways.join(" | ")}
 REQUIRED ACTIONS: ${chapter.action_checklist.join(" | ")}

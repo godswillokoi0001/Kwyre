@@ -4,6 +4,8 @@ import {
   buildBookConsistencySheet,
   sanitizeChapterProse,
 } from "@/lib/ebooks/sanitizeChapter";
+import { enforceEditorialContent } from "@/lib/ebooks/contentPolicy";
+import { briefForProject, briefToPrompt } from "@/lib/ebooks/publicationBrief";
 import { extractVisualBlocks } from "@/lib/pdf/visualBlocks";
 import {
   GatewayRefusalError,
@@ -60,6 +62,9 @@ export async function POST(
   try {
     const doneEarlier = chapters.filter((item) => item.chapterIndex < index && item.status === "done");
     const consistencySheet = buildBookConsistencySheet(doneEarlier);
+    // The brief is established once per book and fitted to every chapter, so no
+    // stage can reinterpret the subject on its own.
+    const brief = briefForProject(project);
     const result = await gateway.complete({
       taskName: "write",
       system: WRITE_SYSTEM,
@@ -73,6 +78,8 @@ export async function POST(
         consistencySheet,
         sources,
         researchNotes: idea?.core_pain,
+        brief: briefToPrompt(brief),
+        allowsCode: brief.allowsCode,
       }),
       maxTokens: 3_800,
       projectId: project.id,
@@ -83,9 +90,18 @@ export async function POST(
       .replace(/^```(?:markdown|md)?\s*/i, "")
       .replace(/\s*```$/i, "");
     const sanitized = sanitizeChapterProse(rawMarkdown);
+    // Reader-facing publications never keep leaked source code: commentary is
+    // kept as prose and the snippet is repaired before it is stored or printed.
+    const editorial = enforceEditorialContent(sanitized, {
+      title: project.outline.title,
+      subtitle: project.outline.subtitle,
+      niche: project.selectedTopic ?? project.nicheQuery,
+      targetBuyer: project.targetBuyer ?? project.outline.target_buyer,
+      corePromise: project.corePromise ?? project.outline.core_promise,
+    });
     // Validates any structured visual block and strips every raw SVG before
     // the chapter is stored. Legacy SVG output is never printed again.
-    const extracted = extractVisualBlocks(sanitized);
+    const extracted = extractVisualBlocks(editorial.markdown);
     const markdown = stripUnknownLinks(extracted.markdown, sources);
     if (!markdown) throw new Error("The writer returned an empty chapter.");
 
@@ -110,6 +126,10 @@ export async function POST(
       model: result.model,
       latencyMs: result.latencyMs,
       fallbackHops: result.fallbackHops,
+      contentPolicy: {
+        codeAllowed: brief.allowsCode,
+        removedCodeBlocks: editorial.removedBlocks,
+      },
     });
   } catch (error) {
     await store.updateChapter(auth.viewer.userId, id, index, { status: "pending" });

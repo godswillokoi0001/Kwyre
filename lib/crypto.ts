@@ -2,11 +2,38 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:
 
 const PREFIX = "v1";
 const SALT = "dps.provider-keys.v1";
+const MIN_SECRET_LENGTH = 16;
+/** Only ever used for a local, credential-free development workspace. */
+const LOCAL_DEV_SECRET = "digital-product-suite-local-dev-secret-change-me";
 
+function isProduction(): boolean {
+  return process.env.NODE_ENV === "production";
+}
+
+/**
+ * Derives the AES key. Production fails closed: without a strong
+ * ENCRYPTION_SECRET nothing is encrypted or decrypted with a known key.
+ */
 function encryptionKey(): Buffer {
-  const secret =
-    (process.env.ENCRYPTION_SECRET ?? "").trim() ||
-    "digital-product-suite-local-dev-secret-change-me";
+  const secret = (process.env.ENCRYPTION_SECRET ?? "").trim();
+
+  if (!secret) {
+    if (isProduction()) {
+      throw new Error(
+        "ENCRYPTION_SECRET is not configured. Provider keys cannot be encrypted or decrypted safely.",
+      );
+    }
+    return scryptSync(LOCAL_DEV_SECRET, SALT, 32);
+  }
+
+  if (secret.length < MIN_SECRET_LENGTH) {
+    if (isProduction()) {
+      throw new Error(
+        `ENCRYPTION_SECRET is too short (minimum ${MIN_SECRET_LENGTH} characters). Generate a random 32+ character secret.`,
+      );
+    }
+  }
+
   return scryptSync(secret, SALT, 32);
 }
 
@@ -46,4 +73,10 @@ export function maskSecret(secret: string): string {
 
 export function hasEncryptionSecret(): boolean {
   return Boolean((process.env.ENCRYPTION_SECRET ?? "").trim());
+}
+
+/** True when the configured secret is long enough for production use. */
+export function hasStrongEncryptionSecret(): boolean {
+  const secret = (process.env.ENCRYPTION_SECRET ?? "").trim();
+  return secret.length >= MIN_SECRET_LENGTH;
 }

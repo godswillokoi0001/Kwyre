@@ -210,13 +210,52 @@ const DOMAIN_PHOTO_QUERIES: Record<string, string[]> = {
 };
 
 /**
- * Generates clean, domain-grounded photographic search keywords — NEVER raw chapter titles
- * like "Proposal Template", "Day 3-4", or "Rent Reserve" that trigger absurd stock hits.
+ * Objects that make every book look auto-assembled when they become the default
+ * stock subject. They are only used when a section offers nothing subject-specific.
+ */
+const GENERIC_SUBJECT_WORDS = new Set([
+  "desk", "desks", "laptop", "laptops", "coffee", "cup", "cups", "notebook", "notebooks",
+  "stationery", "pen", "pens", "table", "tables", "plant", "plants", "interior",
+  "office", "workspace", "books", "book", "paper", "papers", "ceramic", "ceramics",
+  "decorative", "still", "life", "staged", "minimalist", "modern", "clean", "quiet",
+]);
+
+const FOCUS_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "your", "you", "our", "how",
+  "why", "what", "when", "where", "who", "which", "about", "into", "before", "after",
+  "first", "next", "then", "than", "more", "less", "every", "each", "chapter",
+  "section", "step", "steps", "part", "using", "use", "used", "make", "makes",
+  "made", "will", "have", "has", "are", "was", "were", "can", "not", "one", "two",
+  "three", "get", "gets", "set", "sets", "start", "starts", "build", "builds",
+]);
+
+/** Pulls 1-3 concrete, non-generic subjects out of a section heading/excerpt. */
+function focusSubjectWords(text: string): string[] {
+  const seen = new Set<string>();
+  const words: string[] = [];
+  for (const token of (text ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/[\s-]+/)) {
+    if (token.length < 4 || FOCUS_STOP_WORDS.has(token) || GENERIC_SUBJECT_WORDS.has(token)) continue;
+    if (/^\d+$/.test(token) || seen.has(token)) continue;
+    seen.add(token);
+    words.push(token);
+    if (words.length >= 3) break;
+  }
+  return words;
+}
+
+/**
+ * Generates clean, domain-grounded photographic search keywords. When the
+ * section supplies a real subject, that subject leads the query; the generic
+ * desk/laptop/coffee buckets are only a last resort, never the default.
  */
 export function buildCleanStockPhotoQuery(
   nicheContext: string,
   chapterIndex = 0,
   slotIndex = 0,
+  focusText = "",
 ): string {
   const clean = (nicheContext ?? "").toLowerCase();
   const bucket =
@@ -229,6 +268,20 @@ export function buildCleanStockPhotoQuery(
           : /\b(fitness|workout|strength|gym|training|run|mobility)\b/.test(clean)
             ? DOMAIN_PHOTO_QUERIES.fitness
             : DOMAIN_PHOTO_QUERIES.general;
+  const subject = focusSubjectWords(focusText);
+  if (subject.length >= 1) {
+    const domain =
+      bucket === DOMAIN_PHOTO_QUERIES.finance
+        ? "ledger finance"
+        : bucket === DOMAIN_PHOTO_QUERIES.creator
+          ? "studio production"
+          : bucket === DOMAIN_PHOTO_QUERIES.food
+            ? "kitchen craft"
+            : bucket === DOMAIN_PHOTO_QUERIES.fitness
+              ? "training"
+              : "editorial detail";
+    return [...subject, domain].join(" ");
+  }
   const idx = Math.abs(chapterIndex * 3 + slotIndex) % bucket.length;
   return bucket[idx];
 }
@@ -333,7 +386,12 @@ export function buildDeterministicChapterPlan(input: {
           ? `Editorial candid photograph capturing ${subject}, ${styleSuffix}`
           : `Editorial bespoke illustration depicting the core concept of ${subject}, ${styleSuffix}`,
       ),
-      stockQuery: buildCleanStockPhotoQuery(nicheDomain, chapter.chapterIndex, i),
+      stockQuery: buildCleanStockPhotoQuery(
+        nicheDomain,
+        chapter.chapterIndex,
+        i,
+        `${section.heading} ${section.excerpt}`,
+      ),
       caption: buildCleanEditorialCaption(section.heading, section.excerpt, chapter.title),
     });
   }
@@ -494,11 +552,22 @@ export async function planChapterVisuals(input: {
         ? cleanImagePrompt(basePrompt)
         : cleanImagePrompt(`${basePrompt}, ${styleSuffix}`);
 
-      const stockQuery = buildCleanStockPhotoQuery(
-        input.project.nicheQuery || input.project.selectedTopic || input.chapter.title,
-        input.chapter.chapterIndex,
-        parsedSlots.length,
-      );
+      const llmQuery =
+        typeof obj.stockQuery === "string"
+          ? obj.stockQuery.replace(/\s+/g, " ").trim()
+          : "";
+      const sectionContext = `${sections[afterHeadingIndex]?.heading ?? ""} ${
+        sections[afterHeadingIndex]?.excerpt ?? ""
+      }`;
+      const stockQuery =
+        llmQuery.length >= 3 && llmQuery.split(" ").length <= 6
+          ? llmQuery
+          : buildCleanStockPhotoQuery(
+              input.project.nicheQuery || input.project.selectedTopic || input.chapter.title,
+              input.chapter.chapterIndex,
+              parsedSlots.length,
+              sectionContext,
+            );
       const caption = cleanImagePrompt(
         typeof obj.caption === "string" && obj.caption.trim()
           ? obj.caption
@@ -775,7 +844,11 @@ export async function illustrateChapter(input: {
     const slot = plan.slots[i];
     const preset = i % 2 === 0 ? "chapter_wide" : "chapter_split";
     const pollDims = preset === "chapter_wide" ? { w: 900, h: 540 } : { w: 720, h: 540 };
-    const cleanQuery = buildCleanStockPhotoQuery(nicheDomain, input.chapter.chapterIndex, i);
+    // The planned slot already carries a subject-grounded query; only rebuild
+    // when the plan did not supply one.
+    const cleanQuery =
+      (slot.stockQuery ?? "").trim() ||
+      buildCleanStockPhotoQuery(nicheDomain, input.chapter.chapterIndex, i);
 
     let dataUrl: string | null = null;
     let source: VisualAssetSource = "flux";
