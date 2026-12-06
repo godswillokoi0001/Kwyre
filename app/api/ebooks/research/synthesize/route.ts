@@ -1,7 +1,6 @@
-import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { sanitizeForPostgresJson } from "@/lib/json/postgresSanitize";
 import { getGatewayKeys } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import type { ResearchIdea } from "@/lib/types";
 import { researchErrorResponse } from "@/lib/search/researchErrors";
 import {
@@ -34,7 +33,9 @@ export async function POST(request: Request) {
     }
 
     stage = "initialize workspace store";
-    const store = getStore();
+    const storeLookup = apiStore();
+    if ("response" in storeLookup) return storeLookup.response;
+    const store = storeLookup.store;
     stage = "load ebook project";
     const project = await store.getProject(auth.viewer.userId, body.projectId);
     if (!project) return errorResponse("Project not found.", 404);

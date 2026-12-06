@@ -1,8 +1,7 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { buildPitchPrompt, normalizePitch, PITCH_SYSTEM } from "@/lib/creators/pitch";
 import { GatewayUnavailableError, LLMGateway } from "@/lib/llm/gateway";
 import { getGatewayKeys } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import type { CreatorPitch } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -21,7 +20,11 @@ export async function POST(
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   const lead = await store.getCreator(auth.viewer.userId, id);
   if (!lead) return errorResponse("Creator not found.", 404);
 

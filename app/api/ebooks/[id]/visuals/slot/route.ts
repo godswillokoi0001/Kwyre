@@ -1,4 +1,4 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { autoArtDirection } from "@/lib/pdf/artDirection";
 import {
   isImageProviderId,
@@ -7,7 +7,6 @@ import {
   type PixabayImageType,
 } from "@/lib/media/imagePool";
 import { getImagePoolCredentials } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import type { EbookChapter, EbookProject, VisualStyleId } from "@/lib/types";
 import { truncate } from "@/lib/text";
 import {
@@ -150,7 +149,11 @@ export async function POST(
     if ("response" in auth) return auth.response;
     const { id } = await context.params;
 
-    const store = getStore();
+    const storeLookup = apiStore();
+
+    if ("response" in storeLookup) return storeLookup.response;
+
+    const store = storeLookup.store;
     const project = await store.getProject(auth.viewer.userId, id);
     if (!project) return errorResponse("Project not found.", 404);
     if (!project.outline) {

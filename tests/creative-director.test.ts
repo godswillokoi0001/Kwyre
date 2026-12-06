@@ -120,7 +120,7 @@ describe("Autonomous Creative Director", () => {
 
   it("sends strict { prompt, steps: 4 } to Cloudflare FLUX and compresses images with sharp", async () => {
     const tinyPng = await sharp({
-      create: { width: 64, height: 64, channels: 3, background: { r: 30, g: 80, b: 60 } },
+      create: { width: 1024, height: 1024, channels: 3, background: { r: 30, g: 80, b: 60 } },
     })
       .png()
       .toBuffer();
@@ -165,8 +165,8 @@ describe("Autonomous Creative Director", () => {
     const coverMeta = await sharp(
       Buffer.from(cover.coverImageUrl.split(",")[1] ?? "", "base64"),
     ).metadata();
-    expect(coverMeta.width).toBe(800);
-    expect(coverMeta.height).toBe(1120);
+    expect(coverMeta.width).toBe(1200);
+    expect(coverMeta.height).toBe(1600);
 
     const chResult = await illustrateChapter({
       project,
@@ -195,19 +195,19 @@ describe("Autonomous Creative Director", () => {
     const wideMeta = await sharp(
       Buffer.from(chResult.chapterVisuals[0].dataUrl.split(",")[1] ?? "", "base64"),
     ).metadata();
-    expect(wideMeta.width).toBe(900);
-    expect(wideMeta.height).toBe(540);
+    expect(wideMeta.width).toBe(1600);
+    expect(wideMeta.height).toBe(900);
 
     const splitMeta = await sharp(
       Buffer.from(chResult.chapterVisuals[1].dataUrl.split(",")[1] ?? "", "base64"),
     ).metadata();
-    expect(splitMeta.width).toBe(720);
-    expect(splitMeta.height).toBe(540);
+    expect(splitMeta.width).toBe(1200);
+    expect(splitMeta.height).toBe(900);
   });
 
   it("handles Cloudflare 401 and 429 cleanly with Pixabay fallback and explicit diagnostics", async () => {
     const tinyJpg = await sharp({
-      create: { width: 40, height: 30, channels: 3, background: { r: 120, g: 90, b: 60 } },
+      create: { width: 1024, height: 1024, channels: 3, background: { r: 120, g: 90, b: 60 } },
     })
       .jpeg()
       .toBuffer();
@@ -241,7 +241,7 @@ describe("Autonomous Creative Director", () => {
                 id: 9,
                 type: "illustration",
                 user: "ArtistPix",
-                tags: "workspace",
+                tags: "ergonomic chair posture lighting",
                 webformatURL: "https://pixabay.com/get/small.jpg",
                 largeImageURL: "https://pixabay.com/get/large.jpg",
               },
@@ -281,7 +281,7 @@ describe("Autonomous Creative Director", () => {
 
   it("interleaves chapterVisuals cleanly across sections in PDF HTML with zero SVGs", async () => {
     const tinyJpg = await sharp({
-      create: { width: 40, height: 30, channels: 3, background: { r: 20, g: 90, b: 120 } },
+      create: { width: 1024, height: 1024, channels: 3, background: { r: 20, g: 90, b: 120 } },
     })
       .jpeg()
       .toBuffer();

@@ -25,6 +25,7 @@ import {
   cleanImagePrompt,
   CLOUDFLARE_FLUX_MODEL,
   compressImageDataUri,
+  compressImageToPreset,
   imageContentHash,
   type ImagePoolCredentials,
   requestCloudflareFluxImage,
@@ -32,6 +33,15 @@ import {
   requestPollinationsImage,
   requestUnsplashImage,
 } from "./imagePool";
+import {
+  acceptImage,
+  buildImageContext,
+  evaluateStockQuery,
+  refineStockQuery,
+  type ImagePurpose,
+  type ImageRelevanceContext,
+  type ImageVerifier,
+} from "./relevance";
 
 export const runtime = "nodejs";
 
@@ -172,42 +182,25 @@ function looksConcreteRealWorldTopic(text: string): boolean {
   );
 }
 
-const DOMAIN_PHOTO_QUERIES: Record<string, string[]> = {
-  finance: [
-    "minimalist desk laptop coffee notebook",
-    "modern home office wooden desk sunlight",
-    "open leather notebook fountain pen desk",
-    "clean entrepreneur workspace planner morning light",
-    "minimalist studio table coffee cup laptop",
-    "architectural workspace tidy desk daylight",
-  ],
-  creator: [
-    "creative studio desk camera microphone daylight",
-    "minimalist writer desk laptop coffee",
-    "filmmaker creator studio workspace natural light",
-    "modern podcast recording desk warm lamp",
-    "designer workspace notebook monitor minimal",
-  ],
-  food: [
-    "artisan kitchen linen wooden table daylight",
-    "sourdough bread rustic kitchen morning light",
-    "culinary studio ceramic bowl ingredients",
-    "minimalist kitchen counter prep coffee",
-  ],
-  fitness: [
-    "minimalist home gym natural window light",
-    "athlete running morning light road",
-    "training mat kettlebell clean studio",
-    "outdoor fitness calm daylight workout",
-  ],
-  general: [
-    "minimalist desk laptop notebook sunlight",
-    "modern quiet studio workspace daylight",
-    "open journal pen coffee wooden table",
-    "clean architectural interior natural light",
-    "focused desk setup calm morning window",
-  ],
-};
+/**
+ * Domain words that raise a query above a generic object list. They are only
+ * appended when the section itself already names a concrete subject, so a
+ * chapter about sleep can never fall back to "office desk" photography.
+ */
+const DOMAIN_STOCK_ANCHORS: { pattern: RegExp; anchor: string }[] = [
+  { pattern: /\b(cash|invoice|finance|pricing|profit|tax|bookkeep|retainer|budget|revenue|bank|money)\b/, anchor: "ledger finance" },
+  { pattern: /\b(creator|youtube|tiktok|instagram|newsletter|podcast|writing|content|studio|media)\b/, anchor: "studio production" },
+  { pattern: /\b(food|recipe|cook|bak|sourdough|coffee|kitchen|meal|ferment)\b/, anchor: "kitchen craft" },
+  { pattern: /\b(fitness|workout|strength|gym|training|run|mobility|posture)\b/, anchor: "training" },
+  { pattern: /\b(sleep|insomnia|rest|circadian|melatonin|wellness|meditation)\b/, anchor: "rest recovery" },
+  { pattern: /\b(accessib|screenread|braille|contrast|typograph)\b/, anchor: "typography accessibility" },
+  { pattern: /\b(server|database|api|terminal|compiler|network|security|code|programming)\b/, anchor: "engineering systems" },
+];
+
+function domainAnchorFor(text: string): string {
+  const clean = (text ?? "").toLowerCase();
+  return DOMAIN_STOCK_ANCHORS.find((entry) => entry.pattern.test(clean))?.anchor ?? "";
+}
 
 /**
  * Objects that make every book look auto-assembled when they become the default
@@ -247,43 +240,161 @@ function focusSubjectWords(text: string): string[] {
 }
 
 /**
- * Generates clean, domain-grounded photographic search keywords. When the
- * section supplies a real subject, that subject leads the query; the generic
- * desk/laptop/coffee buckets are only a last resort, never the default.
+ * Generates photographic search keywords strictly from the section's own
+ * subject. Returns an empty string when the section offers no concrete subject:
+ * the caller then renders a typographic layout instead of requesting generic
+ * desk/laptop/coffee photography.
  */
 export function buildCleanStockPhotoQuery(
   nicheContext: string,
-  chapterIndex = 0,
-  slotIndex = 0,
+  _chapterIndex = 0,
+  _slotIndex = 0,
   focusText = "",
 ): string {
-  const clean = (nicheContext ?? "").toLowerCase();
-  const bucket =
-    /\b(cash|invoice|finance|pricing|profit|tax|bookkeep|freelanc|agency|client|retainer|budget|revenue|bank|money)\b/.test(clean)
-      ? DOMAIN_PHOTO_QUERIES.finance
-      : /\b(creator|youtube|tiktok|instagram|newsletter|podcast|writing|content|studio|media)\b/.test(clean)
-        ? DOMAIN_PHOTO_QUERIES.creator
-        : /\b(food|recipe|cook|bak|sourdough|coffee|kitchen|meal)\b/.test(clean)
-          ? DOMAIN_PHOTO_QUERIES.food
-          : /\b(fitness|workout|strength|gym|training|run|mobility)\b/.test(clean)
-            ? DOMAIN_PHOTO_QUERIES.fitness
-            : DOMAIN_PHOTO_QUERIES.general;
   const subject = focusSubjectWords(focusText);
-  if (subject.length >= 1) {
-    const domain =
-      bucket === DOMAIN_PHOTO_QUERIES.finance
-        ? "ledger finance"
-        : bucket === DOMAIN_PHOTO_QUERIES.creator
-          ? "studio production"
-          : bucket === DOMAIN_PHOTO_QUERIES.food
-            ? "kitchen craft"
-            : bucket === DOMAIN_PHOTO_QUERIES.fitness
-              ? "training"
-              : "editorial detail";
-    return [...subject, domain].join(" ");
+  if (subject.length < 2) return "";
+  // Rotate deterministically so neighbouring slots do not request the same
+  // photo, without ever falling back to a generic object list.
+  const offset = Math.abs(_chapterIndex * 3 + _slotIndex) % subject.length;
+  const ordered = [...subject.slice(offset), ...subject.slice(0, offset)].slice(0, 3);
+  const anchor = domainAnchorFor(`${focusText} ${nicheContext}`);
+  return cleanImagePrompt([...ordered, anchor].filter(Boolean).join(" "), 90);
+}
+
+/** Context used for every image decision in a chapter. */
+function slotRelevanceContext(input: {
+  project: EbookProject;
+  chapter: EbookChapter;
+  slot: PlannedImageSlot;
+  heading: string;
+  excerpt: string;
+  purpose: ImagePurpose;
+}): ImageRelevanceContext {
+  return buildImageContext({
+    subject:
+      input.project.selectedTopic ||
+      input.project.outline?.title ||
+      input.project.nicheQuery ||
+      input.chapter.title,
+    niche: input.project.nicheQuery,
+    audience: input.project.targetBuyer,
+    chapterTitle: input.chapter.title,
+    heading: input.heading,
+    excerpt: input.excerpt || input.chapter.summary,
+    purpose: input.purpose,
+  });
+}
+
+interface StockAttempt {
+  dataUrl: string | null;
+  source: "pixabay" | "unsplash" | null;
+  assetKey?: string;
+  attribution: string | null;
+  reason: string;
+}
+
+/**
+ * Stock photo attempt with relevance gates around it.
+ *
+ * 1. The planned/metadata query is validated against the section context.
+ * 2. A rejected query is rebuilt from the section's subject words; if the
+ *    section has no subject, no stock request is made at all.
+ * 3. The returned provider metadata is checked; a mismatch triggers exactly one
+ *    retry with a more specific query.
+ */
+async function attemptStockPhoto(input: {
+  credentials: ImagePoolCredentials;
+  rawQuery: string;
+  context: ImageRelevanceContext;
+  orientation: "horizontal" | "vertical";
+  excludeAssetKeys?: Set<string>;
+  verifier?: ImageVerifier | null;
+  fetchImpl?: typeof fetch;
+}): Promise<StockAttempt> {
+  const first = refineStockQuery(input.rawQuery, input.context, 0);
+  if (!first.query) {
+    return {
+      dataUrl: null,
+      source: null,
+      attribution: null,
+      reason: first.reason,
+    };
   }
-  const idx = Math.abs(chapterIndex * 3 + slotIndex) % bucket.length;
-  return bucket[idx];
+
+  const run = async (query: string): Promise<StockAttempt> => {
+    if (input.credentials.pixabay?.trim()) {
+      const px = await requestPixabayImage({
+        apiKey: input.credentials.pixabay,
+        query,
+        imageType: "photo",
+        orientation: input.orientation,
+        editorsChoiceFirst: true,
+        excludeAssetKeys: input.excludeAssetKeys,
+        fetchImpl: input.fetchImpl,
+      });
+      if (px.imageUrl) {
+        const acceptance = await acceptImage({
+          dataUrl: px.imageUrl,
+          query,
+          context: input.context,
+          metadata: px.metadata,
+          verifier: input.verifier,
+        });
+        if (acceptance.accepted) {
+          return {
+            dataUrl: px.imageUrl,
+            source: "pixabay",
+            assetKey: px.assetKey,
+            attribution: px.note ?? null,
+            reason: acceptance.reason,
+          };
+        }
+        if (px.error) return { dataUrl: null, source: null, attribution: null, reason: acceptance.reason };
+        return { dataUrl: null, source: null, attribution: null, reason: acceptance.reason };
+      }
+    }
+
+    if (input.credentials.unsplash?.trim()) {
+      const un = await requestUnsplashImage({
+        apiKey: input.credentials.unsplash,
+        query,
+        orientation: input.orientation === "vertical" ? "portrait" : "landscape",
+        excludeAssetKeys: input.excludeAssetKeys,
+        fetchImpl: input.fetchImpl,
+      });
+      if (un.imageUrl) {
+        const acceptance = await acceptImage({
+          dataUrl: un.imageUrl,
+          query,
+          context: input.context,
+          metadata: un.metadata,
+          verifier: input.verifier,
+        });
+        if (acceptance.accepted) {
+          return {
+            dataUrl: un.imageUrl,
+            source: "unsplash",
+            assetKey: un.assetKey,
+            attribution: un.colophonCredit ?? un.note ?? null,
+            reason: acceptance.reason,
+          };
+        }
+        return { dataUrl: null, source: null, attribution: null, reason: acceptance.reason };
+      }
+    }
+
+    return { dataUrl: null, source: null, attribution: null, reason: "No stock provider returned a usable photo." };
+  };
+
+  const firstAttempt = await run(first.query);
+  if (firstAttempt.dataUrl) return firstAttempt;
+
+  const second = refineStockQuery(first.query, input.context, 1);
+  if (second.query && second.query !== first.query) {
+    const retried = await run(second.query);
+    if (retried.dataUrl) return retried;
+  }
+  return firstAttempt;
 }
 
 function buildCleanEditorialCaption(
@@ -661,11 +772,32 @@ export async function illustrateCover(input: {
     )}, ${artStylePromptSuffix(art)}`,
     2_000,
   );
-  const stockQuery = buildCleanStockPhotoQuery(
+  const coverSubject = [
+    title,
+    input.project.selectedTopic,
+    input.project.nicheQuery,
+    input.project.outline?.subtitle,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const coverContext = buildImageContext({
+    subject: coverSubject,
+    niche: input.project.nicheQuery,
+    audience: input.project.targetBuyer,
+    chapterTitle: title,
+    purpose: "cover",
+  });
+  const rawStockQuery = buildCleanStockPhotoQuery(
     input.project.nicheQuery || input.project.selectedTopic || title,
     0,
     0,
+    coverSubject,
   );
+  // A cover photo must also belong to the subject: an unverifiable query is
+  // dropped so the cover falls back to typography instead of generic stock.
+  const stockQuery = rawStockQuery && evaluateStockQuery(rawStockQuery, coverContext).accepted
+    ? rawStockQuery
+    : "";
   const errors: string[] = [];
 
   // 1. Cloudflare Workers AI FLUX primary
@@ -700,7 +832,7 @@ export async function illustrateCover(input: {
   }
 
   // 2. Pixabay (STRICTLY real photography image_type=photo — vectors & illustrations permanently banned)
-  if (!cfAuthFailed && input.credentials.pixabay?.trim()) {
+  if (!cfAuthFailed && stockQuery && input.credentials.pixabay?.trim()) {
     const pixabay = await requestPixabayImage({
       apiKey: input.credentials.pixabay,
       query: stockQuery,
@@ -729,7 +861,7 @@ export async function illustrateCover(input: {
   }
 
   // 3. Unsplash portrait fallback
-  if (!cfAuthFailed && input.credentials.unsplash?.trim()) {
+  if (!cfAuthFailed && stockQuery && input.credentials.unsplash?.trim()) {
     const unsplash = await requestUnsplashImage({
       apiKey: input.credentials.unsplash,
       query: stockQuery,
@@ -760,8 +892,8 @@ export async function illustrateCover(input: {
     const pol = await requestPollinationsImage({
       prompt,
       apiKey: input.credentials.pollinations,
-      width: 800,
-      height: 1120,
+      width: 1200,
+      height: 1600,
       fetchImpl: input.fetchImpl,
     });
     if (pol.imageUrl) {
@@ -808,6 +940,15 @@ export async function illustrateCover(input: {
  * 1-2 print-ready HTML/CSS visual blocks), prioritizing Cloudflare FLUX (~70-80%) and
  * mixing selective real photography (~20-30%) with strict zero-duplicate image guarantees.
  */
+/**
+ * Autonomously illustrates a single chapter (2-3 inline images compressed via sharp +
+ * 1-2 print-ready HTML/CSS visual blocks), prioritizing Cloudflare FLUX (~70-80%) and
+ * mixing selective real photography (~20-30%) with strict zero-duplicate image guarantees.
+ *
+ * Every image decision is gated by the publication/section relevance context: a query
+ * that only describes generic objects is rejected, provider metadata is checked, and a
+ * section with no concrete subject gets a typographic layout rather than stock filler.
+ */
 export async function illustrateChapter(input: {
   project: EbookProject;
   chapter: EbookChapter;
@@ -818,6 +959,8 @@ export async function illustrateChapter(input: {
   excludeAssetKeys?: Set<string>;
   includePollinations?: boolean;
   fetchImpl?: typeof fetch;
+  /** Optional vision-capable check; when absent relevance is metadata-level only. */
+  verifyImage?: ImageVerifier | null;
 }): Promise<IllustrateChapterOutput> {
   const density = input.density ?? "balanced";
   const plan = await planChapterVisuals({
@@ -839,16 +982,37 @@ export async function illustrateChapter(input: {
 
   const nicheDomain =
     input.project.nicheQuery || input.project.selectedTopic || input.project.outline?.title || input.chapter.title;
+  const sections = extractChapterHeadings(
+    extractVisualBlocks(input.chapter.contentMarkdown).markdown,
+  );
+  const sectionAt = (index: number) =>
+    sections[Math.min(Math.max(0, index), Math.max(0, sections.length - 1))] ?? {
+      heading: input.chapter.title,
+      excerpt: input.chapter.summary,
+    };
 
   for (let i = 0; i < plan.slots.length; i += 1) {
     const slot = plan.slots[i];
     const preset = i % 2 === 0 ? "chapter_wide" : "chapter_split";
-    const pollDims = preset === "chapter_wide" ? { w: 900, h: 540 } : { w: 720, h: 540 };
-    // The planned slot already carries a subject-grounded query; only rebuild
-    // when the plan did not supply one.
-    const cleanQuery =
+    const pollDims = preset === "chapter_wide" ? { w: 1600, h: 900 } : { w: 1200, h: 900 };
+    const section = sectionAt(slot.afterHeadingIndex);
+    const purpose: ImagePurpose = preset === "chapter_wide" ? "chapter_wide" : "chapter_split";
+    const context = slotRelevanceContext({
+      project: input.project,
+      chapter: input.chapter,
+      slot,
+      heading: section.heading,
+      excerpt: section.excerpt,
+      purpose,
+    });
+    const plannedQuery =
       (slot.stockQuery ?? "").trim() ||
-      buildCleanStockPhotoQuery(nicheDomain, input.chapter.chapterIndex, i);
+      buildCleanStockPhotoQuery(
+        nicheDomain,
+        input.chapter.chapterIndex,
+        i,
+        `${section.heading} ${section.excerpt}`,
+      );
 
     let dataUrl: string | null = null;
     let source: VisualAssetSource = "flux";
@@ -856,136 +1020,80 @@ export async function illustrateChapter(input: {
     let attribution: string | null = null;
     let pendingAssetKey: string | undefined;
 
+    const tryStockPhoto = async (): Promise<boolean> => {
+      const stock = await attemptStockPhoto({
+        credentials: input.credentials,
+        rawQuery: plannedQuery,
+        context,
+        orientation: "horizontal",
+        excludeAssetKeys: usedAssetKeys,
+        verifier: input.verifyImage,
+        fetchImpl: input.fetchImpl,
+      });
+      if (!stock.dataUrl || !stock.source) {
+        errors.push(stock.reason);
+        return false;
+      }
+      dataUrl = stock.dataUrl;
+      source = stock.source;
+      kind = "real_photo";
+      pendingAssetKey = stock.assetKey;
+      attribution = stock.attribution;
+      return true;
+    };
+
+    const tryFlux = async (): Promise<boolean> => {
+      if (fluxBlocked || !input.credentials.cloudflare) return false;
+      const cf = await requestCloudflareFluxImage({
+        prompt: slot.prompt,
+        cloudflare: input.credentials.cloudflare,
+        fetchImpl: input.fetchImpl,
+        timeoutMs: 14_000,
+      });
+      if (cf.imageUrl) {
+        // Generated art is prompted from the section subject, but a vision
+        // verifier (when configured) still gets the final say.
+        if (input.verifyImage) {
+          const acceptance = await acceptImage({
+            dataUrl: cf.imageUrl,
+            query: slot.prompt,
+            context,
+            verifier: input.verifyImage,
+          });
+          if (!acceptance.accepted) {
+            errors.push(`Illustration rejected: ${acceptance.reason}`);
+            return false;
+          }
+        }
+        dataUrl = cf.imageUrl;
+        source = "flux";
+        kind = "ai_illustration";
+        return true;
+      }
+      if (cf.error) {
+        errors.push(cf.error);
+        if (/\b401\b|\b403\b/i.test(cf.error)) {
+          fluxBlocked = true;
+          fluxAuthFailed = true;
+        } else if (/\b429\b/i.test(cf.error)) {
+          fluxBlocked = true;
+        }
+      }
+      return false;
+    };
+
     if (slot.sourceIntent === "real_photo") {
-      // Selective real-photo route: Pixabay (strictly image_type=photo) -> Unsplash -> Cloudflare FLUX fallback
-      if (input.credentials.pixabay?.trim()) {
-        const px = await requestPixabayImage({
-          apiKey: input.credentials.pixabay,
-          query: cleanQuery,
-          imageType: "photo",
-          orientation: "horizontal",
-          editorsChoiceFirst: true,
-          excludeAssetKeys: usedAssetKeys,
-          fetchImpl: input.fetchImpl,
-        });
-        if (px.imageUrl) {
-          dataUrl = px.imageUrl;
-          source = "pixabay";
-          kind = "real_photo";
-          pendingAssetKey = px.assetKey;
-        } else if (px.error) {
-          errors.push(px.error);
-        }
-      }
-
-      if (!dataUrl && input.credentials.unsplash?.trim()) {
-        const un = await requestUnsplashImage({
-          apiKey: input.credentials.unsplash,
-          query: cleanQuery,
-          orientation: "landscape",
-          excludeAssetKeys: usedAssetKeys,
-          fetchImpl: input.fetchImpl,
-        });
-        if (un.imageUrl) {
-          dataUrl = un.imageUrl;
-          source = "unsplash";
-          kind = "real_photo";
-          pendingAssetKey = un.assetKey;
-          attribution = un.colophonCredit ?? null;
-        } else if (un.error) {
-          errors.push(un.error);
-        }
-      }
-
-      // Failover to Cloudflare FLUX if no stock photo matched
-      if (!dataUrl && !fluxBlocked && input.credentials.cloudflare) {
-        const cf = await requestCloudflareFluxImage({
-          prompt: slot.prompt,
-          cloudflare: input.credentials.cloudflare,
-          fetchImpl: input.fetchImpl,
-          timeoutMs: 14_000,
-        });
-        if (cf.imageUrl) {
-          dataUrl = cf.imageUrl;
-          source = "flux";
-          kind = "ai_illustration";
-        } else if (cf.error) {
-          errors.push(cf.error);
-          if (/\b401\b|\b403\b/i.test(cf.error)) {
-            fluxBlocked = true;
-            fluxAuthFailed = true;
-          } else if (/\b429\b/i.test(cf.error)) {
-            fluxBlocked = true;
-          }
-        }
-      }
+      // Selective real-photo route: relevance-gated Pixabay/Unsplash, then FLUX.
+      const gotPhoto = await tryStockPhoto();
+      if (!gotPhoto && !fluxAuthFailed) await tryFlux();
     } else {
-      // Primary (~70-80%): Cloudflare Workers AI FLUX bespoke art
-      if (!fluxBlocked && input.credentials.cloudflare) {
-        const cf = await requestCloudflareFluxImage({
-          prompt: slot.prompt,
-          cloudflare: input.credentials.cloudflare,
-          fetchImpl: input.fetchImpl,
-          timeoutMs: 14_000,
-        });
-        if (cf.imageUrl) {
-          dataUrl = cf.imageUrl;
-          source = "flux";
-          kind = "ai_illustration";
-        } else if (cf.error) {
-          errors.push(cf.error);
-          if (/\b401\b|\b403\b/i.test(cf.error)) {
-            fluxBlocked = true;
-            fluxAuthFailed = true;
-          } else if (/\b429\b/i.test(cf.error)) {
-            fluxBlocked = true;
-          }
-        }
-      }
-
-      // If Cloudflare failed with 401/403 auth error, surface the error instead of flooding illustration slots with stock clip-art.
-      // Only fall back to selective real photography (image_type=photo, zero clip-art, zero duplicates) on quota/unavailable.
-      if (!dataUrl && !fluxAuthFailed && input.credentials.pixabay?.trim()) {
-        const px = await requestPixabayImage({
-          apiKey: input.credentials.pixabay,
-          query: cleanQuery,
-          imageType: "photo",
-          orientation: "horizontal",
-          editorsChoiceFirst: true,
-          excludeAssetKeys: usedAssetKeys,
-          fetchImpl: input.fetchImpl,
-        });
-        if (px.imageUrl) {
-          dataUrl = px.imageUrl;
-          source = "pixabay";
-          kind = "real_photo";
-          pendingAssetKey = px.assetKey;
-        } else if (px.error) {
-          errors.push(px.error);
-        }
-      }
-
-      if (!dataUrl && !fluxAuthFailed && input.credentials.unsplash?.trim()) {
-        const un = await requestUnsplashImage({
-          apiKey: input.credentials.unsplash,
-          query: cleanQuery,
-          orientation: "landscape",
-          excludeAssetKeys: usedAssetKeys,
-          fetchImpl: input.fetchImpl,
-        });
-        if (un.imageUrl) {
-          dataUrl = un.imageUrl;
-          source = "unsplash";
-          kind = "real_photo";
-          pendingAssetKey = un.assetKey;
-          attribution = un.colophonCredit ?? null;
-        } else if (un.error) {
-          errors.push(un.error);
-        }
-      }
+      // Primary (~70-80%): Cloudflare Workers AI FLUX bespoke art.
+      const gotFlux = await tryFlux();
+      // Auth failures must surface rather than flooding the book with stock art.
+      if (!gotFlux && !dataUrl && !fluxAuthFailed) await tryStockPhoto();
     }
 
-    if (!dataUrl && (input.includePollinations !== false || input.credentials.pollinations?.trim())) {
+    if (!dataUrl && !fluxAuthFailed && (input.includePollinations !== false || input.credentials.pollinations?.trim())) {
       const pol = await requestPollinationsImage({
         prompt: slot.prompt,
         apiKey: input.credentials.pollinations,
@@ -1003,11 +1111,14 @@ export async function illustrateChapter(input: {
     }
 
     if (dataUrl) {
-      const compressed = await compressImageDataUri(dataUrl, preset);
-      const safe = sanitizeImageSrc(compressed);
+      const compressed = await compressImageToPreset(dataUrl, preset);
+      const safe = compressed.ok ? sanitizeImageSrc(compressed.dataUrl) : "";
       const hash = safe ? imageContentHash(safe) : "";
-      const isStockSource = source === "pixabay" || source === "unsplash";
-      if (safe && (!isStockSource || !usedHashes.has(hash))) {
+      const isStockSource = (["pixabay", "unsplash"] as string[]).includes(source);
+      if (!compressed.ok) {
+        // Invalid or too-small output is dropped, never printed as-is.
+        errors.push(`Image skipped (${preset}): ${compressed.reason ?? "quality check failed"}.`);
+      } else if (safe && (!isStockSource || !usedHashes.has(hash))) {
         usedHashes.add(hash);
         if (pendingAssetKey) usedAssetKeys.add(pendingAssetKey);
         visuals.push({

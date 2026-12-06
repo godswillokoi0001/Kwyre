@@ -42,6 +42,8 @@ export interface ProviderAttemptResult {
   assetKey?: string;
   /** Photographer credit stored strictly for back-matter colophon when required (e.g. Unsplash). */
   colophonCredit?: string;
+  /** Provider-supplied description, used for metadata-level relevance checks. */
+  metadata?: { tags?: string | null; alt?: string | null; description?: string | null };
 }
 
 export interface ImagePoolRequest {
@@ -61,6 +63,11 @@ export interface ImagePoolRequest {
   excludeAssetKeys?: Set<string>;
   /** Default true in production; set false in unit tests simulating offline fallback. */
   includePollinations?: boolean;
+  /**
+   * Set false when no subject-grounded stock query exists. Stock providers are
+   * then skipped entirely instead of searching for "editorial workspace".
+   */
+  allowStock?: boolean;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
 }
@@ -108,12 +115,17 @@ export function cleanImagePrompt(prompt: string, maxChars = 2_000): string {
   return (prompt ?? "").replace(/\s+/g, " ").trim().slice(0, maxChars);
 }
 
+/**
+ * Cleans a provider query. There is deliberately no generic fallback: an empty
+ * query must stay empty so the caller can choose a typographic layout instead
+ * of asking a stock library for "editorial workspace"."
+ */
 export function cleanStockQuery(raw: string, maxChars = 100): string {
   const words = (raw ?? "")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return (words || "editorial workspace natural light").slice(0, maxChars);
+  return words.slice(0, maxChars);
 }
 
 function clampDim(value: number | undefined, fallback: number): number {
@@ -129,26 +141,106 @@ function normalizeImageMime(header: string | null): string | null {
   return clean;
 }
 
+/**
+ * Print-aware compression targets.
+ *
+ * At A4 with 18 mm margins the text block is ~174 mm wide:
+ *  - 1600 px ≈ 234 dpi, comfortably above the 200 dpi floor for offset print.
+ *  - 1200 px split art ≈ 175 dpi, still acceptable for a half-page image.
+ *  - 1200 × 1600 cover ≈ 145-175 dpi at full bleed, which is the practical
+ *    ceiling for a 1024 px AI-generated source without pretending it is more.
+ *
+ * `maxUpscale` is a quality ceiling, not a target: a source that needs more
+ * than this enlargement is rejected instead of being padded into a "high
+ * resolution" asset.
+ */
 export const IMAGE_COMPRESSION_PRESETS = {
-  cover: { width: 800, height: 1120, quality: 82 },
-  chapter_wide: { width: 900, height: 540, quality: 80 },
-  chapter_split: { width: 720, height: 540, quality: 80 },
+  cover: { width: 1200, height: 1600, quality: 86, maxUpscale: 1.75 },
+  chapter_wide: { width: 1600, height: 900, quality: 84, maxUpscale: 1.75 },
+  chapter_split: { width: 1200, height: 900, quality: 84, maxUpscale: 1.8 },
 } as const;
 
 export type ImageCompressionPreset = keyof typeof IMAGE_COMPRESSION_PRESETS;
 
-/** Compresses any raster base64 data URI to book-safe JPEG dimensions via sharp (flattens transparency to light paper). */
-export async function compressImageDataUri(
-  dataUrl: string,
-  preset: ImageCompressionPreset = "chapter_wide",
-): Promise<string> {
+/** Upper bound for one embedded image, keeping the PDF from bloating. */
+export const MAX_COMPRESSED_IMAGE_BYTES = 1_400 * 1024;
+
+/** < 150 dpi at the smallest printed width: not usable for print. */
+export const MIN_SOURCE_LONG_EDGE = 720;
+
+export interface CompressedImage {
+  ok: boolean;
+  dataUrl: string;
+  width: number;
+  height: number;
+  bytes: number;
+  /** True when the source was smaller than the target and was enlarged. */
+  upscaled: boolean;
+  sourceWidth: number;
+  sourceHeight: number;
+  reason?: string;
+}
+
+function decodeImageDataUri(dataUrl: string): Buffer | null {
   const clean = (dataUrl ?? "").trim();
   const match = clean.match(/^data:image\/(?:jpeg|jpg|png|webp);base64,([a-z0-9+/=\s]+)$/i);
-  if (!match) return clean;
+  if (!match) return null;
+  const raw = Buffer.from(match[1], "base64");
+  return raw.byteLength > 0 ? raw : null;
+}
+
+/**
+ * Compresses and validates one raster data URI for print.
+ *
+ * The result is only usable when the output really is a JPEG at the expected
+ * dimensions, under the byte budget, from a source large enough to print. A
+ * failed compression returns `ok: false` rather than the original (possibly
+ * huge or wrong-format) image.
+ */
+export async function compressImageToPreset(
+  dataUrl: string,
+  preset: ImageCompressionPreset = "chapter_wide",
+): Promise<CompressedImage> {
   const spec = IMAGE_COMPRESSION_PRESETS[preset];
+  const empty: CompressedImage = {
+    ok: false,
+    dataUrl: "",
+    width: 0,
+    height: 0,
+    bytes: 0,
+    upscaled: false,
+    sourceWidth: 0,
+    sourceHeight: 0,
+  };
+  const raw = decodeImageDataUri(dataUrl);
+  if (!raw) return { ...empty, reason: "The image is not a supported raster data URI." };
+
   try {
-    const raw = Buffer.from(match[1], "base64");
-    if (raw.byteLength === 0) return clean;
+    const source = await sharp(raw, { failOn: "none" }).rotate().metadata();
+    const sourceWidth = source.width ?? 0;
+    const sourceHeight = source.height ?? 0;
+    if (sourceWidth === 0 || sourceHeight === 0) {
+      return { ...empty, reason: "The image has no readable pixel dimensions." };
+    }
+    if (Math.max(sourceWidth, sourceHeight) < MIN_SOURCE_LONG_EDGE) {
+      return {
+        ...empty,
+        sourceWidth,
+        sourceHeight,
+        reason: `The source image is ${sourceWidth}×${sourceHeight}, below the ${MIN_SOURCE_LONG_EDGE}px print floor.`,
+      };
+    }
+
+    const scale = Math.max(spec.width / sourceWidth, spec.height / sourceHeight);
+    if (scale > spec.maxUpscale) {
+      return {
+        ...empty,
+        sourceWidth,
+        sourceHeight,
+        reason: `The source image is ${sourceWidth}×${sourceHeight}; reaching ${spec.width}×${spec.height} would enlarge it ${scale.toFixed(2)}× (limit ${spec.maxUpscale}×).`,
+      };
+    }
+
     const out = await sharp(raw, { failOn: "none" })
       .rotate()
       .flatten({ background: "#FAF9F7" })
@@ -157,28 +249,95 @@ export async function compressImageDataUri(
         height: spec.height,
         fit: "cover",
         position: "attention",
+        kernel: "lanczos3",
         withoutEnlargement: false,
       })
       .jpeg({ quality: spec.quality, mozjpeg: true })
       .toBuffer();
-    if (out.byteLength === 0) return clean;
-    return `data:image/jpeg;base64,${out.toString("base64")}`;
-  } catch {
-    return clean;
+
+    if (out.byteLength === 0) {
+      return { ...empty, sourceWidth, sourceHeight, reason: "Compression produced no bytes." };
+    }
+
+    // Verify what was actually produced instead of trusting the request.
+    const output = await sharp(out).metadata();
+    const width = output.width ?? 0;
+    const height = output.height ?? 0;
+    if (output.format !== "jpeg" || width !== spec.width || height !== spec.height) {
+      return {
+        ...empty,
+        sourceWidth,
+        sourceHeight,
+        reason: `Compression returned ${output.format ?? "unknown"} ${width}×${height} instead of JPEG ${spec.width}×${spec.height}.`,
+      };
+    }
+    if (out.byteLength > MAX_COMPRESSED_IMAGE_BYTES) {
+      return {
+        ...empty,
+        sourceWidth,
+        sourceHeight,
+        reason: `The compressed image is ${Math.round(out.byteLength / 1024)}KB, above the ${Math.round(
+          MAX_COMPRESSED_IMAGE_BYTES / 1024,
+        )}KB budget.`,
+      };
+    }
+
+    return {
+      ok: true,
+      dataUrl: `data:image/jpeg;base64,${out.toString("base64")}`,
+      width,
+      height,
+      bytes: out.byteLength,
+      upscaled: scale > 1.01,
+      sourceWidth,
+      sourceHeight,
+    };
+  } catch (error) {
+    return {
+      ...empty,
+      reason: `Compression failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
   }
+}
+
+/**
+ * Compresses any raster base64 data URI to a print-safe JPEG. Returns an empty
+ * string when the image cannot meet the quality floor, so callers fall back to
+ * a typographic layout rather than printing an invalid asset.
+ */
+export async function compressImageDataUri(
+  dataUrl: string,
+  preset: ImageCompressionPreset = "chapter_wide",
+): Promise<string> {
+  const result = await compressImageToPreset(dataUrl, preset);
+  return result.ok ? result.dataUrl : "";
 }
 
 async function toEmbeddedImageDataUri(bytes: Buffer, fallbackMime = "image/jpeg"): Promise<string> {
   try {
+    const source = await sharp(bytes, { failOn: "none" }).rotate().metadata();
+    const longEdge = Math.max(source.width ?? 0, source.height ?? 0);
+    if (longEdge < MIN_SOURCE_LONG_EDGE) {
+      throw new Error(
+        `The provider returned a ${source.width ?? 0}×${source.height ?? 0} image, below the ${MIN_SOURCE_LONG_EDGE}px print floor.`,
+      );
+    }
+    // Stock photos must never be enlarged; smaller-than-expected sources stay
+    // at their own resolution instead of being invented into print assets.
     const out = await sharp(bytes, { failOn: "none" })
       .rotate()
       .flatten({ background: "#FAF9F7" })
-      .resize({ width: 1_800, height: 1_800, fit: "inside", withoutEnlargement: true })
-      .jpeg({ quality: 84, mozjpeg: true })
+      .resize({ width: 2_400, height: 2_400, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 86, mozjpeg: true })
       .toBuffer();
+    if (out.byteLength === 0) throw new Error("The provider image could not be re-encoded.");
     return `data:image/jpeg;base64,${out.toString("base64")}`;
-  } catch {
-    return `data:${fallbackMime};base64,${bytes.toString("base64")}`;
+  } catch (error) {
+    if (error instanceof Error && /print floor|re-encoded/.test(error.message)) throw error;
+    if (fallbackMime === "image/jpeg" && bytes.byteLength <= MAX_IMAGE_BYTES) {
+      return `data:image/jpeg;base64,${bytes.toString("base64")}`;
+    }
+    throw new Error("The provider image is not a print-ready raster file.");
   }
 }
 
@@ -562,6 +721,7 @@ export async function requestPixabayImage(input: {
       note: first.photographer
         ? `Pixabay photo by ${first.photographer}.`
         : "Pixabay commercial-free photo.",
+      metadata: { tags: first.alt, alt: first.alt },
     };
   } catch (error) {
     return {
@@ -618,7 +778,14 @@ export async function requestUnsplashImage(input: {
       return { imageUrl: null, error: `Unsplash search failed (HTTP ${res.status}).` };
     }
     const data = (await res.json()) as {
-      results?: { id?: string; urls?: { regular?: string; full?: string }; user?: { name?: string } }[];
+      results?: {
+        id?: string;
+        urls?: { regular?: string; full?: string };
+        user?: { name?: string };
+        alt_description?: string | null;
+        description?: string | null;
+        tags?: { title?: string }[];
+      }[];
     };
     const candidates = (data.results ?? []).filter((entry) => {
       const candidateUrl = entry?.urls?.regular ?? entry?.urls?.full ?? "";
@@ -654,6 +821,11 @@ export async function requestUnsplashImage(input: {
       note: first?.user?.name
         ? `Unsplash photo by ${first.user.name}.`
         : "Unsplash editorial photo.",
+      metadata: {
+        alt: first?.alt_description ?? null,
+        description: first?.description ?? null,
+        tags: (first?.tags ?? []).map((tag) => tag?.title).filter(Boolean).join(" "),
+      },
     };
   } catch (error) {
     return {
@@ -797,6 +969,10 @@ export async function generateImageFromPool(
     if (provider === "pixabay") {
       const key = credentials.pixabay?.trim();
       if (!key) continue;
+      if (input.allowStock === false || !(input.stockQuery ?? "").trim()) {
+        errors.push("Stock photography skipped: no subject-grounded search query.");
+        continue;
+      }
       const result = await requestPixabayImage({
         apiKey: key,
         query: stockQuery,
@@ -824,6 +1000,10 @@ export async function generateImageFromPool(
     if (provider === "unsplash") {
       const key = credentials.unsplash?.trim();
       if (!key) continue;
+      if (input.allowStock === false || !(input.stockQuery ?? "").trim()) {
+        errors.push("Stock photography skipped: no subject-grounded search query.");
+        continue;
+      }
       const result = await requestUnsplashImage({
         apiKey: key,
         query: stockQuery,

@@ -1,6 +1,5 @@
-import { apiViewer, okResponse } from "@/lib/api";
+import { apiViewer, okResponse, apiStore } from "@/lib/api";
 import { resolveCredential } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import type { WhopOverview } from "@/lib/types";
 import { fetchWhopSales } from "@/lib/whop/listing";
 
@@ -12,7 +11,11 @@ export async function GET() {
   const auth = await apiViewer();
   if ("response" in auth) return auth.response;
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   const listings = await store.listWhopListings(auth.viewer.userId);
   const credential = await resolveCredential(auth.viewer.userId, "whop");
 

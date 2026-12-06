@@ -1,5 +1,4 @@
-import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
-import { getStore } from "@/lib/store";
+import { apiViewer, errorResponse, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { countWords } from "@/lib/text";
 import type { Citation } from "@/lib/types";
 import type { ChapterPatch } from "@/lib/store/types";
@@ -26,7 +25,11 @@ export async function PATCH(
   const index = Number(chapterIndex);
   if (!Number.isInteger(index) || index < 1) return errorResponse("Invalid chapter index.", 400);
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   const project = await store.getProject(auth.viewer.userId, id);
   if (!project) return errorResponse("Project not found.", 404);
 
@@ -81,7 +84,9 @@ export async function DELETE(
   const index = Number(chapterIndex);
   if (!Number.isInteger(index) || index < 1) return errorResponse("Invalid chapter index.", 400);
   try {
-    const deleted = await getStore().deleteChapter(auth.viewer.userId, id, index);
+    const storeLookup1 = apiStore();
+    if ("response" in storeLookup1) return storeLookup1.response;
+    const deleted = await storeLookup1.store.deleteChapter(auth.viewer.userId, id, index);
     if (!deleted) return errorResponse("Chapter not found.", 404);
     return okResponse({ deleted: true });
   } catch (error) {

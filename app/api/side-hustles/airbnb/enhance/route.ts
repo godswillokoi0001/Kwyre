@@ -1,4 +1,4 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import {
   buildAirbnbOutreach,
   buildAirbnbTitle,
@@ -6,7 +6,6 @@ import {
   enhanceListingPhoto,
 } from "@/lib/sideHustles/airbnb";
 import { getCloudflareCredential } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import type { SideHustleProject } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -36,7 +35,11 @@ export async function POST(request: Request) {
     );
   }
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   const existing =
     typeof body.projectId === "string" && body.projectId.trim()
       ? await store.getSideHustle(auth.viewer.userId, body.projectId.trim())

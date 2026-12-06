@@ -1,4 +1,4 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { discoverCreators, type CreatorPlatformFilter } from "@/lib/creators/discover";
 import { searchYouTubeChannels } from "@/lib/creators/youtube";
 import { isCreatorPlatform } from "@/lib/types";
@@ -6,7 +6,6 @@ import { runApifySearch } from "@/lib/search/apify";
 import { emptySearchWarning, mergeWarnings } from "@/lib/search/warnings";
 import { cascadeSearch } from "@/lib/search/webSearch";
 import { getSearchKeys, resolveCredential } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import { clampInt } from "@/lib/text";
 
 export const runtime = "nodejs";
@@ -49,7 +48,11 @@ export async function POST(request: Request) {
     return errorResponse("The follower minimum is higher than the maximum.", 400);
   }
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   let projectId: string | null = null;
   if (typeof body.projectId === "string" && body.projectId.trim()) {
     const project = await store.getProject(auth.viewer.userId, body.projectId.trim());

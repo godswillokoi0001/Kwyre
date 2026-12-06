@@ -1,5 +1,6 @@
 import { signOut } from "@/app/login/actions";
 import type { Viewer } from "@/lib/auth";
+import type { StoreMode } from "@/lib/store/config";
 import { Brand } from "./Brand";
 import { NavLinks } from "./NavLinks";
 import { MobileMoreSheet } from "./ui/MobileMoreSheet";
@@ -13,7 +14,7 @@ export function AppShell({
 }: {
   children: React.ReactNode;
   viewer: Viewer;
-  storeMode: "local" | "supabase";
+  storeMode: StoreMode;
 }) {
   return (
     <div className="min-h-screen bg-canvas">
@@ -26,10 +27,18 @@ export function AppShell({
         <div className="mt-auto space-y-3 border-t border-line pt-4">
           <div className="rounded-lg border border-line bg-paper px-3 py-2">
             <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-              {storeMode === "local" ? "Local workspace" : "Signed in"}
+              {storeMode === "local"
+                ? "Local workspace"
+                : storeMode === "unconfigured"
+                  ? "Storage not configured"
+                  : "Signed in"}
             </p>
             <p className="mt-0.5 truncate text-xs text-ink">
-              {viewer.mode === "local" ? "No Supabase keys needed" : viewer.email}
+              {storeMode === "unconfigured"
+                ? "Supabase storage is required in production"
+                : viewer.mode === "local"
+                  ? "No Supabase keys needed"
+                  : viewer.email}
             </p>
           </div>
           {viewer.mode === "supabase" ? (

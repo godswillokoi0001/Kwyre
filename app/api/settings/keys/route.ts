@@ -1,4 +1,4 @@
-import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { authConfigured } from "@/lib/auth";
 import {
   KEYLESS_BANNER,
@@ -8,7 +8,7 @@ import {
   removeProviderKey,
   saveProviderKey,
 } from "@/lib/settings";
-import { getStore, getStoreMode } from "@/lib/store";
+import { getStoreMode } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,7 +66,11 @@ export async function PATCH(request: Request) {
     return errorResponse("Provide isActive (true or false).", 400);
   }
 
-  await getStore().updateProviderKeyHealth(auth.viewer.userId, body.provider, {
+  const storeLookup1 = apiStore();
+
+  if ("response" in storeLookup1) return storeLookup1.response;
+
+  await storeLookup1.store.updateProviderKeyHealth(auth.viewer.userId, body.provider, {
     isActive: body.isActive,
   });
   const keys = await listPublicKeys(auth.viewer.userId);

@@ -1,4 +1,4 @@
-import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, apiStore } from "@/lib/api";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
 import { LLMGateway } from "@/lib/llm/gateway";
 import {
@@ -9,7 +9,6 @@ import {
 } from "@/lib/media/creativeDirector";
 import { isEditorialArchetypeId } from "@/lib/types";
 import { getGatewayKeys, getImagePoolCredentials } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -43,7 +42,11 @@ export async function POST(
 
   const density: VisualDensity = body.density === "rich" ? "rich" : "balanced";
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   const project = await store.getProject(auth.viewer.userId, id);
   if (!project) return errorResponse("Project not found.", 404);
 

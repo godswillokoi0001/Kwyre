@@ -1,11 +1,10 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import {
   buildDesignSpec,
   designSpecToArtDirection,
   readDesignSpec,
 } from "@/lib/pdf/archetypes";
 import { buildArtDirection, parseArtDirectionInput } from "@/lib/pdf/artDirection";
-import { getStore } from "@/lib/store";
 import { isVisualStyleId } from "@/lib/visuals/styles";
 import {
   isDesignStatus,
@@ -44,7 +43,9 @@ export async function PATCH(
   const auth = await apiViewer();
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
-  const store = getStore();
+  const storeLookup = apiStore();
+  if ("response" in storeLookup) return storeLookup.response;
+  const store = storeLookup.store;
   const project = await store.getProject(auth.viewer.userId, id);
   if (!project) return errorResponse("Project not found.", 404);
 
@@ -207,7 +208,9 @@ export async function DELETE(
   const { id } = await context.params;
 
   try {
-    const deleted = await getStore().deleteProject(auth.viewer.userId, id);
+    const storeLookup1 = apiStore();
+    if ("response" in storeLookup1) return storeLookup1.response;
+    const deleted = await storeLookup1.store.deleteProject(auth.viewer.userId, id);
     if (!deleted) return errorResponse("Project not found.", 404);
     return okResponse({ deletedId: id });
   } catch (error) {

@@ -15,6 +15,7 @@ import type {
   WhopListing,
 } from "@/lib/types";
 import { isThemeId } from "@/lib/types";
+import { StorageConfigurationError } from "./config";
 import type {
   ChapterPatch,
   ChapterSeed,
@@ -75,6 +76,14 @@ export class LocalStore implements WorkspaceStore {
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(filePath?: string) {
+    // The JSON file is a `next dev` convenience. Production must use Supabase,
+    // otherwise user projects would be written to a container filesystem that
+    // disappears on the next deploy.
+    if (process.env.NODE_ENV === "production" && !filePath) {
+      throw new StorageConfigurationError(
+        "Local storage is disabled in production. Configure Supabase authentication and SUPABASE_SERVICE_ROLE_KEY.",
+      );
+    }
     this.file = filePath ?? path.join(process.cwd(), ".data", "store.json");
   }
 

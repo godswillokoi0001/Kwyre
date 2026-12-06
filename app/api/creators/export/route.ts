@@ -1,11 +1,10 @@
-import { apiViewer, errorResponse } from "@/lib/api";
+import { apiViewer, errorResponse, apiStore } from "@/lib/api";
 import {
   creatorExportFilename,
   creatorsToCsv,
   creatorsToExportJson,
 } from "@/lib/creators/export";
 import { isCreatorOutreachStatus } from "@/lib/types";
-import { getStore } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,7 +18,11 @@ export async function GET(request: Request) {
   const status = url.searchParams.get("status");
   const contact = url.searchParams.get("contact");
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   let creators = await store.listCreators(auth.viewer.userId);
   if (status && isCreatorOutreachStatus(status)) {
     creators = creators.filter((lead) => lead.outreachStatus === status);

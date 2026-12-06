@@ -1,11 +1,10 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import {
   extractVisualBlocks,
   removeVisualBlocks,
   upsertVisualBlock,
   validateVisualBlock,
 } from "@/lib/pdf/visualBlocks";
-import { getStore } from "@/lib/store";
 import {
   buildChapterVisualBlock,
   isVisualBlockType,
@@ -56,7 +55,11 @@ export async function POST(
       return errorResponse("Unknown chart action.", 400);
     }
 
-    const store = getStore();
+    const storeLookup = apiStore();
+
+    if ("response" in storeLookup) return storeLookup.response;
+
+    const store = storeLookup.store;
     const project = await store.getProject(auth.viewer.userId, id);
     if (!project) return errorResponse("Project not found.", 404);
 

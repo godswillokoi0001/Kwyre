@@ -1,4 +1,4 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { LLMGateway } from "@/lib/llm/gateway";
 import { emptySearchWarning } from "@/lib/search/warnings";
 import { ideaTitles, searchAngleSignals } from "@/lib/sideHustles/ideas";
@@ -12,7 +12,6 @@ import {
   type ShortsInput,
 } from "@/lib/sideHustles/shorts";
 import { getGatewayKeys, getSearchKeys } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import type { SideHustleProject } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -45,7 +44,11 @@ export async function POST(request: Request) {
   };
   if (input.topic.length < 3) return errorResponse("Add a topic for the Short.", 400);
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   const existing =
     typeof body.projectId === "string" && body.projectId.trim()
       ? await store.getSideHustle(auth.viewer.userId, body.projectId.trim())

@@ -1,7 +1,6 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { sanitizeForPostgresJson } from "@/lib/json/postgresSanitize";
 import { getGatewayKeys, getSearchKeys } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import type { ResearchIdea } from "@/lib/types";
 import { logResearchFailure } from "@/lib/search/researchErrors";
 import {
@@ -34,7 +33,9 @@ export async function POST(request: Request) {
         ? body.nicheOrSeed
         : "";
   const seed = rawSeed.trim().slice(0, 160);
-  const store = getStore();
+  const storeLookup = apiStore();
+  if ("response" in storeLookup) return storeLookup.response;
+  const store = storeLookup.store;
   const project =
     typeof body.projectId === "string"
       ? await store.getProject(auth.viewer.userId, body.projectId)

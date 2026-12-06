@@ -1,5 +1,4 @@
-import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
-import { getStore } from "@/lib/store";
+import { apiViewer, errorResponse, okResponse, readJsonBody, apiStore } from "@/lib/api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +17,9 @@ export async function POST(
     return errorResponse("Provide chapterIndex and direction (up/down).", 400);
   }
   try {
-    const chapters = await getStore().moveChapter(auth.viewer.userId, id, index, direction);
+    const storeLookup1 = apiStore();
+    if ("response" in storeLookup1) return storeLookup1.response;
+    const chapters = await storeLookup1.store.moveChapter(auth.viewer.userId, id, index, direction);
     return okResponse({ chapters });
   } catch (error) {
     return errorResponse(error instanceof Error ? error.message : "Move failed.", 400);

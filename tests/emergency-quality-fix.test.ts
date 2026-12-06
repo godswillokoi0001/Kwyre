@@ -21,8 +21,8 @@ describe("Emergency quality fixes: Media, PDF Integrity, Layout & Voice Discover
     // 1. Transparent PNG must flatten onto light cream (#FAF9F7), never solid black
     const transparentPng = await sharp({
       create: {
-        width: 40,
-        height: 40,
+        width: 1024,
+        height: 1024,
         channels: 4,
         background: { r: 255, g: 0, b: 0, alpha: 0 },
       },

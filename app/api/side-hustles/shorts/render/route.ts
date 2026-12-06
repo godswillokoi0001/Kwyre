@@ -2,9 +2,8 @@ import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, apiStore } from "@/lib/api";
 import { decodeDataUrl } from "@/lib/sideHustles/media";
-import { getStore } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -70,7 +69,11 @@ export async function POST(request: Request) {
   const id = new URL(request.url).searchParams.get("id") ?? "";
   if (!id) return errorResponse("Open a Shorts project first.", 400);
 
-  const project = await getStore().getSideHustle(auth.viewer.userId, id);
+  const storeLookup1 = apiStore();
+
+  if ("response" in storeLookup1) return storeLookup1.response;
+
+  const project = await storeLookup1.store.getSideHustle(auth.viewer.userId, id);
   if (!project || project.moduleType !== "shorts") {
     return errorResponse("Shorts project not found.", 404);
   }

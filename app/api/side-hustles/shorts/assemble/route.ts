@@ -1,4 +1,4 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { cleanStockQuery, generateImageFromPool } from "@/lib/media/imagePool";
 import {
   buildProductionSheet,
@@ -8,7 +8,6 @@ import {
   type ShortsScript,
 } from "@/lib/sideHustles/shorts";
 import { getImagePoolCredentials } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import type { SideHustleProject } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -32,7 +31,11 @@ export async function POST(request: Request) {
   const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
   if (!projectId) return errorResponse("Generate a script first.", 400);
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   const project = await store.getSideHustle(auth.viewer.userId, projectId);
   if (!project || project.moduleType !== "shorts") {
     return errorResponse("Shorts project not found.", 404);

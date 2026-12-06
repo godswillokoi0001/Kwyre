@@ -1,8 +1,7 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { canonicalProfileUrl, creatorProfileFromUrl } from "@/lib/creators/url";
 import { scoreNicheFit } from "@/lib/creators/discover";
 import { isCreatorPlatform, isCreatorOutreachStatus } from "@/lib/types";
-import { getStore } from "@/lib/store";
 import { truncate } from "@/lib/text";
 
 export const runtime = "nodejs";
@@ -17,7 +16,11 @@ export async function GET(request: Request) {
   const contact = url.searchParams.get("contact");
   const projectId = url.searchParams.get("projectId");
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   let creators = await store.listCreators(auth.viewer.userId);
   if (status && isCreatorOutreachStatus(status)) {
     creators = creators.filter((lead) => lead.outreachStatus === status);
@@ -55,7 +58,11 @@ export async function POST(request: Request) {
     );
   }
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   const niche = typeof body.niche === "string" ? body.niche.trim().slice(0, 160) : "";
   let projectId: string | null = null;
   if (typeof body.projectId === "string" && body.projectId.trim()) {

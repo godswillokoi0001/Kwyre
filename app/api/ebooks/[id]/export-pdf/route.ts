@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
-import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
-import { describePdf, validatePdfBuffer } from "@/lib/pdf/validate";
+import { apiViewer, errorResponse, messageOf, okResponse, apiStore } from "@/lib/api";
+import { describePdf, validatePdfDocument } from "@/lib/pdf/validate";
 import { exportProjectPdf, selectPublicationChapters } from "@/lib/pdf/export";
-import { getStore } from "@/lib/store";
 import { slugify } from "@/lib/text";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
 
@@ -19,7 +18,11 @@ export async function POST(
     if ("response" in auth) return auth.response;
     const { id } = await context.params;
 
-    const store = getStore();
+    const storeLookup = apiStore();
+
+    if ("response" in storeLookup) return storeLookup.response;
+
+    const store = storeLookup.store;
     const project = await store.getProject(auth.viewer.userId, id);
     if (!project) return errorResponse("Project not found.", 404);
     if (!project.outline) return errorResponse("Generate the outline before exporting.", 400);
@@ -49,7 +52,10 @@ export async function POST(
     const previewUrl = `/api/ebooks/${project.id}/preview-html?print=1${coverLayout ? `&layout=${coverLayout}` : ""}`;
 
     if (result.pdf) {
-      const validation = validatePdfBuffer(result.pdf);
+      const validation = await validatePdfDocument(result.pdf, {
+        requireA4: true,
+        requireText: true,
+      });
       if (!validation.ok) {
         return errorResponse(
           `PDF rendering failed integrity validation: ${validation.problems.join(" ")}`,

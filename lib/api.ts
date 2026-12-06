@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { getViewer, type Viewer } from "@/lib/auth";
+import { getStore, StorageConfigurationError } from "@/lib/store";
+import type { WorkspaceStore } from "@/lib/store";
 
 export const ROUTE_RUNTIME = "nodejs";
 
@@ -45,4 +47,26 @@ export async function apiViewer(): Promise<{ viewer: Viewer } | { response: Next
 
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Resolves the workspace store for an API route.
+ *
+ * When production storage is misconfigured this returns a clear 503 instead of
+ * throwing out of the route (which would surface as an opaque 500).
+ */
+export function apiStore(): { store: WorkspaceStore } | { response: NextResponse } {
+  try {
+    return { store: getStore() };
+  } catch (error) {
+    if (error instanceof StorageConfigurationError) {
+      return {
+        response: errorResponse(error.message, 503, {
+          code: error.code,
+          missing: error.missing,
+        }),
+      };
+    }
+    throw error;
+  }
 }

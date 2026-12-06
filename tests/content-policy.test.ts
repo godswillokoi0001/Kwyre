@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   auditManuscript,
   enforceEditorialContent,
+  findAllCode,
   findCodeBlocks,
+  findUnfencedCode,
   publicationAllowsCode,
   repairEditorialCode,
 } from "@/lib/ebooks/contentPolicy";
@@ -227,5 +229,123 @@ describe("publication brief", () => {
     const prompt = briefToPrompt(brief);
     expect(prompt).toContain("PUBLICATION BRIEF");
     expect(prompt).toContain("Code policy: NO code blocks");
+  });
+});
+
+describe("unfenced code in a reader-facing publication", () => {
+  const JSON_PAYLOAD = [
+    "The endpoint answered with this payload:",
+    "",
+    "{",
+    '  "user_id": "u_19",',
+    '  "plan": "pro",',
+    '  "tokens_left": 42',
+    "}",
+    "",
+    "Readers never need the payload itself, only the outcome.",
+  ].join("\n");
+
+  const SHELL_DUMP = [
+    "Run these before publishing:",
+    "",
+    "$ npm ci",
+    "$ npm run build",
+    "$ npx convex deploy --yes",
+    "",
+    "The publish step then runs automatically.",
+  ].join("\n");
+
+  const CONFIG_DUMP = [
+    "Set the following:",
+    "",
+    "SUPABASE_URL=https://project.supabase.co",
+    "SUPABASE_ANON_KEY=public-anon-key",
+    "SUPABASE_SERVICE_ROLE_KEY=service-role-key",
+    "",
+    "Nothing else is required.",
+  ].join("\n");
+
+  const PROSE = [
+    "A well built API returns JSON, and a screen reader announces the HTML elements that the page exposes.",
+    "",
+    "CSS controls contrast ratios, while JavaScript can update the DOM when a user filters a list. A configuration file stores values such as the base URL, and the documentation explains each field in plain language.",
+    "",
+    "Use the <button> element rather than a clickable <div> when the action submits something, and give the HTML heading levels a logical order.",
+  ].join("\n");
+
+  it("detects raw JSON payloads without a fence", () => {
+    const findings = findUnfencedCode(JSON_PAYLOAD);
+    expect(findings.map((finding) => finding.kind)).toContain("json_payload");
+    expect(findings[0].excerpt).toContain("user_id");
+  });
+
+  it("detects shell command transcripts without a fence", () => {
+    const findings = findUnfencedCode(SHELL_DUMP);
+    expect(findings.map((finding) => finding.kind)).toContain("shell_commands");
+  });
+
+  it("detects configuration dumps without a fence", () => {
+    const findings = findUnfencedCode(CONFIG_DUMP);
+    expect(findings.map((finding) => finding.kind)).toContain("config_dump");
+  });
+
+  it("leaves prose that discusses APIs, HTML, CSS and JavaScript alone", () => {
+    expect(findUnfencedCode(PROSE)).toHaveLength(0);
+    expect(findAllCode(PROSE)).toHaveLength(0);
+    expect(repairEditorialCode(PROSE).markdown).toBe(PROSE);
+  });
+
+  it("repairs each unfenced payload into coherent prose", () => {
+    for (const document of [JSON_PAYLOAD, SHELL_DUMP, CONFIG_DUMP]) {
+      const repaired = repairEditorialCode(document);
+      expect(repaired.removedUnfenced).toBeGreaterThan(0);
+      expect(repaired.markdown).not.toContain("SUPABASE_SERVICE_ROLE_KEY");
+      expect(repaired.markdown).not.toContain('"user_id"');
+      expect(repaired.markdown).not.toContain("npm ci");
+      // The surrounding prose survives.
+      expect(repaired.markdown.length).toBeGreaterThan(20);
+    }
+  });
+
+  it("reports unfenced code as a critical manuscript issue with the chapter named", () => {
+    const issues = auditManuscript(
+      [
+        {
+          chapterIndex: 4,
+          title: "The publish checklist",
+          contentMarkdown: `${JSON_PAYLOAD}\n\n${"More reader-facing prose.".repeat(12)}`,
+        },
+      ],
+      NON_CODE_INTENT,
+    );
+    const finding = issues.find((issue) => issue.code === "unfenced_code");
+    expect(finding?.level).toBe("critical");
+    expect(finding?.chapterIndex).toBe(4);
+    expect(finding?.message).toContain("The publish checklist");
+    expect(finding?.excerpt).toBeTruthy();
+  });
+
+  it("keeps intentional unfenced examples in a programming publication", () => {
+    const issues = auditManuscript(
+      [
+        {
+          chapterIndex: 1,
+          title: "Your first component",
+          contentMarkdown: `${SHELL_DUMP}\n\n${"Explanation prose for the example.".repeat(12)}`,
+        },
+      ],
+      PROGRAMMING_INTENT,
+    );
+    expect(issues.some((issue) => issue.code === "unfenced_code")).toBe(false);
+    expect(enforceEditorialContent(SHELL_DUMP, PROGRAMMING_INTENT).markdown).toBe(SHELL_DUMP);
+  });
+
+  it("honours an explicit brief decision over title keywords", () => {
+    expect(
+      publicationAllowsCode({ title: "A JavaScript Tutorial", allowsCode: false }),
+    ).toBe(false);
+    expect(
+      publicationAllowsCode({ title: "A quiet book about rest", allowsCode: true }),
+    ).toBe(true);
   });
 });

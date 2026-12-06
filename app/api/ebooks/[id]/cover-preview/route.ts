@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { apiViewer, errorResponse, messageOf } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, apiStore } from "@/lib/api";
 import { isCoverLayoutId, renderCoverPreviewDocument } from "@/lib/cover/layouts";
 import { magazineCss } from "@/lib/pdf/magazineCss";
 import { autoArtDirection } from "@/lib/pdf/artDirection";
@@ -9,7 +9,6 @@ import {
   buildBookModel,
   renderBlueprintCoverDocument,
 } from "@/lib/pdf/blueprints";
-import { getStore } from "@/lib/store";
 import { countWords } from "@/lib/text";
 import { isEditorialArchetypeId, isPublicationBlueprintId } from "@/lib/types";
 
@@ -24,7 +23,9 @@ export async function GET(
     const auth = await apiViewer();
     if ("response" in auth) return auth.response;
     const { id } = await context.params;
-    const project = await getStore().getProject(auth.viewer.userId, id);
+    const storeLookup1 = apiStore();
+    if ("response" in storeLookup1) return storeLookup1.response;
+    const project = await storeLookup1.store.getProject(auth.viewer.userId, id);
     if (!project) return errorResponse("Project not found.", 404);
 
     const searchParams = new URL(request.url).searchParams;

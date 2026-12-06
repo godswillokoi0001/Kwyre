@@ -7,6 +7,7 @@ import {
   type ImagePoolCredentials,
   type ImageProviderId,
 } from "@/lib/media/imagePool";
+import { buildImageContext, evaluateStockQuery } from "@/lib/media/relevance";
 import type { CoverLayoutId } from "./layouts";
 
 export interface CoverRequest {
@@ -124,6 +125,22 @@ export async function generateCover(request: CoverRequest): Promise<CoverResult>
     pollinations: request.pollinations,
   };
 
+  // Stock cover photography must belong to the subject. The subject words come
+  // from the title and niche; a query that only names generic objects is not
+  // sent to a stock library at all.
+  const subjectText = `${request.title} ${request.niche ?? ""} ${request.subtitle}`.trim();
+  const stockQuery = `${request.niche || request.title} ${request.title}`.trim();
+  const stockVerdict = evaluateStockQuery(
+    stockQuery,
+    buildImageContext({
+      subject: subjectText,
+      niche: request.niche,
+      audience: request.targetBuyer,
+      chapterTitle: request.title,
+      purpose: "cover",
+    }),
+  );
+
   const result = await generateImageFromPool({
     prompt: buildCoverArtPrompt(
       request.title,
@@ -133,7 +150,8 @@ export async function generateCover(request: CoverRequest): Promise<CoverResult>
       request.targetBuyer,
       request.archetype,
     ),
-    stockQuery: cleanStockQuery(`${request.niche || request.title} editorial`),
+    stockQuery: stockVerdict.accepted ? cleanStockQuery(stockVerdict.query) : "",
+    allowStock: stockVerdict.accepted,
     imageType: "photo",
     orientation: "vertical",
     width: 1024,

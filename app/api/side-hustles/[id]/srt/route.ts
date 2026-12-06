@@ -1,5 +1,4 @@
-import { apiViewer, errorResponse } from "@/lib/api";
-import { getStore } from "@/lib/store";
+import { apiViewer, errorResponse, apiStore } from "@/lib/api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +11,11 @@ export async function GET(
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
 
-  const project = await getStore().getSideHustle(auth.viewer.userId, id);
+  const storeLookup1 = apiStore();
+
+  if ("response" in storeLookup1) return storeLookup1.response;
+
+  const project = await storeLookup1.store.getSideHustle(auth.viewer.userId, id);
   if (!project || project.moduleType !== "shorts") {
     return errorResponse("Shorts project not found.", 404);
   }

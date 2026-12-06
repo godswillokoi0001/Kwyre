@@ -10,11 +10,12 @@ import {
   type ManuscriptIssue,
 } from "@/lib/ebooks/contentPolicy";
 import { briefForProject } from "@/lib/ebooks/publicationBrief";
+import { assessPublicationDrift } from "@/lib/ebooks/topicDrift";
 import { renderPdfWithCloudflare } from "./browserRender";
 import { renderEbookHtml, type RenderChapter } from "./ebookTemplate";
 import { autoArtDirection } from "./artDirection";
 import { buildDesignSpec, designSpecToArtDirection } from "./archetypes";
-import { describePdf, validatePdfBuffer } from "./validate";
+import { describePdf, validatePdfDocument } from "./validate";
 import type { CoverLayoutId } from "@/lib/cover/layouts";
 
 /**
@@ -43,6 +44,8 @@ export function preparePublicationChapters(
     niche: project.selectedTopic ?? project.nicheQuery,
     targetBuyer: project.targetBuyer ?? project.outline?.target_buyer,
     corePromise: project.corePromise ?? project.outline?.core_promise,
+    // The brief decides the format once; no stage re-guesses it from the title.
+    allowsCode: brief.allowsCode,
   };
   if (brief.allowsCode) return chapters;
   return chapters.map((chapter) => {
@@ -54,20 +57,45 @@ export function preparePublicationChapters(
 
 /** Runs the final manuscript integrity gate over the assembled publication. */
 export function auditPublication(project: EbookProject, chapters: EbookChapter[]): ManuscriptIssue[] {
-  return auditManuscript(
+  const brief = briefForProject(project);
+  const intent = {
+    title: project.outline?.title,
+    subtitle: project.outline?.subtitle,
+    niche: project.selectedTopic ?? project.nicheQuery,
+    targetBuyer: project.targetBuyer ?? project.outline?.target_buyer,
+    corePromise: project.corePromise ?? project.outline?.core_promise,
+    allowsCode: brief.allowsCode,
+  };
+  const issues = auditManuscript(
     chapters.map((chapter) => ({
       chapterIndex: chapter.chapterIndex,
       title: chapter.title,
       contentMarkdown: chapter.contentMarkdown ?? "",
     })),
-    {
-      title: project.outline?.title,
-      subtitle: project.outline?.subtitle,
-      niche: project.selectedTopic ?? project.nicheQuery,
-      targetBuyer: project.targetBuyer ?? project.outline?.target_buyer,
-      corePromise: project.corePromise ?? project.outline?.core_promise,
-    },
+    intent,
   );
+
+  // Topic drift is reported at export as a warning with the measured evidence,
+  // not an invented score. Blocking is left to the chapter-writing retry.
+  const drift = assessPublicationDrift(
+    chapters.map((chapter) => ({
+      chapterIndex: chapter.chapterIndex,
+      title: chapter.title,
+      summary: chapter.summary,
+      contentMarkdown: chapter.contentMarkdown ?? "",
+    })),
+    brief,
+  );
+  for (const entry of [...drift.drifted, ...drift.thin]) {
+    issues.push({
+      level: "warning",
+      code: "topic_drift",
+      chapterIndex: entry.chapterIndex,
+      chapterTitle: entry.title,
+      message: `Chapter ${entry.chapterIndex} ("${entry.title}") may drift from the brief (${entry.verdict}, score ${entry.score}). ${entry.reasons.join(" ")}`,
+    });
+  }
+  return issues;
 }
 
 export function toRenderChapters(chapters: EbookChapter[]): RenderChapter[] {
@@ -230,8 +258,8 @@ export async function exportProjectPdf(input: {
     };
   }
 
-  // A 200 response is not proof the settings were applied: inspect the file.
-  const validation = validatePdfBuffer(pdf);
+  // A 200 response is not proof the settings were applied: parse the file.
+  const validation = await validatePdfDocument(pdf, { requireA4: true, requireText: true });
   if (!validation.ok) {
     return {
       mode: "error",

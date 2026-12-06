@@ -1,7 +1,6 @@
-import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, apiStore } from "@/lib/api";
 import { generateCover } from "@/lib/cover/cover";
 import { getImagePoolCredentials } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
 
 export const runtime = "nodejs";
@@ -16,7 +15,11 @@ export async function POST(
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   const project = await store.getProject(auth.viewer.userId, id);
   if (!project) return errorResponse("Project not found.", 404);
   if (!project.outline) return errorResponse("Generate the outline before designing a cover.", 400);

@@ -1,4 +1,4 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { checkTopicDrift } from "@/lib/ebooks/topicGuard";
 import {
   GatewayFormatError,
@@ -8,7 +8,6 @@ import {
 } from "@/lib/llm/gateway";
 import { PLAN_SYSTEM, buildPlanPrompt } from "@/lib/prompts";
 import { getGatewayKeys } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import type { ChapterSeed } from "@/lib/store/types";
 import type { EbookOutline, OutlineChapter, ResearchIdea } from "@/lib/types";
 import { truncate } from "@/lib/text";
@@ -84,7 +83,9 @@ export async function POST(
     if (!selectedSubtitle) return errorResponse("Enter a specific subtitle between 5 and 180 characters.", 400);
   }
   const { id } = await context.params;
-  const store = getStore();
+  const storeLookup = apiStore();
+  if ("response" in storeLookup) return storeLookup.response;
+  const store = storeLookup.store;
   const project = await store.getProject(auth.viewer.userId, id);
   if (!project) return errorResponse("Project not found.", 404);
   if (!project.selectedTopic) {

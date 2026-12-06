@@ -1,6 +1,5 @@
-import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { getSearchKeys } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import { researchErrorResponse } from "@/lib/search/researchErrors";
 import { scanAcceptance, scanFailureMessage, scanRecentPain } from "@/lib/search/trendPipeline";
 
@@ -30,7 +29,9 @@ export async function POST(request: Request) {
         : 0;
 
     stage = "initialize workspace store";
-    const store = getStore();
+    const storeLookup = apiStore();
+    if ("response" in storeLookup) return storeLookup.response;
+    const store = storeLookup.store;
     let project = null;
     if (typeof body.projectId === "string") {
       stage = "load ebook project";

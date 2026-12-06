@@ -1,6 +1,5 @@
-import { apiViewer, errorResponse, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { isCreatorOutreachStatus } from "@/lib/types";
-import { getStore } from "@/lib/store";
 import { truncate } from "@/lib/text";
 import type { CreatorPatch } from "@/lib/store/types";
 
@@ -22,7 +21,9 @@ export async function PATCH(
   const auth = await apiViewer();
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
-  const store = getStore();
+  const storeLookup = apiStore();
+  if ("response" in storeLookup) return storeLookup.response;
+  const store = storeLookup.store;
   const lead = await store.getCreator(auth.viewer.userId, id);
   if (!lead) return errorResponse("Creator not found.", 404);
 
@@ -85,7 +86,9 @@ export async function DELETE(
   const auth = await apiViewer();
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
-  const store = getStore();
+  const storeLookup = apiStore();
+  if ("response" in storeLookup) return storeLookup.response;
+  const store = storeLookup.store;
   const lead = await store.getCreator(auth.viewer.userId, id);
   if (!lead) return errorResponse("Creator not found.", 404);
 

@@ -1,7 +1,6 @@
-import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, readJsonBody, apiStore } from "@/lib/api";
 import { pushSideHustleToWhop } from "@/lib/sideHustles/whop";
 import { resolveCredential } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import type { SideHustleProject } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -21,7 +20,11 @@ export async function POST(
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
 
-  const store = getStore();
+  const storeLookup = apiStore();
+
+  if ("response" in storeLookup) return storeLookup.response;
+
+  const store = storeLookup.store;
   const project = await store.getSideHustle(auth.viewer.userId, id);
   if (!project) return errorResponse("Side hustle project not found.", 404);
 

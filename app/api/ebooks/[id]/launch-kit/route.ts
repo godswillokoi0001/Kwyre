@@ -1,4 +1,4 @@
-import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, apiStore } from "@/lib/api";
 import {
   buildLaunchKitPrompt,
   normalizeLaunchKit,
@@ -6,7 +6,6 @@ import {
 } from "@/lib/launch/launchKit";
 import { GatewayUnavailableError, LLMGateway } from "@/lib/llm/gateway";
 import { getGatewayKeys } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,7 +18,9 @@ export async function POST(
   const auth = await apiViewer();
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
-  const store = getStore();
+  const storeLookup = apiStore();
+  if ("response" in storeLookup) return storeLookup.response;
+  const store = storeLookup.store;
   const project = await store.getProject(auth.viewer.userId, id);
   if (!project) return errorResponse("Project not found.", 404);
   if (!project.outline) {

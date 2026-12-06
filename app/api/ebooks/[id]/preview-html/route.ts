@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
-import { apiViewer, errorResponse, messageOf } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, apiStore } from "@/lib/api";
 import {
   buildProjectHtml,
   preparePublicationChapters,
   selectPublicationChapters,
 } from "@/lib/pdf/export";
 import { getCloudflareCredential } from "@/lib/settings";
-import { getStore } from "@/lib/store";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
 import { isEditorialArchetypeId } from "@/lib/types";
 
@@ -22,7 +21,11 @@ export async function GET(
     if ("response" in auth) return auth.response;
     const { id } = await context.params;
 
-    const store = getStore();
+    const storeLookup = apiStore();
+
+    if ("response" in storeLookup) return storeLookup.response;
+
+    const store = storeLookup.store;
     const project = await store.getProject(auth.viewer.userId, id);
     if (!project) return errorResponse("Project not found.", 404);
 

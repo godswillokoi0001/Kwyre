@@ -1,7 +1,6 @@
-import { apiViewer, errorResponse, messageOf, okResponse } from "@/lib/api";
+import { apiViewer, errorResponse, messageOf, okResponse, apiStore } from "@/lib/api";
 import { getImagePoolCredentials } from "@/lib/settings";
 import { autoArtDirection } from "@/lib/pdf/artDirection";
-import { getStore } from "@/lib/store";
 import { generateMagazineVisuals } from "@/lib/visuals/generateVisuals";
 import { isCoverLayoutId } from "@/lib/cover/layouts";
 
@@ -18,7 +17,11 @@ export async function POST(
     if ("response" in auth) return auth.response;
     const { id } = await context.params;
 
-    const store = getStore();
+    const storeLookup = apiStore();
+
+    if ("response" in storeLookup) return storeLookup.response;
+
+    const store = storeLookup.store;
     const project = await store.getProject(auth.viewer.userId, id);
     if (!project) return errorResponse("Project not found.", 404);
     if (!project.outline) return errorResponse("Generate the outline before visuals.", 400);
